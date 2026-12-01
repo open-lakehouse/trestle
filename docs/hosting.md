@@ -1,6 +1,7 @@
 # Hosting: targets, sites and reachability
 
-Status: design. Nothing in this document is implemented beyond what
+Status: design, with step 1 of the [order of work](#order-of-work) (reachability)
+implemented. Nothing else in this document is implemented beyond what
 [Today](#today) lists. It decides where Kubernetes, Databricks and rendered
 infrastructure code fit in the planner before any of them is built, and the
 check that keeps a plan from wiring a remote service to a local one.
@@ -30,26 +31,31 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   `Plan::neon_requirements()` lists what the branch must supply. The function's
   deploy step is markdown that tells the user to run `neon functions deploy`.
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
-  `Container`) and a callee's `Placement` to an address
-  (`address/mod.rs`, `direct_target`). An integration's endpoint is built from
-  the provider's placement alone (`plan/integrations.rs`).
+  `Container`, `Remote`) and a callee's `Placement` to an address
+  (`address/mod.rs`, `direct_target`). `Remote` is a caller outside the stack (a
+  function); it reaches only `External` origins, and anything else is
+  `AddressError::Unreachable`. It carries no site id yet. An integration's
+  endpoint is resolved from the integrating module's vantage
+  (`address::protocol_url`): `Remote` for a function-hosted module, `Container`
+  otherwise.
+- **Reachability.** `plan/reach.rs` checks every edge of a function-hosted
+  module, as [Reachability](#reachability) describes. `FunctionHosted` keeps its
+  module's integrations and protocols, and exposes what it would require as
+  `remote_requires()`. An edge out of reach is `PlanError::Unreachable`.
 - **Rendering.** Compose, the Envoy bootstrap, `LAYOUT.md`, the `README.md`
   deploy steps, and `deploy/*.sh` for hosted Postgres and storage.
 - **Databricks** appears as a cloud group, as MLflow's and Omnigent's model
   upstreams, and as the `databricks-app-rust` project template. It is not a
   place a module runs.
 
-### The gap this design closes
+### The gap this design closed
 
-A function has no vantage. Nothing checks that what a function-hosted module
-calls can be reached from where it runs. If a policy provider ran in compose
-and served the protocol `unity-catalog-rs` asks for (`olai-authorize`), a Unity
-Catalog function would be handed `http://<service>:<port>` and fail at runtime.
-That is safe today only by accident: the one policy module, `opa`, serves
-`envoy-ext-authz-grpc`, so the integration is `Incompatible`. Modules work
-around the gap by hand. For example, `unity-catalog-rs`'s function seals with a
-local KEK because it can't reach the secret server's socket. A downstream
-deployment finds its PDP by rewriting its own hostname.
+Before step 1, a function had no vantage, and nothing checked that what a
+function-hosted module called could be reached from where it ran. A policy
+provider in compose that served `olai-authorize` would have handed a Unity
+Catalog function `http://<service>:<port>`. Modules still work around the
+remaining gaps by hand. For example, `unity-catalog-rs`'s function seals with a
+local KEK because it can't reach the secret server's socket.
 
 ## Model: one orchestrator, any number of sites
 

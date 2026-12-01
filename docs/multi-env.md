@@ -262,6 +262,17 @@ with no path. One with a path is reached at its URL only. Fronting hides
 nothing: function URLs are public, so each function checks the caller's Neon
 Auth token itself either way.
 
+**A function reaches only what is hosted too.** It runs outside the stack's
+network, so it can't call a container, a host process or the local gateway. The
+planner checks every edge a function-hosted module has: its platform-feature
+integrations (a provider's endpoint is resolved from where the function runs),
+the APIs it consumes (client env entries naming another module), the modules its
+container would require (except the gateway, which fronts it), and every
+`${<SLUG>_FUNCTION_URL}` in its deployment's env. One that points into the stack
+is `PlanError::Unreachable`, naming both modules and the edge. The fix is to host
+the other module on the same branch, pick an implementation that runs there, or
+run the caller in the stack. See [hosting.md](hosting.md#reachability).
+
 Running one binds an instance to a branch:
 
 ```bash

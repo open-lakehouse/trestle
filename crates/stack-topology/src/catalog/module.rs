@@ -1245,6 +1245,13 @@ pub trait Module: Send + Sync {
     fn requires(&self) -> &[ModuleId] {
         &[]
     }
+    /// The modules (by id) this one calls when it runs off the stack (a module hosted as a
+    /// function): what its [`requires`](Module::requires) would be in the stack, kept so the
+    /// planner can check each is in its reach (see [`plan::reach`](crate::plan::reach)) while
+    /// nothing is started for it. Empty for a module the stack runs.
+    fn remote_requires(&self) -> &[ModuleId] {
+        &[]
+    }
     /// Modules (by id) this one cannot coexist with; the planner rejects a selection
     /// containing both.
     fn conflicts_with(&self) -> &[ModuleId] {
