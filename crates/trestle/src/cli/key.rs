@@ -22,7 +22,7 @@
 //! The keychain holds the only copy of a keyring: lose it and the data sealed under it can't be
 //! read. On a team's state each machine has its own keychain, so the writes are refused there.
 //!
-//! `trestle up` checks first ([`ensure_keyrings`]) that every key the revision seals under has a
+//! `trestle up` checks first (`ensure_keyrings`) that every key the revision seals under has a
 //! keyring. A key whose module sealed under a key of its own before (`Provides::key_imports`,
 //! e.g. `unity-catalog-rs`'s `UC_SERVER_KEK`) is imported from it once, as `import` would;
 //! otherwise `up` stops and says what to run. On a team's state it refuses such a revision.

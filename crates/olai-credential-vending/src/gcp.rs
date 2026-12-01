@@ -49,7 +49,7 @@ enum Source {
 ///
 /// Each mint gets an access token for the account, then exchanges it at Google's STS
 /// with a Credential Access Boundary (P1's
-/// [`access_boundary`](olai_storage_credentials::policy::gcs::access_boundary)) that
+/// [`access_boundary`]) that
 /// restricts the token to the requested bucket, prefix and access, whatever the
 /// account itself may do. A downscoped token cannot outlive the token it was exchanged
 /// from, so the source token is fetched fresh for each mint:

@@ -116,7 +116,10 @@ pub enum NameFieldKind {
 /// # Errors
 ///
 /// Returns [`Error::Build`] listing every RPC whose name is not unique across the plan, and
-/// every method whose securable can't be found (see the [module docs](self)).
+/// every method whose securable can't be found: one with no `(olai.trestle.v1.authz)` option,
+/// no single request field with a `google.api.resource_reference`, and no resource its service
+/// manages that the method's kind (`List`, `Create`, or another method's path parameters)
+/// names.
 pub fn plan_authz(
     plan: &GenerationPlan,
     metadata: &CodeGenMetadata,
