@@ -1,0 +1,11 @@
+{
+  "auth_provider": "better_auth",
+  "auth_provider_project_id": "c3c6a0f3-3d55-4b79-822a-252f5709806a",
+  "branch_id": "br-soft-cherry-bg0tb1fv",
+  "db_name": "neondb",
+  "created_at": "2026-12-01T14:29:01Z",
+  "owned_by": "neon",
+  "jwks_url": "https://ep-wild-recipe-bglmctkv.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth/.well-known/jwks.json",
+  "base_url": "https://ep-wild-recipe-bglmctkv.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth",
+  "name": "scratch-eu"
+}

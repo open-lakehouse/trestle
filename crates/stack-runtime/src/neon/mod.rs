@@ -25,6 +25,7 @@
 //!
 //! See `docs/neon.md` for what the CLI prints.
 
+mod auth;
 mod cli;
 #[cfg(feature = "testing")]
 mod fake;
@@ -33,6 +34,8 @@ mod state;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use olai_stack_topology::NeonRequirements;
@@ -40,7 +43,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::secrets::SecretValue;
 
-pub use cli::{NeonCli, locate_neon};
+pub use auth::{
+    McpResource, NeonAuth, NewOAuthClient, OAuthClient, OAuthClientUpdate, OAuthProvider,
+    OAuthResource, OAuthServer, OAuthServerUpdate,
+};
+pub use cli::{DatabaseProbe, NeonCli, PgProbe, locate_neon};
 #[cfg(feature = "testing")]
 pub use fake::{FakeNeon, NeonCall};
 pub use source::{
@@ -114,6 +121,17 @@ pub enum NeonError {
     /// The branch has no object storage, but the plan uses it.
     #[error("branch `{0}` has no object storage enabled")]
     NoStorage(String),
+    /// A database [`create_database`](NeonControl::create_database) created never accepted
+    /// connections.
+    #[error("database `{database}` on branch `{branch}` never accepted connections: {reason}")]
+    DatabaseUnreachable {
+        /// The branch.
+        branch: String,
+        /// The database.
+        database: String,
+        /// The last connection error.
+        reason: String,
+    },
     /// The plan calls the branch's AI Gateway, which isn't enabled on it.
     #[error(
         "branch `{0}` has no AI Gateway enabled; enable it on the branch (it needs a paid Neon \
@@ -269,6 +287,41 @@ impl fmt::Debug for AiGatewayCredential {
     }
 }
 
+/// How [`NeonControl::deploy`] applies a `neon.ts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeployOptions {
+    /// The directory holding `neon.ts` (`neon deploy` runs there).
+    pub dir: PathBuf,
+    /// Override branch settings that differ from `neon.ts` instead of asking
+    /// (`--update-existing`).
+    pub update_existing: bool,
+    /// Apply to a branch marked protected instead of asking (`--allow-protected`).
+    pub allow_protected: bool,
+    /// Environment variables `neon.ts` reads while it is evaluated (non-secret: they are
+    /// passed to the CLI's process).
+    pub env: BTreeMap<String, String>,
+}
+
+/// How long [`NeonControl::create_database`] waits for a new database to accept connections:
+/// `attempts` tries, `delay` apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatabaseWait {
+    /// How many times to try.
+    pub attempts: u32,
+    /// How long to wait between tries.
+    pub delay: Duration,
+}
+
+impl Default for DatabaseWait {
+    /// 30 tries, 2 s apart.
+    fn default() -> Self {
+        DatabaseWait {
+            attempts: 30,
+            delay: Duration::from_secs(2),
+        }
+    }
+}
+
 /// What trestle asks of Neon, per project. [`NeonCli`] runs the Neon CLI; `FakeNeon` (feature
 /// `testing`) is an in-memory stand-in.
 #[async_trait]
@@ -301,7 +354,9 @@ pub trait NeonControl: Send + Sync {
     /// The branch's databases.
     async fn databases(&self, project: &str, branch: &str) -> Result<Vec<String>, NeonError>;
 
-    /// Create the database `name` on the branch, owned by the main database's owner.
+    /// Create the database `name` on the branch, owned by the main database's owner. Returns
+    /// once the branch's compute accepts connections to it (`databases create` returns
+    /// before), or [`NeonError::DatabaseUnreachable`].
     async fn create_database(
         &self,
         project: &str,
@@ -348,6 +403,100 @@ pub trait NeonControl: Send + Sync {
         branch: &str,
         token_id: &str,
     ) -> Result<(), NeonError>;
+
+    /// Apply the `neon.ts` in `options.dir` to the branch (`neon deploy`), never pulling the
+    /// branch's env into a local `.env`. Returns what the CLI printed.
+    async fn deploy(
+        &self,
+        project: &str,
+        branch: &str,
+        options: &DeployOptions,
+    ) -> Result<String, NeonError>;
+
+    /// The env var names of the function `slug`'s active deployment (its current one while
+    /// none is active yet); `None` when the function isn't deployed on the branch.
+    async fn function_env(
+        &self,
+        project: &str,
+        branch: &str,
+        slug: &str,
+    ) -> Result<Option<Vec<String>>, NeonError>;
+
+    /// Set env vars (and secrets) on the function `slug` by deploying it again from `src` (a
+    /// built directory, zipped as it is: `functions deploy --no-bundle --env K=V …`). The CLI
+    /// has no verb that sets a function's env alone.
+    async fn set_function_env(
+        &self,
+        project: &str,
+        branch: &str,
+        slug: &str,
+        src: &std::path::Path,
+        env: &[(String, SecretValue)],
+    ) -> Result<(), NeonError>;
+
+    /// The branch's Neon Auth; `None` when it isn't enabled.
+    async fn neon_auth(&self, project: &str, branch: &str) -> Result<Option<NeonAuth>, NeonError>;
+
+    /// Enable Neon Auth on the branch, keeping its users in `database`.
+    async fn enable_neon_auth(
+        &self,
+        project: &str,
+        branch: &str,
+        database: &str,
+    ) -> Result<(), NeonError>;
+
+    /// The branch's Neon Auth OAuth server.
+    async fn oauth_server(&self, project: &str, branch: &str) -> Result<OAuthServer, NeonError>;
+
+    /// Change the branch's Neon Auth OAuth server.
+    async fn update_oauth_server(
+        &self,
+        project: &str,
+        branch: &str,
+        update: &OAuthServerUpdate,
+    ) -> Result<(), NeonError>;
+
+    /// The domains the branch's Neon Auth trusts as redirect targets.
+    async fn auth_domains(&self, project: &str, branch: &str) -> Result<Vec<String>, NeonError>;
+
+    /// Trust `domain` (a URL) as a redirect target of the branch's Neon Auth.
+    async fn add_auth_domain(
+        &self,
+        project: &str,
+        branch: &str,
+        domain: &str,
+    ) -> Result<(), NeonError>;
+
+    /// The OAuth clients of the branch's Neon Auth.
+    async fn oauth_clients(
+        &self,
+        project: &str,
+        branch: &str,
+    ) -> Result<Vec<OAuthClient>, NeonError>;
+
+    /// Create a public OAuth client on the branch's Neon Auth.
+    async fn create_oauth_client(
+        &self,
+        project: &str,
+        branch: &str,
+        client: &NewOAuthClient,
+    ) -> Result<(), NeonError>;
+
+    /// Change the OAuth client `client_id`.
+    async fn update_oauth_client(
+        &self,
+        project: &str,
+        branch: &str,
+        client_id: &str,
+        update: &OAuthClientUpdate,
+    ) -> Result<(), NeonError>;
+
+    /// The sign-in providers of the branch's Neon Auth.
+    async fn oauth_providers(
+        &self,
+        project: &str,
+        branch: &str,
+    ) -> Result<Vec<OAuthProvider>, NeonError>;
 }
 
 /// The branch `name_or_id` of the project.

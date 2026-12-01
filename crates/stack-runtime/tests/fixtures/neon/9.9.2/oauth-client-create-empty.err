@@ -1,0 +1,32 @@
+neon neon-auth oauth-client create
+
+Create an OAuth client
+
+Options:
+--project-id
+└────────────────>  Project ID [string]
+--branch
+└────────────────>  Branch ID or name [string]
+--name
+└────────────────>  Display name of the client [string] [required]
+--type
+└────────────────>  Client type. Confidential clients receive a secret
+                    that is shown only once [string] [required] [choices:
+                    "confidential", "public"]
+--redirect-uris
+└────────────────>  Redirect URIs the client may use (https, or http on
+                    loopback when localhost is allowed) [array] [required]
+--resources
+└────────────────>  Protected resource URLs to link the client to; each
+                    must be configured with `neon-auth config oauth-server
+                    resource add` [array] [required]
+--skip-consent
+└────────────────>  Skip the consent prompt (first-party clients only)
+                    [boolean]
+
+Global options: see neon --help
+
+Examples:
+neon neon-auth oauth-client create --name 'My app' --type confidential --redirect-uris https://app.example.com/callback --resources https://api.example.com
+  Create a confidential client
+ERROR: Missing required argument: resources

@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "mcp": {
+    "dynamic_registration": false,
+    "client_id_metadata_documents": true
+  },
+  "resources": [
+    {
+      "identifier": "https://spike.example.com"
+    }
+  ]
+}

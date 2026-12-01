@@ -43,6 +43,13 @@ keyring = { version = "3.6", default-features = false, features = [
     "windows-native",
     "linux-native",
 ], optional = true }
+# `NeonCli::create_database` waits for the new database to accept connections, behind `neon`
+# (the same features `olai-stack-state/postgres` builds it with).
+sqlx = { version = "0.8", optional = true, default-features = false, features = [
+    "postgres",
+    "runtime-tokio",
+    "tls-rustls-ring-native-roots",
+] }
 
 [dev-dependencies]
 # The `key_probe` example: a module process sealing through the key service.
@@ -67,7 +74,7 @@ keychain = ["dep:keyring"]
 # `NeonControl`, `NeonCli` and `NeonBranchSource`: Neon branches as an environment source,
 # through the Neon CLI (with `testing`, also `FakeNeon`); a team's shared state on its Neon
 # project (`neon::init_state`, `neon::open_attached`).
-neon = ["dep:chrono", "olai-stack-state/postgres"]
+neon = ["dep:chrono", "dep:sqlx", "olai-stack-state/postgres", "tokio/time"]
 # `FakeEngine`: an in-memory `ComposeEngine` for tests of code that drives one.
 testing = []
 # `HostEndpoint`: the host side of the secret server's host source, embeddable in a long-running

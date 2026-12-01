@@ -1,0 +1,44 @@
+{
+  "branch": {
+    "id": "br-muddy-lake-bgw1op2i",
+    "project_id": "cold-pine-31940897",
+    "parent_id": "br-plain-mode-bg33vpwk",
+    "parent_lsn": "0/2074780",
+    "parent_timestamp": "2026-12-01T14:26:58Z",
+    "name": "spike-a",
+    "slug": "br-muddy-lake-bgw1op2i",
+    "project_slug": "cold-pine-31940897",
+    "current_state": "ready",
+    "state_changed_at": "2026-12-01T14:27:33Z",
+    "creation_source": "console",
+    "primary": false,
+    "default": false,
+    "protected": false,
+    "cpu_used_sec": 0,
+    "compute_time_seconds": 0,
+    "active_time_seconds": 0,
+    "written_data_bytes": 0,
+    "data_transfer_bytes": 0,
+    "created_at": "2026-12-01T14:27:32Z",
+    "updated_at": "2026-12-01T14:27:34Z",
+    "ttl_interval_seconds": 10799,
+    "expires_at": "2026-12-01T17:27:31Z",
+    "created_by": {
+      "name": "<personal-5>",
+      "image": "<personal-1>"
+    },
+    "init_source": "parent-data"
+  },
+  "annotation": {
+    "object": {
+      "type": "console/branch",
+      "id": "br-muddy-lake-bgw1op2i"
+    },
+    "value": {
+      "trestle.owner": "trestle",
+      "trestle.instance": "spike"
+    },
+    "created_at": "2026-12-01T14:27:33Z",
+    "updated_at": "2026-12-01T14:27:33Z"
+  }
+}

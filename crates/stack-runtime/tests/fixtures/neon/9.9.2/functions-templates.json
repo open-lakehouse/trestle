@@ -1,0 +1,224 @@
+[
+  {
+    "id": "basic",
+    "title": "Basic function",
+    "provider": "Neon",
+    "description": "A minimal Neon Function that answers every request with a JSON response."
+  },
+  {
+    "id": "context-dev",
+    "title": "Context.dev web data",
+    "provider": "Context.dev",
+    "description": "Search the web and news, read pages, answer questions, and retrieve brand data with Context.dev."
+  },
+  {
+    "id": "image-analysis",
+    "title": "Image analysis with AI Gateway",
+    "provider": "Neon",
+    "description": "Describe an uploaded image with structured details using a vision model on Neon AI Gateway."
+  },
+  {
+    "id": "jev-triage",
+    "title": "Support triage with Jev",
+    "provider": "Neon",
+    "description": "Route support messages by topic, urgency, churn risk, and spam with calibrated probabilities from the Jev decision model on Neon AI Gateway."
+  },
+  {
+    "id": "mcp-postgres",
+    "title": "MCP server backed by Postgres",
+    "provider": "Neon",
+    "description": "A Hono MCP server with create, list, update, and delete tools for a todo list stored in Postgres."
+  },
+  {
+    "id": "mcp-oauth",
+    "title": "MCP server with OAuth sign-in",
+    "provider": "Neon",
+    "description": "Run an MCP server that ChatGPT, Claude, and Cursor connect to with OAuth. Managed Better Auth signs users in on pages the function serves, and each tool call runs as that user against Postgres."
+  },
+  {
+    "id": "telegram-bot",
+    "title": "Telegram AI chat bot",
+    "provider": "Neon",
+    "description": "A Telegram bot that runs on Neon Functions, answers messages through AI Gateway, and stores the conversation in Postgres."
+  },
+  {
+    "id": "rest-api-postgres",
+    "title": "REST API with Hono and Postgres",
+    "provider": "Neon",
+    "description": "Run a CRUD REST API on Neon Functions with Hono and Lakebase Postgres."
+  },
+  {
+    "id": "image-generation",
+    "title": "AI image generation API",
+    "provider": "Neon",
+    "description": "Generate an image with AI Gateway, store it in Object Storage, and return a presigned URL."
+  },
+  {
+    "id": "authenticated-api",
+    "title": "Authenticated API with Hono and Managed Better Auth",
+    "provider": "Neon",
+    "description": "A protected Hono API that verifies a Managed Better Auth JWT and returns the caller's identity."
+  },
+  {
+    "id": "tanstack-ai",
+    "title": "TanStack AI on AI Gateway",
+    "provider": "TanStack",
+    "description": "Stream chat replies with tool calls, extract structured data, and summarize text with TanStack AI on Neon AI Gateway."
+  },
+  {
+    "id": "websocket-live-poll",
+    "title": "Live poll over WebSockets",
+    "provider": "Neon",
+    "description": "Vote over HTTP and watch results update live over a WebSocket, backed by Lakebase Postgres."
+  },
+  {
+    "id": "inngest-workflow",
+    "title": "Durable workflow with Inngest",
+    "provider": "Neon",
+    "description": "Run a minimal multi-step workflow with retries and a durable sleep on Neon Functions, and store job state in Lakebase Postgres."
+  },
+  {
+    "id": "upstash-workflow",
+    "title": "Durable workflow with Upstash Workflow",
+    "provider": "Neon",
+    "description": "Run a minimal multi-step job with retries and a durable sleep on Neon Functions, and store job state in Lakebase Postgres."
+  },
+  {
+    "id": "resend-email",
+    "title": "Send email with Resend",
+    "provider": "Neon",
+    "description": "Send transactional email through the Resend API with a caller token."
+  },
+  {
+    "id": "loops-email",
+    "title": "Send email with Loops",
+    "provider": "Loops",
+    "description": "Send Managed Better Auth sign-in codes and links as Loops transactional emails, sync new users to Loops, and send Loops events that start workflows."
+  },
+  {
+    "id": "mastra",
+    "title": "Mastra agent with Postgres memory",
+    "provider": "Mastra",
+    "description": "A Mastra agent that remembers users in Neon Postgres, streams chat for useChat on AI Gateway, and runs a resumable human-in-the-loop review workflow."
+  },
+  {
+    "id": "presigned-uploads",
+    "title": "Presigned uploads with Object Storage",
+    "provider": "Neon",
+    "description": "Create presigned PUT and GET URLs for a Neon Object Storage bucket."
+  },
+  {
+    "id": "upload-alt-text",
+    "title": "Alt text for uploaded images",
+    "provider": "Neon",
+    "description": "A storage trigger runs the function for every image uploaded to an Object Storage bucket. A vision model on AI Gateway writes alt text and tags, and the function saves them in Postgres."
+  },
+  {
+    "id": "chat-sdk",
+    "title": "Chat SDK bot for Slack, Telegram, and the web",
+    "provider": "Neon",
+    "description": "A Vercel Chat SDK bot that answers on Slack, Telegram, and useChat, streams replies from AI Gateway, and keeps conversations, subscriptions, and locks in Neon Postgres."
+  },
+  {
+    "id": "rate-limit-postgres",
+    "title": "Rate limit with Postgres",
+    "provider": "Neon",
+    "description": "Enforce a fixed-window rate limit with one atomic Postgres upsert."
+  },
+  {
+    "id": "openai-agents",
+    "title": "OpenAI Agents SDK starter",
+    "provider": "Neon",
+    "description": "Stream replies from a tool-using agent, hand requests off between agents, and return structured output with the OpenAI Agents SDK on Neon AI Gateway."
+  },
+  {
+    "id": "google-adk",
+    "title": "Fact-checking agent with Google ADK",
+    "provider": "Neon",
+    "description": "Send a claim to a Google ADK agent that verifies it with Google Search on Gemini and returns a verdict and its sources through Neon AI Gateway."
+  },
+  {
+    "id": "aiinbx",
+    "title": "Send emails with AI Inbx",
+    "provider": "AI Inbx",
+    "description": "Send email from your domains or connected Gmail and Outlook mailboxes, and follow up in the same thread, schedule it, or draft it for review."
+  },
+  {
+    "id": "sentry",
+    "title": "Sentry-instrumented API",
+    "provider": "Neon",
+    "description": "Send errors, structured logs, and request traces from a Hono API on Neon Functions to Sentry."
+  },
+  {
+    "id": "workos-sync",
+    "title": "Mirror WorkOS data into Postgres",
+    "provider": "WorkOS",
+    "description": "Backfill WorkOS data, poll the Events API, and reconcile drift on a schedule. A WorkOS webhook triggers an immediate poll. Join users, organizations, and memberships in SQL."
+  },
+  {
+    "id": "x402-paid-api",
+    "title": "Paid API with x402 and Hono",
+    "provider": "Neon",
+    "description": "Charge per request in testnet USDC on Base Sepolia with x402, and keep a payment ledger in Lakebase Postgres."
+  },
+  {
+    "id": "openapi-postgres",
+    "title": "CRUD API with OpenAPI and Postgres",
+    "provider": "Neon",
+    "description": "Serve a typed CRUD API from Lakebase Postgres, with Zod schemas that validate requests and generate OpenAPI 3.1 docs and Swagger UI."
+  },
+  {
+    "id": "jalco-drop",
+    "title": "Self-hosted file transfer with jalco-drop",
+    "provider": "jalco-drop",
+    "description": "Share files, folders, pastes and screen recordings as links that render their content by type, stored in Neon Object Storage. Agents can upload and read them too."
+  },
+  {
+    "id": "mcp-use",
+    "title": "MCP server with mcp-use",
+    "provider": "Manufact",
+    "description": "Build an MCP server with mcp-use, using Postgres event tools as an example."
+  },
+  {
+    "id": "tinysend-email",
+    "title": "Send email with Tinysend",
+    "provider": "Tinysend",
+    "description": "Send transactional email from a Tinysend mailbox on tinysend.com or your own domain, with an idempotency key so a retry sends once."
+  },
+  {
+    "id": "notra",
+    "title": "AI search visibility with Notra",
+    "provider": "Notra",
+    "description": "Run AI visibility scans on ChatGPT, Perplexity, and Gemini, and read mention rates, competitor share, content gaps, and agent readiness with Notra."
+  },
+  {
+    "id": "sql-alerts",
+    "title": "Alert on SQL thresholds",
+    "provider": "Neon",
+    "description": "Post to Slack on a cron when a SQL check is past its threshold."
+  },
+  {
+    "id": "pgvector-memory",
+    "title": "Semantic memory with pgvector",
+    "provider": "Neon",
+    "description": "Chunk and embed text with Neon AI Gateway, then recall it with a cosine HNSW search in Lakebase Postgres."
+  },
+  {
+    "id": "lakebase-search-memory",
+    "title": "Hybrid memory with Lakebase Search",
+    "provider": "Neon",
+    "description": "Embed text with Neon AI Gateway, then recall it with vector, BM25 keyword, or hybrid search in Lakebase Postgres."
+  },
+  {
+    "id": "groundmail-email",
+    "title": "Send email with Groundmail",
+    "provider": "Groundmail",
+    "description": "Send transactional email through Groundmail with HTML, text or a saved template, and an idempotency key so a retry sends once."
+  },
+  {
+    "id": "autosend-email",
+    "title": "Send email with AutoSend",
+    "provider": "AutoSend",
+    "description": "Send transactional email from an AutoSend template or your own HTML, and send AutoSend events that start automations."
+  }
+]

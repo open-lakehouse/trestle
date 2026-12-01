@@ -1,0 +1,39 @@
+{
+  "projectId": "cold-pine-31940897",
+  "branchId": "br-plain-mode-bg33vpwk",
+  "branchName": "production",
+  "dryRun": false,
+  "applied": [
+    {
+      "kind": "branch",
+      "action": "noop",
+      "identifier": "production"
+    },
+    {
+      "kind": "service",
+      "action": "create",
+      "identifier": "function:deployfn",
+      "details": {
+        "slug": "deployfn",
+        "source": "./deployfn",
+        "runtime": "nodejs24",
+        "deploymentId": 1,
+        "changes": [
+          {
+            "field": "name",
+            "current": "deployfn",
+            "desired": "deploy spike"
+          }
+        ],
+        "invocationUrl": "https://br-plain-mode-bg33vpwk-deployfn.compute.c-9.eu-central-1.aws.neon.tech/"
+      }
+    }
+  ],
+  "conflicts": [],
+  "warnings": [],
+  "orgId": "org-aged-pond-53188553",
+  "services": [
+    "Postgres",
+    "Functions"
+  ]
+}

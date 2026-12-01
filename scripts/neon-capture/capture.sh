@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Capture what the Neon CLI prints for the verbs olai-stack-runtime's `NeonControl` drives, as
-# test fixtures (#272 spike). Run against a THROWAWAY project: it creates, resets and deletes
-# branches, a bucket, a credential and a function.
+# test fixtures (#272 spike, extended for #486). Run against a THROWAWAY project: it creates,
+# resets and deletes branches, a database and a role, a bucket, credentials, functions (also
+# through `neon deploy`), and enables Neon Auth with an OAuth server, a domain and a client.
 #
 #   scripts/neon-capture/capture.sh <project-id> <org-id>
 #
 # Raw output goes to a private temp dir (it holds passwords and keys), then scrub.py writes the
-# committable copy to crates/stack-runtime/tests/fixtures/neon/<neon version>/. Needs `neon` and
-# `docker` (for the S3 round trip, run with the amazon/aws-cli image).
+# committable copy to crates/stack-runtime/tests/fixtures/neon/<neon version>/. Needs `neon`,
+# `npm` (for `neon deploy`'s @neon/config) and `psql` or `docker` (to time a new database's first
+# connection). The AI Gateway verbs need a paid plan; without one their files hold the error.
 set -euo pipefail
 
 P=${1:?usage: capture.sh <project-id> <org-id>}
@@ -19,7 +21,9 @@ raw=$(mktemp -d)
 chmod 700 "$raw"
 out="$root/crates/stack-runtime/tests/fixtures/neon/$version"
 fn=$(mktemp -d)
-trap 'rm -rf "$raw" "$fn"' EXIT
+# The raw output is kept when a step fails (see the message below), removed on success.
+trap 'rm -rf "$fn"' EXIT
+trap 'echo "failed; raw output (with secrets) kept in $raw" >&2' ERR
 
 n() { neon "$@" --project-id "$P" --output json; }
 expires() { python3 -c "import datetime;print((datetime.datetime.now(datetime.UTC)+datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%SZ'))"; }
@@ -27,13 +31,16 @@ cd "$raw"
 
 # Account and projects. Without --org-id, `projects list` stops at an interactive org picker.
 neon me --output json >me.json
-neon orgs list --output json >orgs-list.json
+# Only the project's org: the others the account belongs to are nobody else's business.
+neon orgs list --output json | ORG="$ORG" python3 -c "import json,os,sys;print(json.dumps([o for o in json.load(sys.stdin) if o['id']==os.environ['ORG']],indent=2))" >orgs-list.json
 neon projects list --org-id "$ORG" --output json >projects-list.json
 
 # Branches: create with a parent, an expiry and an annotation (the ownership marker), get,
 # list (the CLI drops annotations; the API keeps them), connection strings, reset, delete.
 n branches list >branches-list.json
-n branches create --name spike-a --parent main --expires-at "$(expires)" \
+# The project's default branch (`main` in a new project), which everything below works on.
+def=$(python3 -c "import json;print([b['name'] for b in json.load(open('branches-list.json')) if b.get('default')][0])")
+n branches create --name spike-a --parent "$def" --expires-at "$(expires)" \
   --annotation '{"trestle.owner":"trestle","trestle.instance":"spike"}' >branches-create.json
 spike_a=$(python3 -c "import json;print(json.load(open('branches-create.json'))['branch']['id'])")
 n branches get spike-a >branches-get.json
@@ -47,23 +54,105 @@ n branches reset spike-a --parent >branches-reset.json
 # Object storage: a bucket, a scoped credential (its token id is the S3 access key id) and the
 # branch's endpoint (API only), then an S3 round trip with them.
 main=$(python3 -c "import json;print([b['id'] for b in json.load(open('branches-list.json')) if b.get('default')][0])")
-n functions list --branch main >functions-list-empty.json
-n buckets list --branch main >buckets-list-empty.json
-n credentials list --branch main >credentials-list-empty.json
-n buckets create mlflow-artifacts --branch main >buckets-create.json
-n buckets list --branch main >buckets-list.json
-n credentials create --branch main --name trestle-spike-s3 \
+n functions list --branch "$def" >functions-list-empty.json
+n buckets list --branch "$def" >buckets-list-empty.json
+n credentials list --branch "$def" >credentials-list-empty.json
+n buckets create mlflow-artifacts --branch "$def" >buckets-create.json
+n buckets list --branch "$def" >buckets-list.json
+n credentials create --branch "$def" --name trestle-spike-s3 \
   --scope storage:read --scope storage:write >credentials-create.json
 neon api "/projects/$P/branches/$main/storage" --output json >api-storage.json
+
+# Databases: a second database and a second role, as on a branch that already runs other
+# services; the CLI then picks no default database or owner.
+n databases list --branch "$def" >databases-list-one.json
+n roles create --name authz_reader --branch "$def" >/dev/null
+n databases create --name unitycatalog --owner-name neondb_owner --branch "$def" >databases-create.json
+# How long until the compute serves it (NeonCli::create_database waits for this).
+url=$(neon connection-string "$def" --project-id "$P" --database-name unitycatalog)
+if command -v psql >/dev/null; then pg() { psql "$1" -c 'select 1'; }
+else docker pull -q postgres:18-alpine >/dev/null; pg() { docker run --rm postgres:18-alpine psql "$1" -c 'select 1'; }; fi
+start=$(date +%s)
+for _ in $(seq 1 60); do pg "$url" >/dev/null 2>&1 && break; sleep 1; done
+echo "first connection after $(($(date +%s) - start)) s" >databases-create-latency.txt
+n databases list --branch "$def" >databases-list.json
+n databases create --name mlflow --branch "$def" >databases-create-no-owner.out 2>databases-create-no-owner.err || true
+neon connection-string "$def" --project-id "$P" --extended --output json \
+  >cs-no-database.out 2>cs-no-database.err || true
+
+# The AI Gateway (paid plans only).
+neon api "/projects/$P/branches/$main/ai_gateway" --output json >api-ai-gateway.json 2>&1 || true
+n credentials create --branch "$def" --name trestle-spike-ai --scope ai_gateway:invoke \
+  >credentials-create-ai-gateway.json 2>&1 || true
 
 # Functions: deploy one to main, then see which branches get it.
 (cd "$fn" && neon functions new basic --slug spikefn --yes --dir ./spikefn --project-id "$P" >/dev/null)
 n functions templates list >functions-templates.json
-(cd "$fn" && neon functions deploy spikefn --src ./spikefn --project-id "$P" --branch main \
+(cd "$fn" && neon functions deploy spikefn --src ./spikefn --project-id "$P" --branch "$def" \
   --output json) >functions-deploy.out
-n functions list --branch main >functions-list.json
-n functions get spikefn --branch main >functions-get.json
-n branches create --name spike-b --parent main --expires-at "$(expires)" --no-secrets >branches-create-b.json
+n functions list --branch "$def" >functions-list.json
+n functions get spikefn --branch "$def" >functions-get.json
+n functions get spikefn --branch "$def" --list-env-variables >functions-get-env-none.json
+# A function's env, set by deploying it again (there is no verb that sets env alone): does a
+# second --env replace the first, or add to it?
+(cd "$fn" && neon functions deploy spikefn --src ./spikefn --project-id "$P" --branch "$def" \
+  --env SPIKE_A=one --output json) >functions-deploy-env.out
+n functions get spikefn --branch "$def" --list-env-variables >functions-get-env.json
+(cd "$fn" && neon functions deploy spikefn --src ./spikefn --project-id "$P" --branch "$def" \
+  --env SPIKE_B=two --output json) >functions-deploy-env-2.out
+n functions get spikefn --branch "$def" --list-env-variables >functions-get-env-2.json
+n functions get nosuchfn --branch "$def" --list-env-variables >functions-get-missing.out \
+  2>functions-get-missing.err || true
+
+# `neon deploy`: a neon.ts declaring a second function (with env), applied to main.
+deploy=$(mktemp -d)
+trap 'rm -rf "$fn" "$deploy"' EXIT
+cp -R "$fn/spikefn" "$deploy/deployfn"
+cat >"$deploy/neon.ts" <<'TS'
+import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  functions: {
+    deployfn: { name: "deploy spike", source: "./deployfn", env: { SPIKE_MODE: "neon.ts" } },
+  },
+});
+TS
+(cd "$deploy" && npm init -y >/dev/null && npm install --no-audit --no-fund @neon/config >/dev/null)
+(cd "$deploy" && neon deploy --project-id "$P" --branch "$def" --no-env-pull --update-existing \
+  --output json) >deploy.out 2>deploy.err
+n functions get deployfn --branch "$def" --list-env-variables >functions-get-env-deployed.json
+# A neon.ts that doesn't evaluate.
+echo 'export default 1 +' >"$deploy/neon.ts"
+(cd "$deploy" && neon deploy --project-id "$P" --branch "$def" --no-env-pull --update-existing \
+  --output json) >deploy-broken.out 2>deploy-broken.err || true
+
+# Neon Auth: off, enabled, its OAuth server, a trusted domain, a public client, providers.
+na() { neon neon-auth "$@" --project-id "$P" --branch "$def" --output json; }
+na status >neon-auth-status-off.out 2>neon-auth-status-off.err || echo "exit $?" >>neon-auth-status-off.err
+na enable --database-name neondb >neon-auth-enable.out
+na status >neon-auth-status.json
+na config oauth-server get >oauth-server-get-initial.json
+na config oauth-server update --resources https://spike.example.com >oauth-server-update.out
+# The pages' origin must be a trusted domain before the server may send users there.
+na config oauth-server update --enabled --login-page https://web.example.com/login \
+  --consent-page https://web.example.com/consent \
+  >oauth-server-enable-untrusted.out 2>oauth-server-enable-untrusted.err || true
+na domain list >domain-list-empty.json
+na domain add https://web.example.com >domain-add.out
+na domain list >domain-list.json
+na config oauth-server update --enabled --login-page https://web.example.com/login \
+  --consent-page https://web.example.com/consent >oauth-server-enable.out
+na config oauth-server get >oauth-server-get.json
+na oauth-client create --name spike --type public \
+  --redirect-uris http://127.0.0.1:8765/callback --resources https://spike.example.com \
+  >oauth-client-create.out
+na oauth-client list >oauth-client-list.json
+client=$(python3 -c "import json;print(json.load(open('oauth-client-list.json'))[0]['client_id'])")
+na oauth-client update "$client" --redirect-uris http://127.0.0.1:8766/callback >oauth-client-update.out
+na oauth-client create --name empty --type public --redirect-uris \
+  >oauth-client-create-empty.out 2>oauth-client-create-empty.err || true
+na oauth-provider list >oauth-provider-list.json
+n branches create --name spike-b --parent "$def" --expires-at "$(expires)" --no-secrets >branches-create-b.json
 sleep 5
 n functions list --branch spike-b >functions-list-child.json
 n functions list --branch spike-a >functions-list-older.json
@@ -73,8 +162,33 @@ spike_b=$(python3 -c "import json;print(json.load(open('branches-create-b.json')
 n buckets list --branch spike-b >buckets-list-child.json
 n credentials list --branch spike-b >credentials-list-child.json
 neon api "/projects/$P/branches/$spike_b/storage" --output json >api-storage-child.json
+# Does a child branch get its parent's Neon Auth?
+neon neon-auth status --project-id "$P" --branch spike-b --output json >neon-auth-status-child.out 2>&1 || true
+n functions get spikefn --branch spike-b --list-env-variables >functions-get-env-child.json
 n branches delete spike-b >branches-delete.json
 n branches delete spike-a >/dev/null
 
+# Leave the default branch as it was, so the script can run again.
+o=(--project-id "$P" --branch "$def")
+neon neon-auth disable "${o[@]}" >/dev/null
+for f in spikefn deployfn; do neon functions delete "$f" "${o[@]}" --yes >/dev/null; done
+neon buckets delete mlflow-artifacts "${o[@]}" >/dev/null
+neon databases delete unitycatalog "${o[@]}" >/dev/null
+neon roles delete authz_reader "${o[@]}" >/dev/null
+# Each file is JSON followed by a WARNING line (or an error, without the AI Gateway).
+for id in $(python3 - <<'PY'
+import json
+for f in ("credentials-create.json", "credentials-create-ai-gateway.json"):
+    try:
+        c, _ = json.JSONDecoder().raw_decode(open(f).read().lstrip())
+        print(c["token_id"])
+    except Exception:
+        pass
+PY
+); do
+  neon credentials revoke "$id" "${o[@]}" >/dev/null
+done
+
 python3 -I "$here/scrub.py" "$raw" "$out"
+rm -rf "$raw"
 echo "Review $out before committing; then delete the project: neon projects delete $P"

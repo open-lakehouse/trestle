@@ -1,11 +1,15 @@
 # Neon from trestle: what the CLI does
 
 Status: spike for WP2 (open-lakehouse/trestle#272), run on 2026-11-02 against
-`neon` 8.16.0 (Homebrew), in a throwaway project in the open-lakehouse org. The
-captured output is in `crates/stack-runtime/tests/fixtures/neon/8.16.0/`.
-`scripts/neon-capture/capture.sh` re-captures it, and `scrub.py` strips secrets
-and personal data. The `NeonControl` trait (#274) and its `FakeNeon` are built on
-these fixtures.
+`neon` 8.16.0 (Homebrew), in a throwaway project in the open-lakehouse org. It was
+re-captured on 2026-12-01 against `neon` 9.9.2 for #486, which added `neon deploy`, a
+function's env and Neon Auth. The captured output is in
+`crates/stack-runtime/tests/fixtures/neon/9.9.2/`.
+`scripts/neon-capture/capture.sh <project-id> <org-id>` re-captures it on the
+project's default branch, and puts the branch back as it found it. `scrub.py` strips
+secrets and personal data. The `NeonControl` trait (#274) and its `FakeNeon` are built
+on these fixtures. The tests replay them through a stub `neon`
+(`crates/stack-runtime/tests/neon.rs`).
 
 ## Verbs and their output
 
@@ -14,7 +18,7 @@ these fixtures.
 | Who am I | `neon me` | JSON object |
 | Orgs | `neon orgs list` | JSON array |
 | Projects | `neon projects list --org-id <org>` | JSON. **Without `--org-id` it prompts for an org, even with `--output json`**, so a non-interactive caller hangs. |
-| Branches | `neon branches list/get/create/reset/delete --project-id <p>` | JSON. `create` and `reset` help output is broken in 8.16.0 (it prints the top-level help); their flags come from the source. |
+| Branches | `neon branches list/get/create/reset/delete --project-id <p>` | JSON. `create` and `reset` help output was broken in 8.16.0 (it printed the top-level help); 9.9.2 prints it. |
 | Create a branch | `branches create --name <n> --parent <branch> --expires-at <RFC 3339> [--no-secrets] [--annotation <json>]` | `{branch, endpoints, connection_uris}`. The connection URIs, with passwords, are included unless `--no-secrets`. |
 | Reset | `branches reset <b> --parent [--preserve-under-name <n>]` | the branch, with `last_reset_at` |
 | Expiry | `branches create --expires-at`, or `branches set-expiration <b> --expires-at` | `expires_at` and `ttl_interval_seconds` on the branch |
@@ -26,12 +30,21 @@ these fixtures.
 | Create a bucket | `neon buckets create <name> --branch <b>` | **a sentence, not JSON** |
 | Storage credential | `neon credentials create --branch <b> --scope storage:read --scope storage:write` | **JSON followed by a `WARNING:` line**, with `token_id`, `api_token` and `s3_secret_access_key` |
 | Storage endpoint | `neon api /projects/<p>/branches/<b>/storage` | `{enabled, s3_endpoint, region, force_path_style}` (no CLI verb) |
+| Databases | `neon databases list/create --branch <b> [--owner-name <role>]` | JSON |
+| Apply a `neon.ts` | `neon deploy --branch <b> --no-env-pull [--update-existing] [--allow-protected]`, run in the directory holding `neon.ts` | **JSON report** (`applied[]`, `conflicts`, `warnings`) on stdout, and a sentence on stderr even on success |
+| A function's env | `neon functions get <slug> --list-env-variables` (`-E`) | the function, with `environment` (names only) on `active_deployment` and `current_deployment` |
+| Set a function's env | `neon functions deploy <slug> --src <dir> --no-bundle --env K=V …` | the new deployment, with its `environment` names |
+| Neon Auth | `neon neon-auth status/enable --branch <b>` | JSON (`base_url`, `jwks_url`, …). **When it's off, `status` exits 0 and prints a sentence, even with `--output json`** |
+| OAuth server | `neon neon-auth config oauth-server get/update` | JSON (`update` prints the new state) |
+| Trusted domains | `neon neon-auth domain list/add <url>` | `list`: JSON; **`add`: a sentence** |
+| OAuth clients | `neon neon-auth oauth-client list/create/update` | JSON (`create`, `update`: the client) |
+| Sign-in providers | `neon neon-auth oauth-provider list` | JSON array of `{id, type}` |
 | Any API route | `neon api <path>` | the API's JSON |
 
 So `NeonCli` can't parse every verb as one JSON document. It must take the first
 JSON value of the output (`serde_json::Deserializer::into_iter`) and treat the
-three text-only verbs (bare connection string, bucket create, and the lines
-around deploy) as text.
+text-only verbs (bare connection string, bucket create, domain add, Neon Auth's
+status when off, and the lines around a function deploy) as text.
 
 ## Branches
 
@@ -46,18 +59,30 @@ around deploy) as text.
 ## Postgres
 
 - The direct and pooled hosts differ only by `-pooler`
-  (`ep-…-pooler.c-8.<region>.aws.neon.tech`). `DATABASE_URL` is pooled and
+  (`ep-…-pooler.c-<n>.<region>.aws.neon.tech`; the cell `c-<n>` differs between
+  projects, `c-8` in the 8.16.0 capture and `c-9` in the 9.9.2 one). `DATABASE_URL` is pooled and
   `DATABASE_URL_UNPOOLED` is direct.
 - The URLs carry `sslmode=require&channel_binding=require`. libpq-based clients
   (psycopg, MLflow) accept that. JDBC clients (the Unity Catalog server) need
   checking in #281.
 - `--extended` gives the parts for `PG*` (`PGHOST`, `PGUSER`, `PGPASSWORD`,
   `PGDATABASE`).
+- **Defaults stop at one.** On a branch with a second database, `connection-string`
+  without `--database-name` fails ("Multiple databases found"). With a second role,
+  `databases create` without `--owner-name` fails ("More than one role found"). A
+  branch that already runs other services has both, so `NeonCli` always names the
+  database and gives a new one the main database's owner.
+- **A new database may not be served yet.** luminescent-lakehouse saw a database's
+  first connections fail right after `databases create` returned, and waited. In the
+  9.9.2 capture the first connection succeeded at once. `create_database` connects to
+  the new database before returning (30 tries, 2 s apart by default:
+  `NeonCli::with_database_probe`), and otherwise fails with
+  `NeonError::DatabaseUnreachable`.
 
 ## Object storage
 
 - A branch's storage is S3-compatible at
-  `https://<branch-id>.storage.c-8.<region>.aws.neon.tech`, with **path-style
+  `https://<branch-id>.storage.c-<n>.<region>.aws.neon.tech`, with **path-style
   addressing** (`force_path_style: true`) and region `eu-central-1`. The
   endpoint is only available through the API route above.
 - **The credential's `token_id` is the S3 access key id**, and its secret is
@@ -77,7 +102,7 @@ around deploy) as text.
 - Slugs are `[a-z0-9]{1,20}`, so they can't contain hyphens. A module names the
   slug it deploys under (`Provides::function`): `unity-catalog-rs` deploys as
   `unitycatalog`.
-- `invocation_url` is `https://<branch-id>-<slug>.compute.c-8.<region>.aws.neon.tech/`.
+- `invocation_url` is `https://<branch-id>-<slug>.compute.c-<n>.<region>.aws.neon.tech/`.
 - **A new branch copies its parent's functions when it is created.** It gets its
   own deployment and its own URL. Branches created before a deploy don't get the
   function, and resetting them to the parent doesn't add it either. So:
@@ -87,10 +112,49 @@ around deploy) as text.
   - a long-lived branch needs a redeploy after the parent's functions change.
     The bind check (#274: "a missing function is an error at bind time") catches
     a missing one.
+- **A function's env is set by deploying it again.** No verb sets env alone:
+  `functions deploy <slug> --src <dir> --no-bundle --env K=V` uploads `<dir>` as it is
+  (it must hold `index.mjs` or `index.js`). A second deploy's `--env` **adds to the
+  env** rather than replacing it (`SPIKE_A`, then `SPIKE_B`, gives both). A child
+  branch gets its parent's function env with the function.
+- `functions get -E` lists names only, never values. For a function the branch
+  doesn't have, it fails with "function not visible on branch", so
+  `NeonControl::function_env` checks `functions list` first and returns `None`.
 - **A function URL answered an anonymous request** (HTTP 200). Functions are
   public by default, so UC and lineage must check the caller's Neon Auth token
   themselves. A `functions:invoke` credential scope exists, but nothing enforces
   it on the default URL.
+
+## `neon deploy`
+
+- It applies the `neon.ts` in its working directory (or `--config`). It evaluates the
+  file with jiti, so `@neon/config` must be installed next to it.
+- Without `--update-existing` it asks before overriding branch settings that differ,
+  and without `--allow-protected` it asks before touching a protected branch, so a
+  non-interactive caller passes both. `--no-env-pull` skips writing a `.env` with the
+  branch's credentials.
+- Env that `neon.ts` doesn't declare is left alone, so secrets set with
+  `functions deploy --env` survive a deploy.
+- A `neon.ts` that doesn't evaluate fails with "Failed to evaluate <path>" on stderr.
+  `NeonError::Failed` also falls back to stdout when stderr is empty.
+
+## Neon Auth
+
+- `neon-auth status` on a branch without it exits 0 and prints "Neon Auth is not
+  configured for this branch", so `NeonControl::neon_auth` returns `None` then.
+- `enable --database-name <db>` keeps the users in `<db>`'s `neon_auth` schema.
+- **A child branch gets its parent's Neon Auth**, with its own `base_url` and
+  `jwks_url` (another `ep-…` host).
+- **The OAuth server's pages must be on a trusted domain.** `oauth-server update
+  --enabled --login-page <url>` fails with `OAUTH_PROVIDER_PAGE_NOT_TRUSTED_ORIGIN`
+  until `domain add <origin>` has run.
+- **The OAuth server's settings outlive `neon-auth disable`.** Re-enabled, the
+  branch had the resources set before the disable.
+- A list flag with no values (`oauth-client create --redirect-uris` alone) is a
+  usage error that prints the verb's help. `NeonCli` leaves out a flag whose list is
+  empty, and `OAuthClientUpdate` leaves out a field that is `None`.
+- A new branch lists `google` as a sign-in provider of type `shared` (Neon's own
+  OAuth app).
 
 ## What a branch supplies to an environment
 
@@ -132,6 +196,7 @@ chat completions only at `/v1`.
 - The app should therefore look for an explicit setting first, then
   `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin` and the user's login
   shell (`$SHELL -lc 'command -v neon'`), and fall back to `neonctl`.
-  `NeonCli::discover` does this in #274.
+  `locate_neon` does this (`NeonCli::new()` runs the CLI it finds), after
+  `$NEON_CLI`.
 - Authentication lives in `~/.config/neon` (`--config-dir`) and is shared with the
   terminal. `NEON_API_KEY` or `--api-key` work without a browser login, for CI.

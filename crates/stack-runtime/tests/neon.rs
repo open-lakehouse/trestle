@@ -8,13 +8,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use olai_stack_runtime::neon::{
-    AI_GATEWAY_BASE_URL_VAR, AI_GATEWAY_TOKEN_VAR, CredentialRef, FakeNeon, NEON_SOURCE,
-    NeonBinding, NeonBranchSource, NeonCall, NeonCli, NeonControl, NeonError, StorageCredentialRef,
-    bind, bind_ai_gateway, create_owned_branch, delete_owned_branch, expires_in,
-    reset_owned_branch, unbind,
+    AI_GATEWAY_BASE_URL_VAR, AI_GATEWAY_TOKEN_VAR, CredentialRef, DatabaseProbe, DatabaseWait,
+    DeployOptions, FakeNeon, NEON_SOURCE, NeonBinding, NeonBranchSource, NeonCall, NeonCli,
+    NeonControl, NeonError, NewOAuthClient, OAuthClientUpdate, OAuthServerUpdate,
+    StorageCredentialRef, bind, bind_ai_gateway, create_owned_branch, delete_owned_branch,
+    expires_in, reset_owned_branch, unbind,
 };
 use olai_stack_runtime::{
     FakeCall, FakeEngine, Instances, Layer, SecretError, SecretProvider, SecretProviders,
@@ -26,7 +28,7 @@ use olai_stack_state::{
 use olai_stack_topology::{FunctionRequirement, ModuleId, NeonRequirements};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/neon/8.16.0")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/neon/9.9.2")
 }
 
 /// A `neon` that answers from the fixtures and logs its arguments to `log`.
@@ -56,10 +58,27 @@ fn stub_neon(dir: &Path, fail_auth: bool) -> (NeonCli, PathBuf) {
   "credentials revoke"*) ;;
   "databases list"*) cat "{fx}/databases-list.json" ;;
   "databases create"*--owner-name*) echo '{{}}' ;;
-  "databases create"*) echo 'ERROR: More than one role found in branch br-autumn-mouse-baubmqk8. Please specify the owner name. Roles: neondb_owner, authz_reader' >&2; exit 1 ;;
+  "databases create"*) cat "{fx}/databases-create-no-owner.err" >&2; exit 1 ;;
+  "deploy "*) if [ -f broken ]; then cat "{fx}/deploy-broken.err" >&2; exit 1; fi; printf 'NEON_DEPLOY_VAR=%s\n' "$NEON_DEPLOY_VAR" >> "{log}"; cat "{fx}/deploy.out"; cat "{fx}/deploy.err" >&2 ;;
+  "functions get spikefn"*) cat "{fx}/functions-get-env-2.json" ;;
+  "functions get"*) cat "{fx}/functions-get-missing.err" >&2; exit 1 ;;
+  "functions deploy"*) cat "{fx}/functions-deploy-env.out" ;;
+  "neon-auth status"*--branch\ off*) cat "{fx}/neon-auth-status-off.out" ;;
+  "neon-auth status"*) cat "{fx}/neon-auth-status.json" ;;
+  "neon-auth enable"*) cat "{fx}/neon-auth-enable.out" ;;
+  "neon-auth config oauth-server get"*) cat "{fx}/oauth-server-get.json" ;;
+  "neon-auth config oauth-server update"*--enabled*) cat "{fx}/oauth-server-enable.out" ;;
+  "neon-auth config oauth-server update"*) cat "{fx}/oauth-server-update.out" ;;
+  "neon-auth domain list"*) cat "{fx}/domain-list.json" ;;
+  "neon-auth domain add"*) cat "{fx}/domain-add.out" ;;
+  "neon-auth oauth-client list"*) cat "{fx}/oauth-client-list.json" ;;
+  "neon-auth oauth-client create"*) cat "{fx}/oauth-client-create.out" ;;
+  "neon-auth oauth-client update"*) cat "{fx}/oauth-client-update.out" ;;
+  "neon-auth oauth-provider list"*) cat "{fx}/oauth-provider-list.json" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac"#,
-            fx = fx.display()
+            fx = fx.display(),
+            log = log.display(),
         )
     };
     std::fs::write(
@@ -72,7 +91,34 @@ esac"#,
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    (NeonCli::with_program(script), log)
+    let neon = NeonCli::with_program(script).with_database_probe(
+        Arc::new(StubProbe::default()),
+        DatabaseWait {
+            attempts: 3,
+            delay: Duration::ZERO,
+        },
+    );
+    (neon, log)
+}
+
+/// A [`DatabaseProbe`] that refuses the first `refusals` connections, and records each URL.
+#[derive(Default)]
+struct StubProbe {
+    refusals: u32,
+    tried: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl DatabaseProbe for StubProbe {
+    async fn connect(&self, url: &SecretValue) -> Result<(), String> {
+        let mut tried = self.tried.lock().unwrap();
+        tried.push(url.expose().to_owned());
+        if tried.len() as u32 > self.refusals {
+            Ok(())
+        } else {
+            Err(format!("database does not exist (try {})", tried.len()))
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -80,7 +126,7 @@ esac"#,
 async fn the_cli_output_parses_for_every_verb() {
     let dir = tempfile::tempdir().unwrap();
     let (neon, log) = stub_neon(dir.path(), false);
-    let p = "orange-truth-58809040";
+    let p = "cold-pine-31940897";
 
     assert_eq!(neon.auth_status().await.unwrap(), "<personal-4>");
     // Only the API lists annotations, so branches come from it.
@@ -99,14 +145,14 @@ async fn the_cli_output_parses_for_every_verb() {
     )
     .await
     .unwrap();
-    assert_eq!(created.id, "br-autumn-mouse-baubmqk8");
+    assert_eq!(created.id, "br-muddy-lake-bgw1op2i");
     assert!(created.is_owned());
 
     // `--extended` is JSON; the password stays out of Debug.
     let conn = neon.connection(p, "spike-a", None, false).await.unwrap();
     assert_eq!(
         conn.host,
-        "ep-snowy-mud-bar7hnwg.c-8.eu-central-1.aws.neon.tech"
+        "ep-young-tree-bg2j0s2n.c-9.eu-central-1.aws.neon.tech"
     );
     assert_eq!(conn.role, "neondb_owner");
     assert!(!format!("{conn:?}").contains("<password-1>"));
@@ -122,7 +168,7 @@ async fn the_cli_output_parses_for_every_verb() {
     let credential = neon.create_credential(p, "main", "c").await.unwrap();
     assert_eq!(
         credential.token_id,
-        "nak_live_00000000000000000000000000000001"
+        "nak_live_00000000000000000000000000000002"
     );
     assert!(!format!("{credential:?}").contains("<s3-secret"));
     neon.revoke_credential(p, "main", &credential.token_id)
@@ -133,14 +179,14 @@ async fn the_cli_output_parses_for_every_verb() {
     assert!(gateway.enabled);
     assert_eq!(
         gateway.base_url,
-        "https://br-muddy-hill-baw66qsf-api.ai.c-8.eu-central-1.aws.neon.tech"
+        "https://br-plain-mode-bg33vpwk-api.ai.c-9.eu-central-1.aws.neon.tech"
     );
     let ai = neon
         .create_ai_gateway_credential(p, "main", "c-ai-gateway")
         .await
         .unwrap();
-    assert_eq!(ai.token_id, "nak_live_00000000000000000000000000000002");
-    assert_eq!(ai.token.expose(), "<api-token-2>");
+    assert_eq!(ai.token_id, "nak_live_00000000000000000000000000000001");
+    assert_eq!(ai.token.expose(), "<api-token-1>");
     assert!(!format!("{ai:?}").contains("<api-token"));
     assert_eq!(
         neon.databases(p, "main").await.unwrap(),
@@ -182,6 +228,334 @@ async fn the_cli_output_parses_for_every_verb() {
         calls.lines().all(|l| l.ends_with("--output json")),
         "{calls}"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deploy_function_env_and_neon_auth_parse() {
+    let dir = tempfile::tempdir().unwrap();
+    let (neon, log) = stub_neon(dir.path(), false);
+    let p = "cold-pine-31940897";
+
+    // `neon deploy` runs in the repository, with the env neon.ts reads, and prints a report.
+    let repo = tempfile::tempdir().unwrap();
+    let options = DeployOptions {
+        dir: repo.path().to_owned(),
+        update_existing: true,
+        allow_protected: true,
+        env: BTreeMap::from([("NEON_DEPLOY_VAR".into(), "preview/x".into())]),
+    };
+    let report = neon.deploy(p, "main", &options).await.unwrap();
+    assert!(report.contains("function:deployfn"), "{report}");
+    // A neon.ts that doesn't evaluate: the CLI's explanation comes back.
+    std::fs::write(repo.path().join("broken"), "").unwrap();
+    let err = neon.deploy(p, "main", &options).await.unwrap_err();
+    assert!(
+        matches!(&err, NeonError::Failed { stderr, .. } if stderr.contains("Failed to evaluate")),
+        "{err}"
+    );
+    // A deploy into a missing directory is an I/O error, not a missing CLI.
+    let gone = DeployOptions {
+        dir: repo.path().join("gone"),
+        ..options.clone()
+    };
+    assert!(matches!(
+        neon.deploy(p, "main", &gone).await,
+        Err(NeonError::Io { .. })
+    ));
+
+    // Env names: the active deployment's; `None` for a function the branch doesn't have.
+    assert_eq!(
+        neon.function_env(p, "main", "spikefn").await.unwrap(),
+        Some(vec!["SPIKE_A".to_owned(), "SPIKE_B".to_owned()])
+    );
+    assert_eq!(
+        neon.function_env(p, "main", "nosuchfn").await.unwrap(),
+        None
+    );
+    neon.set_function_env(
+        p,
+        "main",
+        "spikefn",
+        Path::new("/srv/spikefn"),
+        &[("SPIKE_A".into(), SecretValue::new("one"))],
+    )
+    .await
+    .unwrap();
+
+    // Neon Auth: off is a sentence on stdout (exit 0), on is JSON.
+    assert_eq!(neon.neon_auth(p, "off").await.unwrap(), None);
+    let auth = neon.neon_auth(p, "main").await.unwrap().unwrap();
+    assert_eq!(
+        auth.base_url,
+        "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth"
+    );
+    neon.enable_neon_auth(p, "main", "neondb").await.unwrap();
+    let server = neon.oauth_server(p, "main").await.unwrap();
+    assert!(server.enabled);
+    assert_eq!(
+        server.login_page.as_deref(),
+        Some("https://web.example.com/login")
+    );
+    assert_eq!(server.resources[0].identifier, "https://spike.example.com");
+    neon.update_oauth_server(
+        p,
+        "main",
+        &OAuthServerUpdate::Resources(vec!["https://spike.example.com".into()]),
+    )
+    .await
+    .unwrap();
+    neon.update_oauth_server(
+        p,
+        "main",
+        &OAuthServerUpdate::Enable {
+            login_page: "https://web.example.com/login".into(),
+            consent_page: "https://web.example.com/consent".into(),
+            mcp_resource: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        neon.auth_domains(p, "main").await.unwrap(),
+        ["https://web.example.com"]
+    );
+    neon.add_auth_domain(p, "main", "https://web.example.com")
+        .await
+        .unwrap();
+    let clients = neon.oauth_clients(p, "main").await.unwrap();
+    assert_eq!(
+        (clients[0].name.as_str(), clients[0].kind.as_str()),
+        ("spike", "public")
+    );
+    neon.create_oauth_client(
+        p,
+        "main",
+        &NewOAuthClient {
+            name: "cli".into(),
+            redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
+            resources: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    neon.update_oauth_client(
+        p,
+        "main",
+        &clients[0].client_id,
+        &OAuthClientUpdate {
+            redirect_uris: Some(vec!["http://127.0.0.1:8766/callback".into()]),
+            resources: None,
+        },
+    )
+    .await
+    .unwrap();
+    let providers = neon.oauth_providers(p, "main").await.unwrap();
+    assert_eq!(
+        (providers[0].id.as_str(), providers[0].kind.as_str()),
+        ("google", "shared")
+    );
+
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let line = |prefix: &str| {
+        calls
+            .lines()
+            .find(|l| l.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` in {calls}"))
+            .to_owned()
+    };
+    let deploy = line("deploy ");
+    for arg in [
+        "--branch main",
+        "--no-env-pull",
+        "--update-existing",
+        "--allow-protected",
+    ] {
+        assert!(deploy.contains(arg), "{arg} in {deploy}");
+    }
+    assert!(calls.contains("NEON_DEPLOY_VAR=preview/x"), "{calls}");
+    assert!(line("functions deploy").contains("--src /srv/spikefn --no-bundle"));
+    assert!(line("functions deploy").contains("--env SPIKE_A=one"));
+    assert!(line("neon-auth enable").contains("--database-name neondb"));
+    // The pages' origin was trusted first (the CLI refuses it otherwise).
+    assert!(line("neon-auth config oauth-server update --enabled").contains(
+        "--login-page https://web.example.com/login --consent-page https://web.example.com/consent"
+    ));
+    // An empty list leaves its flag out: `--resources` with no value is a usage error.
+    let create = line("neon-auth oauth-client create");
+    assert!(create.contains("--type public --redirect-uris http://127.0.0.1:8765/callback"));
+    assert!(!create.contains("--resources"), "{create}");
+    let update = line("neon-auth oauth-client update");
+    assert!(update.contains("--redirect-uris http://127.0.0.1:8766/callback"));
+    assert!(!update.contains("--resources"), "{update}");
+    // Every Neon Auth verb names the branch.
+    assert!(
+        calls
+            .lines()
+            .filter(|l| l.starts_with("neon-auth"))
+            .all(|l| l.contains("--project-id cold-pine-31940897 --branch")),
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn create_database_waits_for_the_new_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let (stub, _) = stub_neon(dir.path(), false);
+    let p = "cold-pine-31940897";
+    let wait = DatabaseWait {
+        attempts: 3,
+        delay: Duration::ZERO,
+    };
+
+    // Refused twice, then served: created.
+    let probe = Arc::new(StubProbe {
+        refusals: 2,
+        ..StubProbe::default()
+    });
+    let neon = stub.clone().with_database_probe(probe.clone(), wait);
+    neon.create_database(p, "main", "mlflow").await.unwrap();
+    let tried = probe.tried.lock().unwrap().clone();
+    assert_eq!(tried.len(), 3);
+    // Over the branch's direct (not pooled) connection.
+    assert!(tried.iter().all(|u| !u.contains("-pooler")), "{tried:?}");
+
+    // Never served: the last refusal is the error.
+    let probe = Arc::new(StubProbe {
+        refusals: 10,
+        ..StubProbe::default()
+    });
+    let neon = stub.with_database_probe(probe, wait);
+    let err = neon.create_database(p, "main", "mlflow").await.unwrap_err();
+    match err {
+        NeonError::DatabaseUnreachable {
+            branch,
+            database,
+            reason,
+        } => {
+            assert_eq!((branch.as_str(), database.as_str()), ("main", "mlflow"));
+            assert!(reason.contains("try 3"), "{reason}");
+        }
+        other => panic!("{other}"),
+    }
+}
+
+#[tokio::test]
+async fn the_fake_deploys_and_keeps_neon_auth_per_branch() {
+    let neon = FakeNeon::new("p");
+    let dir = PathBuf::from("/repo");
+    let options = DeployOptions {
+        dir: dir.clone(),
+        ..DeployOptions::default()
+    };
+    neon.on_deploy(&[("unitycatalog", &["UC_SERVER_CONFIG_YAML"])]);
+    neon.deploy("p", "main", &options).await.unwrap();
+    assert_eq!(
+        neon.function_env("p", "main", "unitycatalog")
+            .await
+            .unwrap(),
+        Some(vec!["UC_SERVER_CONFIG_YAML".to_owned()])
+    );
+    assert_eq!(neon.function_env("p", "main", "authz").await.unwrap(), None);
+    // A second --env adds to the env, as the CLI's does.
+    neon.set_function_env(
+        "p",
+        "main",
+        "unitycatalog",
+        Path::new("/dist"),
+        &[("UC_SERVER_KEK".into(), SecretValue::new("k"))],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        neon.function_env_names("main", "unitycatalog"),
+        ["UC_SERVER_CONFIG_YAML", "UC_SERVER_KEK"]
+    );
+    let missing = neon
+        .set_function_env("p", "main", "authz", Path::new("/dist"), &[])
+        .await;
+    assert!(matches!(missing, Err(NeonError::Failed { .. })));
+
+    // Neon Auth: off until enabled; its verbs fail while it is off.
+    assert_eq!(neon.neon_auth("p", "main").await.unwrap(), None);
+    assert!(neon.oauth_server("p", "main").await.is_err());
+    neon.enable_neon_auth("p", "main", "neondb").await.unwrap();
+    assert!(neon.neon_auth("p", "main").await.unwrap().is_some());
+    neon.add_auth_domain("p", "main", "https://web.example.com")
+        .await
+        .unwrap();
+    neon.add_auth_domain("p", "main", "https://web.example.com")
+        .await
+        .unwrap();
+    assert_eq!(
+        neon.auth_domains("p", "main").await.unwrap(),
+        ["https://web.example.com"]
+    );
+    neon.create_oauth_client(
+        "p",
+        "main",
+        &NewOAuthClient {
+            name: "cli".into(),
+            redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
+            resources: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let client = neon.oauth_clients("p", "main").await.unwrap().remove(0);
+    neon.update_oauth_client(
+        "p",
+        "main",
+        &client.client_id,
+        &OAuthClientUpdate {
+            resources: Some(vec!["https://uc.example.com".into()]),
+            ..OAuthClientUpdate::default()
+        },
+    )
+    .await
+    .unwrap();
+    let client = neon.oauth_clients("p", "main").await.unwrap().remove(0);
+    assert_eq!(client.redirect_uris, ["http://127.0.0.1:8765/callback"]);
+    assert_eq!(client.resources, ["https://uc.example.com"]);
+    assert!(
+        neon.update_oauth_client("p", "main", "nope", &OAuthClientUpdate::default())
+            .await
+            .is_err()
+    );
+
+    // A child gets its parent's Neon Auth (on its own URL) and function env, as Neon's do.
+    let child = create_owned_branch(&neon, "p", "child", Some("main"), None, None)
+        .await
+        .unwrap();
+    let parent_url = neon.neon_auth("p", "main").await.unwrap().unwrap().base_url;
+    let child_url = neon
+        .neon_auth("p", "child")
+        .await
+        .unwrap()
+        .unwrap()
+        .base_url;
+    assert_ne!(parent_url, child_url);
+    assert_eq!(neon.auth_domains("p", "child").await.unwrap().len(), 1);
+    assert_eq!(neon.function_env_names("child", "unitycatalog").len(), 2);
+
+    let main = "br-main".to_owned();
+    let calls = neon.calls();
+    for call in [
+        NeonCall::Deploy(main.clone(), dir),
+        NeonCall::SetFunctionEnv(
+            main.clone(),
+            "unitycatalog".into(),
+            vec!["UC_SERVER_KEK".into()],
+        ),
+        NeonCall::EnableNeonAuth(main.clone(), "neondb".into()),
+        NeonCall::AddAuthDomain(main.clone(), "https://web.example.com".into()),
+        NeonCall::CreateOAuthClient(main.clone(), "cli".into()),
+        NeonCall::UpdateOAuthClient(main, client.client_id),
+    ] {
+        assert!(calls.contains(&call), "{call:?} in {calls:?}");
+    }
+    assert!(calls.contains(&NeonCall::CreateBranch(child.name)));
 }
 
 #[cfg(unix)]
@@ -415,19 +789,19 @@ async fn the_overlay_has_postgres_storage_and_function_urls() {
 #[tokio::test]
 async fn only_owned_branches_are_reset_or_deleted() {
     let neon = FakeNeon::from_fixtures("proj", &fixtures()).unwrap();
-    // The spike's `main` wasn't made by trestle; its `spike-a` was.
-    let err = delete_owned_branch(&neon, "proj", "main")
+    // The spike's default branch (`production`) wasn't made by trestle; its `spike-a` was.
+    let err = delete_owned_branch(&neon, "proj", "production")
         .await
         .unwrap_err();
     assert!(matches!(err, NeonError::NotOwned(_)), "{err:?}");
     assert!(matches!(
-        reset_owned_branch(&neon, "proj", "main").await,
+        reset_owned_branch(&neon, "proj", "production").await,
         Err(NeonError::NotOwned(_))
     ));
-    let functions = neon.functions("proj", "main").await.unwrap();
+    let functions = neon.functions("proj", "production").await.unwrap();
     assert_eq!(functions[0].slug, "spikefn");
 
-    let child = create_owned_branch(&neon, "proj", "mine", Some("main"), None, None)
+    let child = create_owned_branch(&neon, "proj", "mine", Some("production"), None, None)
         .await
         .unwrap();
     reset_owned_branch(&neon, "proj", "mine").await.unwrap();
