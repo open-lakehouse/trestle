@@ -672,6 +672,7 @@ fn legacy_to_hosted(
         id,
         HostedResource {
             cloud: legacy.cloud,
+            site: None,
             vendor: None,
             connection,
         },
@@ -1161,6 +1162,7 @@ mod tests {
         let mut selection = Selection::modules(["unity-catalog-rs"]);
         let function = |url: &str| HostedResource {
             cloud: None,
+            site: None,
             vendor: None,
             connection: HostedConnection::Function {
                 url: Some(url.into()),

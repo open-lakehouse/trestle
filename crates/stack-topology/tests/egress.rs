@@ -644,6 +644,7 @@ fn a_route_to_a_function_the_stack_hosts_reaches_its_module() {
         ModuleId::from("unity-catalog-rs"),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(HostedVendor::NeonFunction),
             connection: HostedConnection::Function { url: None },
         },
@@ -707,6 +708,7 @@ fn a_module_declaring_an_injected_credential_gets_a_route() {
                 role: Role::new("models"),
                 placement: Placement::External {
                     origin: "https://models.example.com".into(),
+                    site: None,
                 },
                 endpoints: vec![
                     Endpoint {

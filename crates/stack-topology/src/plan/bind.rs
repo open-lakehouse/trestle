@@ -135,8 +135,8 @@ pub(super) fn bind(
 
     // What a host-side browser reaches the shared listener at (see `GATEWAY_URL_VAR`), and
     // what an in-network caller reaches it at (see `GATEWAY_INTERNAL_URL_VAR`).
-    let (gateway_url, gateway_host) = routed.facts.origin(Vantage::Host);
-    let (gateway_internal_url, gateway_internal_host) = routed.facts.origin(Vantage::Container);
+    let (gateway_url, gateway_host) = routed.facts.origin(&Vantage::Host);
+    let (gateway_internal_url, gateway_internal_host) = routed.facts.origin(&Vantage::Container);
     // Every client-environment key the stack defines (see `CLIENT_ENV_KEYS_VAR`).
     let client_env_keys = graph
         .nodes

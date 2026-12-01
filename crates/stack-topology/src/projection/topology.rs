@@ -97,10 +97,16 @@ pub struct GraphNodeDto {
     /// for everything the stack runs.
     pub cloud: Option<String>,
     /// The name [`cloud`](Self::cloud)'s group is shown under (`"Neon"`, `"AWS"`, `"Hosted"`
-    /// for an unnamed cloud; see [`cloud_display_name`](crate::cloud_display_name)). Set
-    /// exactly when `cloud` is.
+    /// for an unnamed cloud; see [`cloud_display_name`](crate::cloud_display_name)), followed
+    /// by the [site](Self::site)'s name when it has one (`"Neon (staging)"`). Set exactly when
+    /// `cloud` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_name: Option<String>,
+    /// The name of the cloud's [site](crate::SiteId) it is on, when the environment names one
+    /// (see [`HostedResource::site`](crate::HostedResource::site)). Nodes are grouped by site:
+    /// by `cloud` and `site` together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     /// The API it serves, when other implementations serve the same one (e.g.
     /// `unity-catalog`): a host finds the stack's server of an API by it, whichever module
     /// implements it.
@@ -116,6 +122,18 @@ pub struct GraphNodeDto {
     pub provisions: Vec<ProvisionedDto>,
     /// For a provider: what it calls each kind of resource it provisions.
     pub resource_nouns: Vec<ResourceNounDto>,
+}
+
+impl GraphNodeDto {
+    /// The key of the site group it is drawn in: its `cloud`, or `<cloud>:<site>` on a named
+    /// site (see [`SiteId::key`](crate::SiteId::key)). `None` for what the stack runs.
+    pub fn group_key(&self) -> Option<String> {
+        let cloud = self.cloud.as_deref()?;
+        Some(match &self.site {
+            None => cloud.to_string(),
+            Some(site) => format!("{cloud}:{site}"),
+        })
+    }
 }
 
 /// What a [`SurfaceDto`] is for.
@@ -380,7 +398,7 @@ fn placement_str(placement: &Placement) -> String {
         Placement::InProcess => "in_process".to_string(),
         Placement::Host => "host".to_string(),
         Placement::Container { service } => format!("container:{service}"),
-        Placement::External { origin } => format!("external:{origin}"),
+        Placement::External { origin, .. } => format!("external:{origin}"),
     }
 }
 
@@ -437,11 +455,13 @@ fn upstream_node(route: &crate::plan::egress::PlannedEgressRoute) -> GraphNodeDt
         role: Some("upstream".to_string()),
         placement: Some(placement_str(&Placement::External {
             origin: route.origin.clone(),
+            site: None,
         })),
         cloud_name: cloud
             .as_deref()
             .map(|c| crate::cloud_display_name(c).to_string()),
         cloud,
+        site: None,
         api: None,
         surfaces: Vec::new(),
         offers: Vec::new(),
@@ -667,31 +687,21 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
 
     // What each function-hosted module uses where it is deployed: one edge per resource kind it
     // would demand as a container, to the stack's provider of that kind on the function's own
-    // cloud (a Neon branch's Postgres for a Neon Function). Nothing is provisioned for it, so
+    // site (a Neon branch's Postgres for a Neon Function). Nothing is provisioned for it, so
     // the edge names no resources; without such a provider in the stack it has no edge.
     for module in &plan.graph.nodes {
         let from = module.id().as_str();
-        let Some(cloud) = plan
-            .stack_facts
-            .functions
-            .contains_key(from)
-            .then(|| {
-                plan.hosted
-                    .get(module.id())
-                    .and_then(|h| h.cloud.as_deref())
-            })
-            .flatten()
-        else {
+        let Some(site) = plan.stack_facts.functions.get(from).map(|f| &f.site) else {
             continue;
         };
         for kind in &module.provides().function_uses {
             let Some((provider, template)) = plan.graph.nodes.iter().find_map(|p| {
                 let template = p.provides().resource_kinds.get(kind)?;
-                let on_cloud = plan
+                let on_site = plan
                     .hosted
                     .get(p.id())
-                    .is_some_and(|h| h.cloud.as_deref() == Some(cloud));
-                on_cloud.then_some((p, template))
+                    .is_some_and(|h| h.site_id() == *site);
+                on_site.then_some((p, template))
             }) else {
                 continue;
             };
@@ -850,10 +860,7 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
         if !plan.has_gateway() && gateway_module.as_deref() == Some(id) {
             continue;
         }
-        let cloud = plan
-            .hosted
-            .get(m.id())
-            .map(|e| e.cloud.clone().unwrap_or_default());
+        let site = plan.hosted.get(m.id()).map(crate::HostedResource::site_id);
         let kind = if gateway_module.as_deref() == Some(id) {
             NodeKind::Gateway
         } else if svc.role == Role::egress() {
@@ -872,10 +879,9 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
             category: m.category().map(str::to_string),
             role: Some(svc.role.as_str().to_string()),
             placement: Some(placement_str(&svc.placement)),
-            cloud: cloud.clone(),
-            cloud_name: cloud
-                .as_deref()
-                .map(|c| crate::cloud_display_name(c).to_string()),
+            cloud: site.as_ref().map(|s| s.cloud.clone()),
+            cloud_name: site.as_ref().map(crate::SiteId::display_name),
+            site: site.and_then(|s| s.name),
             api: m.provides().api.clone(),
             offers: offers_of(id),
             surfaces: if kind == NodeKind::Gateway {
@@ -912,6 +918,7 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
                     placement: None,
                     cloud_name: Some(crate::cloud_display_name(&outside.cloud).to_string()),
                     cloud: Some(outside.cloud.clone()),
+                    site: None,
                     api: None,
                     offers: Vec::new(),
                     surfaces: Vec::new(),
@@ -933,18 +940,18 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
     // A hosted provider is outside the environment too. From the stack, its connection's
     // credentials are in the consumer's environment; from a function on the provider's own
     // cloud (a Neon Function on its branch), the cloud injects them.
-    let cloud_of = |id: &str| {
+    let site_of = |id: &str| {
         nodes
             .iter()
             .find(|n| n.id == id)
-            .and_then(|n| n.cloud.clone())
+            .and_then(GraphNodeDto::group_key)
     };
     for edge in &mut uses {
         if let TopologyEdgeDto::Uses { from, to, auth, .. } = edge
             && auth.is_none()
-            && let Some(cloud) = cloud_of(to)
+            && let Some(site) = site_of(to)
         {
-            *auth = Some(if cloud_of(from).as_deref() == Some(cloud.as_str()) {
+            *auth = Some(if site_of(from).as_deref() == Some(site.as_str()) {
                 crate::EdgeAuth::Native
             } else {
                 crate::EdgeAuth::Token
@@ -965,6 +972,7 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
         placement: None,
         cloud: None,
         cloud_name: None,
+        site: None,
         api: None,
         offers: Vec::new(),
         surfaces: Vec::new(),

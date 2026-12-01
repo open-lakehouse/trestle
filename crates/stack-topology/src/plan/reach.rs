@@ -92,18 +92,21 @@ pub(super) fn check(
     facts: &StackFacts,
     services: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
 ) -> Result<(), PlanError> {
-    let in_reach = |provider: &ModuleId, service: Option<&str>| {
-        services
-            .get(provider)
-            .into_iter()
-            .flatten()
-            .filter(|s| service.is_none_or(|name| s.name == name))
-            .all(|s| reachable(Vantage::Remote, s).is_ok())
-    };
     for module in &graph.nodes {
         let id = module.id();
         let Some(function) = facts.functions.get(id.as_str()) else {
             continue;
+        };
+        let from = Vantage::Remote {
+            site: function.site.clone(),
+        };
+        let in_reach = |provider: &ModuleId, service: Option<&str>| {
+            services
+                .get(provider)
+                .into_iter()
+                .flatten()
+                .filter(|s| service.is_none_or(|name| s.name == name))
+                .all(|s| reachable(&from, s).is_ok())
         };
 
         for required in module.remote_requires() {

@@ -269,6 +269,7 @@ fn neon_storage() -> Arc<dyn Module> {
     );
     module.provides.hosted_default = Some(HostedResource {
         cloud: Some("neon".into()),
+        site: None,
         vendor: Some(HostedVendor::Neon),
         connection: HostedConnection::S3 {
             region: "${NEON_S3_REGION}".into(),
@@ -381,6 +382,7 @@ fn hosted_module(
 fn hosted_placement() -> Placement {
     Placement::External {
         origin: String::new(),
+        site: None,
     }
 }
 

@@ -240,7 +240,10 @@
         "role": "object_store",
         "placement": {
           "kind": "external",
-          "origin": "https://s3.us-east-1.amazonaws.com"
+          "origin": "https://s3.us-east-1.amazonaws.com",
+          "site": {
+            "cloud": "aws"
+          }
         },
         "endpoints": [
           {

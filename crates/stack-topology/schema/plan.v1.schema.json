@@ -231,7 +231,11 @@
         "placement": { "$ref": "#/$defs/nullableString" },
         "cloud": { "$ref": "#/$defs/nullableString" },
         "cloud_name": {
-          "description": "The name the node's cloud group is shown under (Neon, Databricks, AWS, Azure, Hosted). Set exactly when cloud is.",
+          "description": "The name the node's site group is shown under (Neon, Databricks, AWS, Azure, Hosted), followed by the site's name in parentheses on a named site. Set exactly when cloud is.",
+          "type": "string"
+        },
+        "site": {
+          "description": "The name of the cloud's site the node is on, when the environment names one. Nodes are grouped by cloud and site together.",
           "type": "string"
         },
         "surfaces": { "type": "array" },

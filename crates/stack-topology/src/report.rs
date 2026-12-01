@@ -83,7 +83,7 @@ pub fn layout_report(plan: &Plan) -> String {
                 Placement::InProcess => "in-process".to_string(),
                 Placement::Host => "host".to_string(),
                 Placement::Container { service } => format!("container `{service}`"),
-                Placement::External { origin } => format!("external `{origin}`"),
+                Placement::External { origin, .. } => format!("external `{origin}`"),
             };
             let endpoints = svc
                 .endpoints
@@ -121,7 +121,7 @@ pub fn layout_report(plan: &Plan) -> String {
                 .get(module)
                 .and_then(|s| s.first())
                 .and_then(|s| match &s.placement {
-                    Placement::External { origin } => Some(origin.as_str()),
+                    Placement::External { origin, .. } => Some(origin.as_str()),
                     _ => None,
                 })
                 .unwrap_or("—");

@@ -108,6 +108,7 @@ fn hosted_secrets_leave_no_trace_in_the_tree() {
         ModuleId::from("hosted-postgres"),
         HostedResource {
             cloud: Some("aws".into()),
+            site: None,
             vendor: None,
             connection: HostedConnection::Postgres {
                 host: "db.example.com".into(),
@@ -123,6 +124,7 @@ fn hosted_secrets_leave_no_trace_in_the_tree() {
         ModuleId::from("aws-s3"),
         HostedResource {
             cloud: Some("aws".into()),
+            site: None,
             vendor: None,
             connection: HostedConnection::S3 {
                 region: "us-east-1".into(),

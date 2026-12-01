@@ -1,7 +1,8 @@
 # Hosting: targets, sites and reachability
 
-Status: design, with steps 1 (reachability) and 3 (the Neon renderer, for the
-functions) of the [order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
+Status: design, with steps 1 (reachability), 2 (sites in the model) and 3 (the
+Neon renderer, for the functions) of the [order of work](#order-of-work)
+implemented. Nothing else in this document is implemented beyond what
 [Today](#today) lists. It decides where Kubernetes, Databricks and rendered
 infrastructure code fit in the planner before any of them is built, and the
 check that keeps a plan from wiring a remote service to a local one.
@@ -21,9 +22,16 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   unknown id the tests reject.
 - **Remote parts are hosted resources.** `selection.hosted[id]` gives a module
   a `HostedKind` (Postgres, S3, AzureBlob, Function) and a `HostedVendor` (Neon,
-  NeonFunction, AwsRds, AzurePostgres, AwsS3, AzureStorage, Generic), grouped by
-  cloud (`neon`, `databricks`, `aws`, `azure`) in the graph. A hosted service is
-  `Placement::External { origin }`.
+  NeonFunction, AwsRds, AzurePostgres, AwsS3, AzureStorage, Generic). A hosted
+  service is `Placement::External { origin, site }`.
+- **Sites.** A hosted resource is on a site (`SiteId`): its cloud (`neon`,
+  `databricks`, `aws`, `azure`, or unnamed), and a name when an environment
+  uses two of one cloud (`selection.hosted[id].site = "staging"`). The graph
+  has one group per site (`GraphNodeDto::group_key`; an unnamed site keeps its
+  cloud's group, and a named one is titled `Neon (staging)`). `Plan::sites()`
+  lists them, and `Plan::site_requirements(site)` says what one must supply.
+  Its only case so far is Neon (`SiteRequirements::Neon`), and
+  `Plan::neon_requirements()` is that case across every Neon site.
 - **Functions.** A module that declares `Provides::function`
   (`unity-catalog-rs`, `headwaters`) can be hosted as a Neon Function.
   `FunctionHosted` renders nothing locally, and its `requires()` and `needs()`
@@ -43,13 +51,14 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   renders these files and bundles them; fetching the release, running the deploy
   and testing it end to end belong to the host (luminescent-lakehouse).
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
-  `Container`, `Remote`) and a callee's `Placement` to an address
-  (`address/mod.rs`, `direct_target`). `Remote` is a caller outside the stack (a
-  function); it reaches only `External` origins, and anything else is
-  `AddressError::Unreachable`. It carries no site id yet. An integration's
-  endpoint is resolved from the integrating module's vantage
-  (`address::protocol_url`): `Remote` for a function-hosted module, `Container`
-  otherwise.
+  `Container`, `Remote { site }`) and a callee's `Placement` to an address
+  (`address/mod.rs`, `direct_target`). `Remote` is a caller on a site, outside
+  the stack (a function). It reaches only `External` origins: those on its own
+  site, and those elsewhere at their public origin. Anything else is
+  `AddressError::Unreachable`. No origin is site-private yet, so the site
+  doesn't change what is reachable. An integration's endpoint is resolved from
+  the integrating module's vantage (`address::protocol_url`): `Remote` on its
+  site for a function-hosted module, `Container` otherwise.
 - **Reachability.** `plan/reach.rs` checks every edge of a function-hosted
   module, as [Reachability](#reachability) describes. `FunctionHosted` keeps its
   module's integrations and protocols, and exposes what it would require as
@@ -193,7 +202,7 @@ The modules own their per-place specs, the way they own a per-target
    neon-hybrid scenario green. This is small, and every later step relies on it.
 2. **Sites in the model.** Site identity on hosted resources,
    `Plan::site_requirements`, graph groups per site. Behavior doesn't change
-   for existing environments.
+   for existing environments. Done: see [Today](#today).
 3. **Neon renderer** (#364). This makes Neon the first site whose deployment is
    fully rendered, and gives downstream deploy repos their input. Done for the
    functions: the deploy repository above. Deploying it through the action waits

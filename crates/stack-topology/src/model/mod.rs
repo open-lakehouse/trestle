@@ -14,6 +14,7 @@ pub mod endpoint;
 pub mod placement;
 pub mod platform;
 pub mod role;
+pub mod site;
 
 pub use connection::{
     Connection, ConnectionField, ConnectionTemplate, ObjectStoreCredential, TlsTrust,
@@ -28,3 +29,4 @@ pub use platform::{
     ProtocolOffer,
 };
 pub use role::{Role, ServiceSpec};
+pub use site::SiteId;

@@ -16,9 +16,17 @@ export function isModuleNode(node: GraphNodeDto): boolean {
   return !node.id.startsWith("@");
 }
 
-/** The frames of a graph's clouds, in order of their first member: each
- *  cloud's label, the name its members carry, and its members (hosted
- *  providers and the services outside the environment). */
+/** The key of the site group `node` is drawn in: its `cloud`, or
+ *  `<cloud>:<site>` on a named site (the planner's `SiteId::key`). `null` for
+ *  what the stack runs. */
+export function siteKey(node: GraphNodeDto): string | null {
+  if (node.cloud == null) return null;
+  return node.site == null ? node.cloud : `${node.cloud}:${node.site}`;
+}
+
+/** The frames of a graph's sites, keyed by `siteKey`, in order of their
+ *  first member: each site's cloud label, the name its members carry, and its
+ *  members (hosted providers and the services outside the environment). */
 export function cloudFrames(
   nodes: GraphNodeDto[],
 ): Map<string, CloudGroupNodeData & { members: GraphNodeDto[] }> {
@@ -27,11 +35,12 @@ export function cloudFrames(
     CloudGroupNodeData & { members: GraphNodeDto[] }
   >();
   for (const n of nodes) {
-    if (n.cloud == null) continue;
-    const frame = frames.get(n.cloud) ?? { cloud: n.cloud, members: [] };
+    const key = siteKey(n);
+    if (key == null || n.cloud == null) continue;
+    const frame = frames.get(key) ?? { cloud: n.cloud, members: [] };
     frame.name ??= n.cloud_name;
     frame.members.push(n);
-    frames.set(n.cloud, frame);
+    frames.set(key, frame);
   }
   return frames;
 }

@@ -29,7 +29,7 @@ import type {
   SurfaceDto,
   TopologyEdgeDto,
 } from "../types.js";
-import { cloudFrames } from "./cloud.js";
+import { cloudFrames, siteKey } from "./cloud.js";
 import type { Point } from "./edges/ElkEdge.js";
 import {
   arrangeColumns,
@@ -82,8 +82,9 @@ export const GATEWAY_CHECK_ROW = 40;
 export const CLOUD_GROUP_HEADER = 32;
 const CLOUD_GROUP_PAD = 16;
 
-/** The canvas id of the frame around the external cloud `cloud`'s resources. */
-const cloudGroupId = (cloud: string) => `@cloud:${cloud}`;
+/** The canvas id of the frame around the resources on the site `key` (see
+ *  `siteKey`): `@cloud:<cloud>` for a cloud's only site, as before sites. */
+const cloudGroupId = (key: string) => `@cloud:${key}`;
 
 const LAYOUT_OPTIONS: Record<string, string> = {
   "elk.algorithm": "layered",
@@ -644,8 +645,8 @@ export async function layoutTopology(graph: GraphDto): Promise<TopologyFlow> {
       graph.nodes.map((n) => [n.id, n.role]),
     );
     // Frames first: ReactFlow needs a parent before its children.
-    const frameNodes: Node[] = [...clouds.keys()].map((cloud) => {
-      const id = cloudGroupId(cloud);
+    const frameNodes: Node[] = [...clouds.keys()].map((key) => {
+      const id = cloudGroupId(key);
       const frame = frames.get(id);
       return {
         id,
@@ -658,14 +659,15 @@ export async function layoutTopology(graph: GraphDto): Promise<TopologyFlow> {
         focusable: false,
         zIndex: -1,
         data: {
-          cloud,
-          name: clouds.get(cloud)?.name,
+          cloud: clouds.get(key)?.cloud ?? key,
+          name: clouds.get(key)?.name,
         } satisfies CloudGroupNodeData,
       };
     });
     const memberNodes: Node[] = graph.nodes.map((n) => {
       const position = positioned.get(n.id) ?? { x: 0, y: 0 };
-      const parentId = n.cloud == null ? undefined : cloudGroupId(n.cloud);
+      const key = siteKey(n);
+      const parentId = key == null ? undefined : cloudGroupId(key);
       const sections = sectionsOf.get(n.id);
       if (sections) {
         // Only rows a route leaves from get a handle (the identity
