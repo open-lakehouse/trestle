@@ -12,6 +12,10 @@ homepage.workspace = true
 # the codegen crates, not this pure topology/addressing model.
 keywords = ["lakehouse", "topology", "docker-compose", "service-discovery"]
 
+[package.metadata.docs.rs]
+# Document the feature-gated I/O (`write_to`, `read_from`, `Catalog::from_manifests`) too.
+all-features = true
+
 [features]
 default = []
 # Build a catalog from on-disk `module.yaml` manifests (`Catalog::from_manifests`).

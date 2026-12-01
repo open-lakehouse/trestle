@@ -76,7 +76,7 @@ impl std::fmt::Display for TargetId {
 /// Something an environment can be deployed to: it turns a [`Plan`] into write-ready files.
 ///
 /// Implementations are pure (no I/O): they return a [`MaterializedOutput`] the consumer writes
-/// (with the `std-io` feature, [`MaterializedOutput::write_to`]) or, in a browser, just shows.
+/// (with the `std-io` feature, `MaterializedOutput::write_to`) or, in a browser, just shows.
 pub trait DeployTarget: Send + Sync {
     /// The target's stable id.
     fn id(&self) -> TargetId;

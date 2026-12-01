@@ -1,4 +1,4 @@
-//! The serializable projection of a settled [`Plan`](crate::Plan) and of a [`Catalog`].
+//! The serializable projection of a settled [`Plan`] and of a [`Catalog`].
 //!
 //! Several planner types are deliberately **not** `Serialize`:
 //! [`ResolvedGraph`](crate::ResolvedGraph)'s nodes are `Arc<dyn Module>` trait objects, and the
@@ -66,7 +66,7 @@ pub struct TargetDto {
     pub display_name: String,
 }
 
-/// One selectable module, projected from the [`Module`] trait (which is not `Serialize`).
+/// One selectable module, projected from the [`Module`](crate::Module) trait (which is not `Serialize`).
 #[derive(Debug, Clone, Serialize)]
 pub struct ModuleDto {
     /// Stable module id (e.g. `"mlflow"`).
@@ -319,7 +319,7 @@ pub struct ClusterDto {
 
 /// Project the baseline catalog into a [`CatalogDto`] for the picker.
 ///
-/// Reads each module through the [`Module`] trait accessors (the trait is not `Serialize`) and
+/// Reads each module through the [`Module`](crate::Module) trait accessors (the trait is not `Serialize`) and
 /// reuses `Knob`'s own `Serialize` impl for the knob list.
 pub fn catalog_dto() -> CatalogDto {
     catalog_dto_of(&baseline_catalog())

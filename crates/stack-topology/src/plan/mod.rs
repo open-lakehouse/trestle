@@ -2,7 +2,7 @@
 //! fully-assigned environment.
 //!
 //! This is the producer the rest of the crate was built to feed. A module declares
-//! only intent ([`RouteIntent`](crate::RouteIntent) on its endpoints) and ingredients
+//! only intent ([`RouteIntent`] on its endpoints) and ingredients
 //! ([`Provides`](crate::Provides)); the planner is the one vantage that sees *every* selected
 //! module at once, so it is the only place gateway prefixes can be assigned without
 //! colliding. Given a
@@ -1023,8 +1023,7 @@ impl Plan {
     /// Render this plan on its own deploy [`target`](Self::target) and flatten the result —
     /// the stack artifacts plus every module's rendered files — into one write-ready
     /// [`MaterializedOutput`](crate::MaterializedOutput) in that target's on-disk layout. Pure
-    /// (no I/O); with the `std-io` feature,
-    /// [`MaterializedOutput::write_to`](crate::MaterializedOutput::write_to) writes it to disk.
+    /// (no I/O); with the `std-io` feature, `MaterializedOutput::write_to` writes it to disk.
     ///
     /// Errors with a [`RenderError`](crate::RenderError) when a module's template fails or two
     /// modules declare the same config alias. Use
