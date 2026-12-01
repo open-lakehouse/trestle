@@ -1,7 +1,7 @@
 //! A [`ConnectRPC`](::connectrpc) client transport backed by [`CloudClient`].
 //!
 //! [`CloudTransport`] adapts this crate's cloud-provider authentication to the
-//! [`ClientTransport`](::connectrpc::client::ClientTransport) interface that
+//! [`ClientTransport`] interface that
 //! ConnectRPC's generated clients are generic over. This lets a generated
 //! client talk to a server deployed behind any supported cloud provider's auth
 //! (AWS SigV4, Azure AD, GCP OAuth, Databricks OAuth/OIDC/PAT) by signing every
@@ -43,7 +43,7 @@ pub enum CloudTransportError {
     Olai(#[from] crate::Error),
 }
 
-/// A [`ClientTransport`](::connectrpc::client::ClientTransport) that signs and
+/// A [`ClientTransport`] that signs and
 /// sends ConnectRPC requests through a [`CloudClient`].
 ///
 /// Construct one with [`CloudTransport::new`] and hand it to a generated

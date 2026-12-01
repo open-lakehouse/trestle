@@ -76,7 +76,7 @@ pub trait CredentialMinter: Debug + Send + Sync + 'static {
 /// service accounts.
 ///
 /// A key for the Azurite emulator's well-known account
-/// ([`AZURITE_ACCOUNT`](olai_storage_credentials::location::AZURITE_ACCOUNT)) gets an
+/// ([`AZURITE_ACCOUNT`]) gets an
 /// emulator minter, which signs for plain `http` and grants whole containers (see
 /// [`AzureAccountKeySasMinter::with_container_grants`]): Azurite has no directory SAS.
 ///
@@ -130,7 +130,7 @@ pub fn minter_for(credential: &RegisteredCredential) -> Result<Arc<dyn Credentia
 
 /// Mints for local (`file://`) and in-memory storage, which need no secret.
 ///
-/// No [`RegisteredCredential`](crate::RegisteredCredential) governs local storage, so
+/// No [`RegisteredCredential`] governs local storage, so
 /// neither [`minter_for`] nor [`Vendor`](crate::Vendor) returns this minter: a server
 /// that serves local storage calls it directly.
 #[derive(Debug, Clone, Copy, Default)]

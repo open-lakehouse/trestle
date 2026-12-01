@@ -1,23 +1,4 @@
-//! [`HostEndpoint`]: the host side of the host source, an HTTP endpoint that serves the
-//! registered instances' secret servers from [`SecretProviders`]. Embeddable: the desktop runs
-//! it in-process (and the CLI could, in a daemon).
-//!
-//! - `GET /<token>/secrets/<variable>` answers the variable's value (`200`, `ETag: "<n>"`,
-//!   `Cache-Control: no-store`) for the instance registered with `token`. The token is compared
-//!   in constant time against every registered one. An unknown token, a variable the instance
-//!   didn't register, and an unregistered instance all get the same empty `404`.
-//! - With `If-None-Match` naming the current version and `?wait=<secs>` (at most
-//!   [`MAX_WAIT`]), the request is held until the value changes (`200`) or the hold ends. At the
-//!   end of a hold the endpoint reads the variable's provider again, so a value changed outside
-//!   [`notify`](HostEndpoint::notify) (a keychain entry edited by hand) still arrives within one
-//!   hold; unchanged, the answer is `304`.
-//! - [`notify`](HostEndpoint::notify) reads an instance's providers again now, for a rotation:
-//!   every held request for a changed variable answers at once.
-//! - A provider that fails on a refresh keeps the last value; [`problems`](HostEndpoint::problems)
-//!   reports it.
-//!
-//! Bind it where the containers reach the host ([`Reach`]), on the port the plan renders into
-//! `secret-server.yaml` ([`EgressSelection::host_source_port`](olai_stack_topology::EgressSelection::host_source_port)).
+//! [`HostEndpoint`]: the host side of the host source (see its docs).
 
 use std::collections::BTreeMap;
 use std::io;
@@ -122,7 +103,28 @@ struct Inner {
     versions: std::sync::atomic::AtomicU64,
 }
 
-/// The endpoint. Clones share the registrations; see the [module docs](self).
+/// The host side of the host source: an HTTP endpoint that serves the
+/// registered instances' secret servers from [`SecretProviders`]. Embeddable: the desktop runs
+/// it in-process (and the CLI could, in a daemon).
+///
+/// - `GET /<token>/secrets/<variable>` answers the variable's value (`200`, `ETag: "<n>"`,
+///   `Cache-Control: no-store`) for the instance registered with `token`. The token is compared
+///   in constant time against every registered one. An unknown token, a variable the instance
+///   didn't register, and an unregistered instance all get the same empty `404`.
+/// - With `If-None-Match` naming the current version and `?wait=<secs>` (at most
+///   [`MAX_WAIT`]), the request is held until the value changes (`200`) or the hold ends. At the
+///   end of a hold the endpoint reads the variable's provider again, so a value changed outside
+///   [`notify`](Self::notify) (a keychain entry edited by hand) still arrives within one
+///   hold; unchanged, the answer is `304`.
+/// - [`notify`](Self::notify) reads an instance's providers again now, for a rotation:
+///   every held request for a changed variable answers at once.
+/// - A provider that fails on a refresh keeps the last value; [`problems`](Self::problems)
+///   reports it.
+///
+/// Bind it where the containers reach the host ([`Reach`]), on the port the plan renders into
+/// `secret-server.yaml` ([`EgressSelection::host_source_port`](olai_stack_topology::EgressSelection::host_source_port)).
+///
+/// Clones share the registrations.
 #[derive(Clone)]
 pub struct HostEndpoint {
     inner: Arc<Inner>,
