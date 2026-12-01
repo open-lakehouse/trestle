@@ -45,18 +45,18 @@ jobs:
       group: release-plz-pr
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # release-plz needs full history to analyze commits
           persist-credentials: false
       # Stable, not the MSRV: release-plz runs cargo-semver-checks here, which
       # needs a newer rustc than the MSRV (0.51 requires >= 1.93). The MSRV
       # job in ci.yml still checks that the crates build on 1.89.
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
       - name: Run release-plz (release-pr)
-        uses: release-plz/action@8921286633dfa0c4020f7f30bd1c14fe19cbb10e # v0.5.142
+        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
         with:
           command: release-pr
         env:
@@ -83,16 +83,16 @@ jobs:
       # release-secret-server-image job keys off this.
       secret_server_tag: ${{ steps.secret_server.outputs.tag }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.89"
       - name: Run release-plz (release)
         id: release
-        uses: release-plz/action@8921286633dfa0c4020f7f30bd1c14fe19cbb10e # v0.5.142
+        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
         with:
           command: release
         env:
@@ -164,7 +164,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: ./.github/workflows/release-binaries.yml
+    uses: $/.github/workflows/release-binaries.yml
     with:
       tag: ${{ needs.release-plz-release.outputs.cli_tag }}
 
@@ -180,7 +180,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: ./.github/workflows/release-secret-server-image.yml
+    uses: $/.github/workflows/release-secret-server-image.yml
     with:
       tag: ${{ needs.release-plz-release.outputs.secret_server_tag }}
 
@@ -203,7 +203,7 @@ jobs:
       id-token: write
       packages: write
       attestations: write
-    uses: ./.github/workflows/publish-npm.yml
+    uses: $/.github/workflows/publish-npm.yml
     with:
       package: ${{ matrix.package }}
       tag: ${{ matrix.tag }}
@@ -223,7 +223,7 @@ jobs:
       contents: read
     steps:
       # Need the generator script from this repo at the released tag.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-plz-release.outputs.cli_tag }}
           persist-credentials: false
@@ -235,7 +235,7 @@ jobs:
       # in addition to contents:write (to push the PR branch).
       - name: Mint tap token
         id: tap-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.HOMEBREW_TAP_APP_ID }}
           private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
