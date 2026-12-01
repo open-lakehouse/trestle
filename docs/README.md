@@ -22,6 +22,9 @@ Design records and deeper explanations for Trestle.
 - [Neon from trestle](neon.md): what the `neon` CLI prints and does for branches,
   Postgres, object storage and functions (the WP2 spike), behind the Neon branch
   source.
+- [Hosting](hosting.md): where an environment's parts run (one orchestrator,
+  Compose or Kubernetes, plus Neon, Databricks and cloud sites), the
+  reachability check between them, and what each place renders. Design.
 - [crates.io proxy delay](crates-proxy.md): building the sibling repos against a
   fresh trestle or mangrove release while the proxy still hides it, with the
   `scripts/crates-proxy/` tooling.

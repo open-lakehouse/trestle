@@ -1,0 +1,195 @@
+# Hosting: targets, sites and reachability
+
+Status: design. Nothing in this document is implemented beyond what
+[Today](#today) lists. It decides where Kubernetes, Databricks and rendered
+infrastructure code fit in the planner before any of them is built, and the
+check that keeps a plan from wiring a remote service to a local one.
+
+An environment's parts can run in several places: on the laptop, on a Neon
+branch, in a Databricks workspace, in a Kubernetes cluster (kind or real), or as
+a cloud provider's managed service. The user picks an architecture, which means
+modules and where each one runs. The planner rejects one that can't work and
+renders what each place needs: compose files, a Neon deployment, a Databricks
+asset bundle, Helm values, Terraform. It also renders the steps that apply them.
+
+## Today
+
+- **One deploy target per environment.** `PlanCtx::target` selects a
+  [`DeployTarget`](../crates/stack-topology/src/target.rs) (`materialize`,
+  `deploy_steps`). `Compose` is the only built-in. `helm` exists only as the
+  unknown id the tests reject.
+- **Remote parts are hosted resources.** `selection.hosted[id]` gives a module
+  a `HostedKind` (Postgres, S3, AzureBlob, Function) and a `HostedVendor` (Neon,
+  NeonFunction, AwsRds, AzurePostgres, AwsS3, AzureStorage, Generic), grouped by
+  cloud (`neon`, `databricks`, `aws`, `azure`) in the graph. A hosted service is
+  `Placement::External { origin }`.
+- **Functions.** A module that declares `Provides::function`
+  (`unity-catalog-rs`, `headwaters`) can be hosted as a Neon Function.
+  `FunctionHosted` renders nothing locally, and its `requires()` and `needs()`
+  are empty ([multi-env.md](multi-env.md#where-services-run-hybrid-environments)).
+  `Plan::neon_requirements()` lists what the branch must supply. The function's
+  deploy step is markdown that tells the user to run `neon functions deploy`.
+- **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
+  `Container`) and a callee's `Placement` to an address
+  (`address/mod.rs`, `direct_target`). An integration's endpoint is built from
+  the provider's placement alone (`plan/integrations.rs`).
+- **Rendering.** Compose, the Envoy bootstrap, `LAYOUT.md`, the `README.md`
+  deploy steps, and `deploy/*.sh` for hosted Postgres and storage.
+- **Databricks** appears as a cloud group, as MLflow's and Omnigent's model
+  upstreams, and as the `databricks-app-rust` project template. It is not a
+  place a module runs.
+
+### The gap this design closes
+
+A function has no vantage. Nothing checks that what a function-hosted module
+calls can be reached from where it runs. If a policy provider ran in compose
+and served the protocol `unity-catalog-rs` asks for (`olai-authorize`), a Unity
+Catalog function would be handed `http://<service>:<port>` and fail at runtime.
+That is safe today only by accident: the one policy module, `opa`, serves
+`envoy-ext-authz-grpc`, so the integration is `Incompatible`. Modules work
+around the gap by hand. For example, `unity-catalog-rs`'s function seals with a
+local KEK because it can't reach the secret server's socket. A downstream
+deployment finds its PDP by rewriting its own hostname.
+
+## Model: one orchestrator, any number of sites
+
+The model keeps what exists and names two things that are now implicit:
+
+- **The orchestrator** is the environment's `DeployTarget`, the one place that
+  runs the modules' containers on a private network: `compose` today, and later
+  `kubernetes`. An environment has exactly one. kind and a real cluster are the
+  same target bound to different kube contexts, the way an instance binds a Neon
+  branch at `up` time (`NeonBranchSource`). The plan doesn't change between
+  them; the binding does.
+- **Sites** are the places outside the orchestrator that host modules or
+  resources. A site is a hosted vendor with an identity: one Neon branch, one
+  Databricks workspace, one cloud account's managed services. An environment has
+  zero or more. A module is placed either on the orchestrator (a `Container`
+  service) or on a site (`selection.hosted[id]`, as today).
+
+| Site | Hosts modules as | Hosts resources | Binds at `up` |
+|---|---|---|---|
+| Neon branch | Neon Functions (`Provides::function`) | Postgres, object storage, AI Gateway | `--neon-branch` (exists) |
+| Databricks workspace | Databricks Apps (new `Provides::app`) | Lakebase Postgres, UC volumes, AI Gateway; managed Unity Catalog and MLflow as providers | a Databricks CLI profile |
+| Cloud (AWS, Azure, GCP) | none | RDS, S3, Azure Postgres, Blob | the provider's credentials |
+| Generic | none | any `External` origin | nothing |
+
+The site owns its group in the graph (the cloud groups become site groups) and
+its slice of the plan's requirements. `Plan::neon_requirements()` becomes one
+case of `Plan::site_requirements(site)`.
+
+A Databricks workspace is mostly a *provider* site. Its Unity Catalog, MLflow and
+AI Gateway are modules whose placement is `External` (a `databricks-*`
+implementation of the `unity-catalog` API, the MLflow tracking API), the way
+`hosted-postgres` stands for a database it doesn't run. Apps are the only thing
+the planner deploys there.
+
+## Reachability
+
+A caller placed on a site has a new vantage, `Vantage::Remote { site }`. It is
+outside every orchestrator network and reaches what it calls over public
+endpoints only.
+
+| Caller \ callee | `Container` | `Host` | `External` on the same site | `External` elsewhere |
+|---|---|---|---|---|
+| `Container` (compose) | DNS name | `host.docker.internal` | origin | origin |
+| `Container` (kubernetes) | Service DNS | **unreachable** (kind: opt-in) | origin | origin |
+| `Host`, `InProcess` | published port | loopback | origin | origin |
+| `Remote { site }` | **unreachable** | **unreachable** | origin (site-private allowed) | origin |
+
+The planner checks every edge whose consumer is site-placed:
+
+- **Integrations.** A provider's endpoint is resolved from the consumer's vantage
+  rather than built from the provider's placement alone. `integrations.rs`
+  calls the resolver instead of formatting the URL.
+- **APIs a module consumes.** These are its client env references to other
+  modules' services (MLflow's registry → Unity Catalog).
+- **Function and app env.** Every `${…}` in `function_env` that names another
+  module's address.
+- **Required modules.** `FunctionHosted` keeps an empty `requires()` for
+  *rendering*, so nothing local starts for it. It exposes the inner module's
+  edges to the check through a separate `remote_requires()`.
+
+An unreachable edge is `PlanError::Unreachable { consumer, provider, edge,
+hint }`. The hint names the fix: place the provider on the consumer's site, use a
+site-hosted implementation, or keep the consumer on the orchestrator. Resource
+demands stay as they are: a function's deployment owns its database, as now.
+
+Two rules carry over from the networks design ([multi-env.md](multi-env.md#networks)):
+
+- A site-placed module is public. It authenticates its callers itself (Neon
+  Auth or olai-auth), and reachability never stands in for authorization.
+- The orchestrator's gateway may front a site-placed module (it does for Neon
+  Functions). It never makes an orchestrator-internal service reachable from a
+  site. Exposing a local service to a site (a tunnel) is out of scope.
+
+### The first case: a policy decision point
+
+The PDP is the motivating example, so it's the first test:
+
+- An `olai-pdp` module serves `olai-authorize` (olai-auth's PDP wire API). It
+  runs as a container, or as a function (`Provides::function`, slug `authz`)
+  with the policies as part of its configuration.
+- `unity-catalog-rs` on the orchestrator with `olai-pdp` on the orchestrator
+  plans as it does today: the endpoint is the container's DNS name.
+- `unity-catalog-rs` as a function with `olai-pdp` in compose is `Unreachable`,
+  with the hint to host `olai-pdp` on the same branch.
+- Both as functions plan. The UC function's `policy.url` is
+  `${AUTHZ_FUNCTION_URL}`, which comes from the integration, so the deployment
+  no longer derives it from its hostname. The token stays a named
+  `function_secret`.
+- `opa` (ext_authz over gRPC, Envoy's protocol) stays an orchestrator-only
+  policy provider. An OPA-decision-API route for UC OSS and unitycatalog-rs is a
+  second protocol on `olai-pdp` (#484), with the same placement rules.
+
+## Rendering per place
+
+Each orchestrator and each site has a renderer. Each renderer adds its own deploy
+steps to `README.md` through the existing `deploy_steps` seam, so the rendered
+instructions always match the files next to them.
+
+| Place | Renders | Applied with |
+|---|---|---|
+| Compose (exists) | `compose.yaml`, `modules/*`, `.env`, Envoy | `trestle up` |
+| Kubernetes | Helm values for one umbrella chart per environment (one subchart per module), or plain manifests; the Envoy bootstrap as a ConfigMap | `trestle up` with a kube context; `helm upgrade --install` by hand |
+| Neon branch | the functions' deployment (function set, env, named secrets, databases, buckets), as the `neon.ts` a downstream deploy repo applies (#364), with release assets from its manifest | `neon deploy`; a downstream CLI |
+| Databricks workspace | an asset bundle: `databricks.yml` with one `apps` resource per app-placed module, its `app.yaml`, and the Lakebase/volume resources it binds | `databricks bundle deploy` |
+| Cloud | Terraform modules for the hosted resources, in place of `deploy/*.sh` | `terraform apply` |
+
+The modules own their per-place specs, the way they own a per-target
+`RenderSpec` today. A module with no spec for the place it's put on is
+`UnsupportedOnTarget`, as now.
+
+## Order of work
+
+1. **Reachability and the PDP.** `Vantage::Remote`, resolver-based integration
+   endpoints, `remote_requires()`, `PlanError::Unreachable`, and the `olai-pdp`
+   module with both placements. Tests cover the three PDP cases above and keep the
+   neon-hybrid scenario green. This is small, and every later step relies on it.
+2. **Sites in the model.** Site identity on hosted resources,
+   `Plan::site_requirements`, graph groups per site. Behavior doesn't change
+   for existing environments.
+3. **Neon renderer** (#364). This makes Neon the first site whose deployment is
+   fully rendered, and gives downstream deploy repos their input.
+4. **Databricks site.** `Provides::app`, the bundle renderer, and the
+   Databricks-provided modules (Unity Catalog, MLflow, Lakebase). Its first
+   consumer is a single app (a factory server) with a Lakebase database.
+5. **Kubernetes target.** A spike on kind first: values rendering, the kube-context
+   binding, and a stack-runtime engine over `helm` and `kubectl`. The
+   reachability table above already covers it.
+6. **Terraform** for cloud-hosted resources.
+
+## Open questions
+
+- **`Host` from Kubernetes.** kind can map the host into the cluster, but a real
+  cluster can't. Should `Host` placement be refused on `kubernetes` outright, or
+  allowed only for a kind binding? (Proposed: refused, unless a binding declares
+  it.)
+- **Site-private reach.** A Databricks App reaching its workspace's Lakebase
+  without a public endpoint is allowed by the table. Does any site need that
+  distinction modeled more finely than "same site"?
+- **Chart ownership.** Should trestle ship the umbrella chart, or render values
+  for charts the upstreams publish? (Proposed: render values; ship a minimal
+  chart only for modules without one.)
+- **Identity at the PDP** for callers that send no bearer (UC OSS's OPA
+  integration). This belongs to #484 and doesn't change the placement rules.
