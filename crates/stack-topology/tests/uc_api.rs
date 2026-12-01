@@ -176,9 +176,13 @@ fn catalog_without(omit: &[&str]) -> Catalog {
 
 #[test]
 fn a_required_api_with_no_server_is_unserved() {
-    let err = catalog_without(&["unity-catalog-oss", "unity-catalog-rs"])
-        .plan(&Selection::modules(["puppygraph"]), &PlanCtx::default())
-        .unwrap_err();
+    let err = catalog_without(&[
+        "unity-catalog-oss",
+        "unity-catalog-rs",
+        "databricks-unity-catalog",
+    ])
+    .plan(&Selection::modules(["puppygraph"]), &PlanCtx::default())
+    .unwrap_err();
     assert_eq!(
         err,
         PlanError::UnservedApi {
@@ -199,6 +203,7 @@ fn a_required_api_with_several_servers_and_no_default_is_ambiguous() {
             module: ModuleId::from("puppygraph"),
             api: "unity-catalog".into(),
             providers: vec![
+                ModuleId::from("databricks-unity-catalog"),
                 ModuleId::from("unity-catalog-oss"),
                 ModuleId::from("unity-catalog-rs")
             ],
@@ -208,7 +213,7 @@ fn a_required_api_with_several_servers_and_no_default_is_ambiguous() {
 
 #[test]
 fn a_required_api_is_served_by_the_sole_implementation() {
-    let p = catalog_without(&["unity-catalog-oss"])
+    let p = catalog_without(&["unity-catalog-oss", "databricks-unity-catalog"])
         .plan(&Selection::modules(["puppygraph"]), &PlanCtx::default())
         .expect("plans");
     assert!(p.services.contains_key(&ModuleId::from("unity-catalog-rs")));

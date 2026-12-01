@@ -1,0 +1,5 @@
+# The Databricks CLI's deployment state.
+.databricks/
+# What the apps' directories get before a deploy (see README.md).
+apps/factory-server/factory-server.gz
+apps/factory-server/control-room

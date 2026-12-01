@@ -48,7 +48,7 @@ import { HostedSection } from "./HostedSection.js";
 import { ImplementationSection } from "./ImplementationSection.js";
 import { IntegrationsSection } from "./IntegrationsSection.js";
 import { PlatformSection } from "./PlatformSection.js";
-import { RunsAsSection, runsAsFunction } from "./RunsAsSection.js";
+import { RunsAsSection, runsOnSite } from "./RunsAsSection.js";
 
 export interface InspectorPanelProps {
   /** The inspected component's module id. */
@@ -133,8 +133,8 @@ export function InspectorPanel({
   const role = node?.role ?? module?.provider_of;
   const summary = node?.summary ?? module?.summary;
   const knobs = module?.knobs ?? [];
-  // A module run as a function has no container for its settings to configure.
-  const asFunction = !!module?.function && runsAsFunction(hosted);
+  // A module run on a site has no container for its settings to configure.
+  const asFunction = !!(module?.function || module?.app) && runsOnSite(hosted);
   const names = new Map(
     plan?.graph.nodes.map((n) => [n.id, n.display_name ?? n.id]) ?? [],
   );
@@ -213,7 +213,7 @@ export function InspectorPanel({
           />
         )}
 
-        {module?.function && !module.hosted && (
+        {(module?.function || module?.app) && !module.hosted && (
           <RunsAsSection
             module={module}
             hosted={hosted}

@@ -1,0 +1,34 @@
+{%- set b = stack.databricks_bundle -%}
+The environment's Databricks Apps ({% for app in b.apps %}`{{ app.spec.name }}`{% if not loop.last %}, {% endif %}{% endfor %}) deploy from the asset bundle in
+[`{{ b.dir }}/`]({{ b.dir }}/): `databricks.yml` declares each app and the workspace resources
+it is granted, and each app's directory under `apps/` is its source, with its `app.yaml`. The
+script needs the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/), signed in to the
+workspace
+{%- if b.profile %} as the profile `{{ b.profile }}` (`databricks auth login -p {{ b.profile }}`)
+{%- else %} (`databricks auth login`; `DATABRICKS_CONFIG_PROFILE` picks a profile){% endif %}. It runs
+`databricks bundle validate`, then `databricks bundle deploy`, then starts each app with
+`databricks bundle run`.
+{%- for app in b.apps if app.spec.files %}
+
+Before deploying, `{{ b.dir }}/apps/{{ app.spec.name }}/` needs what `{{ app.module }}` doesn't render (git-ignored):
+{% for f in app.spec.files %}
+- `{{ f.path }}`: {{ f.how }}
+{%- endfor %}
+{%- endfor %}
+{%- for app in b.apps if app.spec.secrets %}
+{%- if loop.first %}
+
+The apps read their secrets from the secret scope `secret_scope` (default `{{ b.secret_scope }}`;
+set `BUNDLE_VAR_secret_scope` for another). Create it and set each key once, with
+`databricks secrets create-scope` and `databricks secrets put-secret <scope> <key>`:
+{% endif %}
+{%- for s in app.spec.secrets %}
+- `{{ s.key }}`, read by `{{ app.spec.name }}` as `{{ s.env }}`
+{%- endfor %}
+{%- endfor %}
+{%- if b.apps | selectattr("database") | list %}
+
+An app's database is on the Lakebase branch `lakebase_branch` (default `production`) of the
+project `lakebase_project` (default `{{ b.lakebase_project }}`). The script passes
+`LAKEBASE_PROJECT` and `LAKEBASE_BRANCH` when they are set.
+{%- endif %}

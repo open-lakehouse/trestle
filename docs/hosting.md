@@ -1,8 +1,8 @@
 # Hosting: targets, sites and reachability
 
-Status: design, with steps 1 (reachability), 2 (sites in the model) and 3 (the
-Neon renderer, for the functions) of the [order of work](#order-of-work)
-implemented. Nothing else in this document is implemented beyond what
+Status: design, with steps 1 (reachability), 2 (sites in the model), 3 (the
+Neon renderer, for the functions) and 4 (the Databricks site) of the
+[order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
 [Today](#today) lists. It decides where Kubernetes, Databricks and rendered
 infrastructure code fit in the planner before any of them is built, and the
 check that keeps a plan from wiring a remote service to a local one.
@@ -21,17 +21,22 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   `deploy_steps`). `Compose` is the only built-in. `helm` exists only as the
   unknown id the tests reject.
 - **Remote parts are hosted resources.** `selection.hosted[id]` gives a module
-  a `HostedKind` (Postgres, S3, AzureBlob, Function) and a `HostedVendor` (Neon,
-  NeonFunction, AwsRds, AzurePostgres, AwsS3, AzureStorage, Generic). A hosted
-  service is `Placement::External { origin, site }`.
+  a `HostedKind` (Postgres, S3, AzureBlob, Function, App, Service) and a
+  `HostedVendor` (Neon, NeonFunction, AwsRds, AzurePostgres, AwsS3,
+  AzureStorage, DatabricksApp, DatabricksLakebase, DatabricksWorkspace,
+  Generic). A hosted service is `Placement::External { origin, site }`. The URL
+  of each one that serves an API (a function, an app, a workspace's service) is
+  `stack.hosted_urls` to templates.
 - **Sites.** A hosted resource is on a site (`SiteId`): its cloud (`neon`,
   `databricks`, `aws`, `azure`, or unnamed), and a name when an environment
   uses two of one cloud (`selection.hosted[id].site = "staging"`). The graph
   has one group per site (`GraphNodeDto::group_key`; an unnamed site keeps its
   cloud's group, and a named one is titled `Neon (staging)`). `Plan::sites()`
   lists them, and `Plan::site_requirements(site)` says what one must supply.
-  Its only case so far is Neon (`SiteRequirements::Neon`), and
-  `Plan::neon_requirements()` is that case across every Neon site.
+  Its cases are a Neon branch (`SiteRequirements::Neon`; `Plan::neon_requirements()`
+  is that case across every Neon site) and a Databricks workspace
+  (`SiteRequirements::Databricks`: its apps, Lakebase databases, the apps' secret
+  keys and the variables its connections read).
 - **Functions.** A module that declares `Provides::function`
   (`unity-catalog-rs`, `headwaters`) can be hosted as a Neon Function.
   `FunctionHosted` renders nothing locally, and its `requires()` and `needs()`
@@ -53,16 +58,18 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
   `Container`, `Remote { site }`) and a callee's `Placement` to an address
   (`address/mod.rs`, `direct_target`). `Remote` is a caller on a site, outside
-  the stack (a function). It reaches only `External` origins: those on its own
+  the stack (a function or an app). It reaches only `External` origins: those on its own
   site, and those elsewhere at their public origin. Anything else is
   `AddressError::Unreachable`. No origin is site-private yet, so the site
   doesn't change what is reachable. An integration's endpoint is resolved from
   the integrating module's vantage (`address::protocol_url`): `Remote` on its
-  site for a function-hosted module, `Container` otherwise.
-- **Reachability.** `plan/reach.rs` checks every edge of a function-hosted
-  module, as [Reachability](#reachability) describes. `FunctionHosted` keeps its
-  module's integrations and protocols, and exposes what it would require as
-  `remote_requires()`. An edge out of reach is `PlanError::Unreachable`.
+  site for a site-hosted module, `Container` otherwise.
+- **Reachability.** `plan/reach.rs` checks every edge of a module hosted on a
+  site (a function or an app), as [Reachability](#reachability) describes,
+  plus an app's `app.yaml` variables and its database. `SiteHosted`
+  (`plan/site_hosted.rs`) keeps its module's integrations and protocols, and
+  exposes what it would require as `remote_requires()`. An edge out of reach
+  is `PlanError::Unreachable`, with a hint naming the consumer's site.
 - **A decision point.** `olai-pdp` (breakwater's `pdp` image) serves
   `olai-authorize`, as a container or as the function `authz`. With
   `unity-catalog-rs` and `olai-pdp` both functions, the Unity Catalog deployment
@@ -72,9 +79,27 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   needs olai-auth sign-in, which trestle doesn't configure yet.
 - **Rendering.** Compose, the Envoy bootstrap, `LAYOUT.md`, the `README.md`
   deploy steps, and `deploy/*.sh` for hosted Postgres and storage.
-- **Databricks** appears as a cloud group, as MLflow's and Omnigent's model
-  upstreams, and as the `databricks-app-rust` project template. It is not a
-  place a module runs.
+- **Databricks.** A module that declares `Provides::app` (an `AppSpec`: name,
+  command, env, secrets from a scope, a Lakebase database, volumes, user API
+  scopes, files to drop in) can be hosted as a Databricks App
+  (`vendor = "databricks-app"`, `connection = { kind = "app" }`). Like a
+  function it renders nothing locally, but it keeps its `relational_db`
+  demand when its `AppSpec::database` is set, and the provider must be a
+  Lakebase in its own workspace (the stack's Postgres is `Unreachable`;
+  another site's database is `InvalidHosted`, since no app resource can grant
+  it). The workspace's own services are hosted modules too: `lakebase`
+  (Postgres), `databricks-unity-catalog` (serves `unity-catalog`; MLflow's
+  registry is then `databricks-uc`) and `databricks-mlflow`. Its AI Gateway
+  stays MLflow's and Omnigent's `upstream = "databricks"`, drawn in the
+  workspace's group. With an app in the plan, the rendered environment gets an
+  asset bundle under `databricks/` (`databricks_bundle`,
+  `render/databricks_bundle.rs`): `databricks.yml` with one `apps` resource
+  per app and its `postgres`, `secret` and `uc_securable` resources (and the
+  volumes), each app's `app.yaml` under `apps/<name>/`, and a `.gitignore`.
+  One README step validates, deploys and starts it with the Databricks CLI,
+  as the profile `[context.databricks] profile` names. The first app is
+  luminescent-lakehouse's factory server, which luminescent supplies as a
+  module manifest (the `databricks` scenario carries a copy).
 
 ### The gap this design closed
 
@@ -187,7 +212,7 @@ instructions always match the files next to them.
 | Compose (exists) | `compose.yaml`, `modules/*`, `.env`, Envoy | `trestle up` |
 | Kubernetes | Helm values for one umbrella chart per environment (one subchart per module), or plain manifests; the Envoy bootstrap as a ConfigMap | `trestle up` with a kube context; `helm upgrade --install` by hand |
 | Neon branch | the functions' deploy repository (exists, for a pinned release): `luminescent.toml`, `neon.ts`, `package.json`, the workflow, with env and secrets from the release's manifest (#364) | `luminescent deploy <branch>`, or a push to the repository |
-| Databricks workspace | an asset bundle: `databricks.yml` with one `apps` resource per app-placed module, its `app.yaml`, and the Lakebase/volume resources it binds | `databricks bundle deploy` |
+| Databricks workspace | an asset bundle (exists): `databricks.yml` with one `apps` resource per app-placed module, its `app.yaml`, and the Lakebase/volume resources it binds | `databricks bundle deploy` |
 | Cloud | Terraform modules for the hosted resources, in place of `deploy/*.sh` | `terraform apply` |
 
 The modules own their per-place specs, the way they own a per-target
@@ -209,7 +234,9 @@ The modules own their per-place specs, the way they own a per-target
    on luminescent-lakehouse#112.
 4. **Databricks site.** `Provides::app`, the bundle renderer, and the
    Databricks-provided modules (Unity Catalog, MLflow, Lakebase). Its first
-   consumer is a single app (a factory server) with a Lakebase database.
+   consumer is a single app (a factory server) with a Lakebase database. Done:
+   see [Today](#today). Deploying a bundle to a real workspace is still
+   untested.
 5. **Kubernetes target.** A spike on kind first: values rendering, the kube-context
    binding, and a stack-runtime engine over `helm` and `kubectl`. The
    reachability table above already covers it.

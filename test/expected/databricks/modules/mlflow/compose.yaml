@@ -1,0 +1,90 @@
+# MLflow tracking server, with its built-in AI Gateway
+services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0-full
+    restart: unless-stopped
+    depends_on:
+      rustfs-init:
+        condition: service_completed_successfully
+      gateway-certs:
+        condition: service_completed_successfully
+    entrypoint:
+      - "sh"
+      - "-c"
+      - 'if [ -z "$$MLFLOW_CRYPTO_KEK_PASSPHRASE" ]; then echo "mlflow: MLFLOW_CRYPTO_KEK_PASSPHRASE is not set; set it before starting the stack (see README.md)" >&2; exit 64; fi; exec "$$@"'
+      - "mlflow"
+    command:
+      - "mlflow"
+      - "server"
+      - "--serve-artifacts"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "5000"
+      - "--static-prefix"
+      - "/mlflow"
+      # One model registry per environment: MLflow's registry API and UI read and write the
+      # models of the Databricks workspace's Unity Catalog, as the workspace's own identity.
+      - "--registry-store-uri"
+      - "databricks-uc"
+    env_file:
+      - path: ./modules/mlflow/.env/mlflow.env
+        format: raw
+    environment:
+      # The Host headers MLflow accepts: browsers on localhost, or on any `*.localhost` name
+      # (an instance's own host label, which keeps its cookies apart from another
+      # instance's, or the gateway's name under auth), in-network callers through the
+      # gateway, and the gateway-init job calling it directly. A `.localhost` name only ever
+      # resolves to the loopback address (RFC 6761), so it can't be rebound to another host.
+      # Seals the provider keys the AI Gateway stores. Passed through from the process that
+      # starts the stack, never written here; see the README's key passphrase step. Unset,
+      # the entrypoint refuses to start (MLflow would fall back to a public default).
+      MLFLOW_CRYPTO_KEK_PASSPHRASE:
+      # The `databricks` secret holds no token, so the server's Databricks SDK authenticates from
+      # its environment: the workspace, and a token endpoint it fetches and refreshes tokens from.
+      DATABRICKS_HOST:
+      DATABRICKS_METADATA_SERVICE_URL:
+      # Or a static token, for the `databricks-uc` registry.
+      DATABRICKS_TOKEN:
+      MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*,envoy:10000,mlflow:5000"
+    expose:
+      - "5000"
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/mlflow/health')\""
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # Seeds the AI Gateway with one endpoint per configured model, routed to the upstream with the
+  # credentials passed in here. Idempotent: re-runs on every `up`, re-points only the endpoints
+  # it made when the upstream changes, and leaves the rest alone.
+  mlflow-gateway-init:
+    image: ghcr.io/mlflow/mlflow:v3.18.0-full
+    init: true
+    restart: "no"
+    command: ["python", "/seed_gateway.py"]
+    environment:
+      MLFLOW_URL: http://mlflow:5000/mlflow
+      MLFLOW_GATEWAY_MODELS: "databricks:databricks-claude-opus-5-5,databricks:databricks-claude-sonnet-5-5,databricks:databricks-claude-haiku-5-5"
+      MLFLOW_UPSTREAM: databricks
+      # Credentials, passed through from the process that starts the stack (a bare name takes
+      # the caller's value, or stays unset): never written into the rendered stack.
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      GEMINI_API_KEY:
+      DATABRICKS_HOST:
+      DATABRICKS_TOKEN:
+    configs:
+      - source: mlflow_seed_gateway
+        target: /seed_gateway.py
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/seeded"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

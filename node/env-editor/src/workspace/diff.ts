@@ -57,6 +57,9 @@ const VENDOR_LABEL: Record<HostedVendor, string> = {
   "aws-s3": "Amazon S3",
   "azure-storage": "Azure Storage",
   "neon-function": "Neon Function",
+  "databricks-app": "Databricks App",
+  "databricks-lakebase": "Lakebase",
+  "databricks-workspace": "Databricks workspace",
 };
 
 /** What a hosted entry is called: its vendor, or "(default)" for none. */

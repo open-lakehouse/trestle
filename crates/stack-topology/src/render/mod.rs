@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub mod compose;
+pub mod databricks_bundle;
 pub mod deploy;
 pub mod envoy;
 pub mod launch_env;

@@ -9,10 +9,10 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:ddd32d5955acaac4eed467d91e5dd6c6bb46aa77ac8b03ad5c34bae10a387da0"
+    "digest": "sha256:c49f57569e2bd4b491ce66aef9a2d9064e607209dd89dc11bd8c781e6534c13c"
   },
   "recipe": {
-    "digest": "sha256:91c76dcfc23165fb49fae6633ad479f1cf052abc6e45a783ed6a0e39042548f6"
+    "digest": "sha256:f378873b7f9c1511ede7f84fcb5d10dbb39b56b51e23602a436faae9731c5311"
   },
   "context": {
     "env_name": "docs-uc",

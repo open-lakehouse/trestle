@@ -102,6 +102,15 @@ pub fn render_steps(
     if plan.stack_facts.neon_deploy.is_some() {
         steps.extend(render_one(&neon_deploy_step(), &ctx, "neon", None)?);
     }
+    // The Databricks Apps, deployed from the bundle the environment carries, once for all.
+    if plan.stack_facts.databricks_bundle.is_some() {
+        steps.extend(render_one(
+            &databricks_deploy_step(),
+            &ctx,
+            "databricks",
+            None,
+        )?);
+    }
     for spec in target.deploy_steps(plan) {
         steps.extend(render_one(&spec, &ctx, target_id.as_str(), None)?);
     }
@@ -122,6 +131,19 @@ fn neon_deploy_step() -> DeployStepSpec {
         include_str!("../../templates/hosted/neon.deploy.md.jinja"),
     )
     .with_script(include_str!("../../templates/hosted/neon.deploy.sh.jinja"))
+}
+
+/// The step that deploys the plan's Databricks Apps from its asset bundle.
+fn databricks_deploy_step() -> DeployStepSpec {
+    DeployStepSpec::new(
+        "deploy",
+        DeployPhase::Provision,
+        "Deploy the Databricks Apps",
+        include_str!("../../templates/hosted/databricks.deploy.md.jinja"),
+    )
+    .with_script(include_str!(
+        "../../templates/hosted/databricks.deploy.sh.jinja"
+    ))
 }
 
 /// Render one step, its script named after `owner` (the module, or the target).

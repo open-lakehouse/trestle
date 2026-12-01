@@ -5,7 +5,9 @@ services:
     restart: unless-stopped
 {#- The stack's Unity Catalog server, whichever implementation serves the API. #}
 {%- set uc = stack.apis["unity-catalog"] %}
-{%- set uc_runs = uc and uc not in stack.functions %}
+{%- set uc_runs = uc and uc not in stack.hosted_urls %}
+{#- A Databricks workspace's Unity Catalog is MLflow's own `databricks-uc` registry. #}
+{%- set uc_databricks = uc == "databricks-unity-catalog" %}
 {%- if dependencies or uc_runs %}
     depends_on:
 {%- for dep in dependencies %}
@@ -34,11 +36,16 @@ services:
       - "--static-prefix"
       - "{{ env.BASE_PATH }}"
 {%- if uc %}
-{%- if uc in stack.functions %}
+{%- if uc_databricks %}
+      # One model registry per environment: MLflow's registry API and UI read and write the
+      # models of the Databricks workspace's Unity Catalog, as the workspace's own identity.
+      - "--registry-store-uri"
+      - "databricks-uc"
+{%- elif uc in stack.hosted_urls %}
       # One model registry per environment: MLflow's registry API and UI read and write the
       # models of Unity Catalog, which runs as a function and is called at its URL.
       - "--registry-store-uri"
-      - "uc:{{ stack.functions[uc].url }}"
+      - "uc:{{ stack.hosted_urls[uc] }}"
 {%- else %}
       # One model registry per environment: with Unity Catalog in the stack, MLflow's registry
       # API and UI read and write UC models, called directly on the compose network.
@@ -59,14 +66,18 @@ services:
       # starts the stack, never written here; see the README's key passphrase step. Unset,
       # the entrypoint refuses to start (MLflow would fall back to a public default).
       MLFLOW_CRYPTO_KEK_PASSPHRASE:
-{%- if knobs.upstream == "databricks" %}
+{%- if knobs.upstream == "databricks" or uc_databricks %}
       # The `databricks` secret holds no token, so the server's Databricks SDK authenticates from
       # its environment: the workspace, and a token endpoint it fetches and refreshes tokens from.
       DATABRICKS_HOST:
       DATABRICKS_METADATA_SERVICE_URL:
 {%- endif %}
+{%- if uc_databricks %}
+      # Or a static token, for the `databricks-uc` registry.
+      DATABRICKS_TOKEN:
+{%- endif %}
       MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*,{% if env.GATEWAY_INTERNAL_URL %}{{ env.GATEWAY_INTERNAL_URL | replace('http://', '') }},{% endif %}mlflow:5000{% if env.GATEWAY_AUTH == "true" %},{{ env.GATEWAY_HOST }},{{ env.GATEWAY_HOST }}:*{% endif %}"
-{%- if uc %}
+{%- if uc and not uc_databricks %}
       # Makes the mounted package visible: its entry point registers MLflow's OSS Unity Catalog
       # store for the `uc:` scheme, which the server otherwise doesn't accept.
       PYTHONPATH: /opt/trestle/mlflow-plugins

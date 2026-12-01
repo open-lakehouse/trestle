@@ -144,9 +144,12 @@ impl EnvManifest {
     /// [source](crate::EgressSelection::source); an older file has none (the launch
     /// environment), so it reads unchanged. Version 10 added the release the Neon Functions
     /// deploy from ([`PlanCtx::neon_release`](crate::PlanCtx::neon_release)); an older file has
-    /// none, so it reads unchanged.
+    /// none, so it reads unchanged. Version 11 added sites (a hosted resource's
+    /// [`site`](crate::HostedResource::site)) and the Databricks workspace apps deploy to
+    /// ([`PlanCtx::databricks`](crate::PlanCtx::databricks)); an older file has neither, so it
+    /// reads unchanged.
     pub fn current_version() -> u32 {
-        10
+        11
     }
 
     /// A manifest for `selection` under `context`, at the current schema version.

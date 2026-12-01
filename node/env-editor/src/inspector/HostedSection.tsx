@@ -25,6 +25,7 @@ const VENDORS: Record<HostedKind, { value: HostedVendor; label: string }[]> = {
     { value: "neon", label: "Neon" },
     { value: "aws-rds", label: "Amazon RDS" },
     { value: "azure-postgres", label: "Azure Database for PostgreSQL" },
+    { value: "databricks-lakebase", label: "Lakebase" },
   ],
   s3: [
     { value: "aws-s3", label: "Amazon S3" },
@@ -33,6 +34,11 @@ const VENDORS: Record<HostedKind, { value: HostedVendor; label: string }[]> = {
   ],
   azure_blob: [{ value: "azure-storage", label: "Azure Storage" }],
   function: [{ value: "neon-function", label: "Neon Function" }],
+  app: [{ value: "databricks-app", label: "Databricks App" }],
+  service: [
+    { value: "databricks-workspace", label: "Databricks workspace" },
+    { value: "generic", label: "Other" },
+  ],
 };
 
 /** An env-var reference (`${NAME}`), resolved from the environment when the
@@ -136,6 +142,24 @@ export function fieldsOf(c: HostedConnection): Field[] {
           value: c.url ?? "",
           set: (url) => ({ ...c, url: url || null }),
           hint: "Defaults to the function URL the bound Neon branch supplies.",
+        },
+      ];
+    case "app":
+      return [
+        {
+          label: "URL (optional)",
+          value: c.url ?? "",
+          set: (url) => ({ ...c, url: url || null }),
+          hint: "Defaults to the app URL the workspace supplies once deployed.",
+        },
+      ];
+    case "service":
+      return [
+        {
+          label: "URL",
+          value: c.url,
+          set: (url) => ({ ...c, url }),
+          hint: `The workspace's URL, typically ${envRef("DATABRICKS_HOST")}.`,
         },
       ];
   }

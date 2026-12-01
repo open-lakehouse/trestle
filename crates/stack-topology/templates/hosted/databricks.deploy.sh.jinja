@@ -1,0 +1,18 @@
+{%- set b = stack.databricks_bundle -%}
+# Needs the Databricks CLI, signed in to the workspace.
+cd {{ b.dir | shell }}
+{%- for app in b.apps %}
+{%- for f in app.spec.files %}
+[ -e {{ ("apps/" ~ app.spec.name ~ "/" ~ f.path) | shell }} ] || { echo "missing apps/{{ app.spec.name }}/{{ f.path }}: see README.md" >&2; exit 1; }
+{%- endfor %}
+{%- endfor %}
+{%- if b.apps | selectattr("database") | list %}
+if [ -n "${LAKEBASE_PROJECT:-}" ]; then export BUNDLE_VAR_lakebase_project="$LAKEBASE_PROJECT"; fi
+if [ -n "${LAKEBASE_BRANCH:-}" ]; then export BUNDLE_VAR_lakebase_branch="$LAKEBASE_BRANCH"; fi
+{%- endif %}
+{%- set p = (" -p " ~ (b.profile | shell)) if b.profile else "" %}
+databricks bundle validate{{ p }}
+databricks bundle deploy{{ p }}
+{%- for app in b.apps %}
+databricks bundle run {{ app.key | shell }}{{ p }}
+{%- endfor %}

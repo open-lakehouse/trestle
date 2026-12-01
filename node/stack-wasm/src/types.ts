@@ -53,6 +53,10 @@ export interface ModuleDto {
    *  the slug it is deployed under. A `hosted` entry with a `function`
    *  connection runs it as one. */
   function?: string;
+  /** Set for a service module that can run as a Databricks App: the app's
+   *  name. A `hosted` entry with an `app` connection runs it as one, deployed
+   *  from the environment's asset bundle. */
+  app?: string;
   /** The API it serves, when other implementations serve the same one (e.g.
    *  `unity-catalog`): modules with the same `api` are alternatives for one
    *  component. */
@@ -75,7 +79,13 @@ export interface HelperService {
 }
 
 /** What a hosted provider stands for (mirrors `HostedKind`). */
-export type HostedKind = "postgres" | "s3" | "azure_blob" | "function";
+export type HostedKind =
+  | "postgres"
+  | "s3"
+  | "azure_blob"
+  | "function"
+  | "app"
+  | "service";
 
 /** A hosted provider's kind and default configuration (mirrors
  *  `HostedModuleDto`). */
@@ -189,7 +199,10 @@ export type HostedVendor =
   | "azure-postgres"
   | "aws-s3"
   | "azure-storage"
-  | "neon-function";
+  | "neon-function"
+  | "databricks-app"
+  | "databricks-lakebase"
+  | "databricks-workspace";
 
 /** How a hosted provider is configured (mirrors the Rust `HostedResource`). */
 export interface HostedResource {
@@ -240,6 +253,19 @@ export type HostedConnection =
       kind: "function";
       /** The function's URL; defaults to `${<SLUG>_FUNCTION_URL}`. */
       url?: string | null;
+    }
+  | {
+      /** A service module run as a Databricks App. */
+      kind: "app";
+      /** The app's URL; defaults to `${<NAME>_APP_URL}`. */
+      url?: string | null;
+    }
+  | {
+      /** A service a site runs for the environment (a Databricks workspace's
+       *  Unity Catalog or MLflow). */
+      kind: "service";
+      /** Its URL, typically `${DATABRICKS_HOST}`. */
+      url: string;
     };
 
 /** An extra resource to provision (mirrors the Rust `ExtraResource`). */

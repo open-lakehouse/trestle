@@ -157,6 +157,10 @@ env-render SCENARIO:
   # The release manifest of the Neon Functions' release, when the scenario pins one.
   release="test/scenarios/{{ SCENARIO }}/neon-manifest.json"
   if [[ -f "$release" ]]; then cp "$release" "$dst/neon-manifest.json"; fi
+  # The module manifests the scenario's `[catalog] manifests` lists, kept beside env.toml.
+  for manifest in test/scenarios/{{ SCENARIO }}/*.module.yaml; do
+    if [[ -f "$manifest" ]]; then cp "$manifest" "$dst/"; fi
+  done
   cargo run --bin trestle -- env render "$dst" --force
 
 # Validate rendered compose syntax for a scenario.

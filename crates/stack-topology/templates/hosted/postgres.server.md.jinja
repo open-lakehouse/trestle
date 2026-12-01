@@ -8,6 +8,19 @@ Create a Neon project for the stack's databases. The script needs
 `NEON_API_KEY` set), and `jq`. It creates the project `trestle-{{ env_name }}` unless it exists
 (in `NEON_REGION`, default `aws-us-east-2`), then saves its id as `NEON_PROJECT_ID`
 {%- if saved %} and its connection details as {{ saved }}{% endif %} in `secrets.env`.
+{%- elif hosted.vendor == "databricks-lakebase" -%}
+Create a Lakebase project for the stack's databases. The script needs the
+[Databricks CLI](https://docs.databricks.com/dev-tools/cli/), signed in to the workspace
+(`databricks auth login`; `DATABRICKS_CONFIG_PROFILE` picks a profile). It creates the project
+`LAKEBASE_PROJECT` (default `trestle-{{ env_name }}`) unless it exists, and saves its id as
+`LAKEBASE_PROJECT` in `secrets.env`. Its default branch is `LAKEBASE_BRANCH` (default
+`production`).
+
+A Databricks App is granted its database through the bundle's app resource and needs nothing
+more. A container connects to the branch's endpoint as a workspace identity, with an OAuth token
+for its password: set {{ saved or "the connection's variables" }} to the endpoint's host, the
+identity, and a token from `databricks postgres generate-database-credential
+projects/<project>/branches/<branch>/endpoints/<endpoint>`. A token lasts an hour.
 {%- elif hosted.vendor == "aws-rds" -%}
 Create an Amazon RDS for PostgreSQL instance. The script needs the AWS CLI, signed in to the
 account (a profile, SSO, or keys), and `openssl`. It creates the instance `trestle-{{ env_name }}`

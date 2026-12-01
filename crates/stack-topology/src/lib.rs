@@ -70,6 +70,7 @@
 
 pub mod address;
 pub mod catalog;
+pub mod databricks_bundle;
 pub mod manifest;
 pub mod model;
 pub mod neon_deploy;
@@ -97,6 +98,7 @@ pub use model::platform::{
 pub use model::role::{Role, ServiceSpec};
 pub use model::site::SiteId;
 
+pub use catalog::app::{AppDatabase, AppFile, AppSecret, AppSpec, AppVolume};
 pub use catalog::credentials::{
     LOCAL_CREDENTIALS, LocalCredential, LocalCredentialError, LocalCredentials,
 };
@@ -112,19 +114,20 @@ pub use catalog::{
     Catalog, DATA_ROOT_DEFAULT, DATA_ROOT_VAR, HOST_PORT_VAR_PREFIX, baseline_catalog,
     baseline_catalog_with, baseline_selection,
 };
+pub use databricks_bundle::{BundleApp, DATABRICKS_BUNDLE_DIR, DatabricksBundle, DatabricksSite};
 
 pub use plan::resolve::{Edge, ExtraEdges, ResolveError, ResolvedGraph, resolve, resolve_with};
 pub use plan::routing::{AssignedRoute, Listener, RoutePlan};
 pub use plan::{
     AWS_CLOUD, AZURE_CLOUD, AppUpstream, AuthConfig, ClientSelection, ClusterConfig,
-    DATABRICKS_CLOUD, ENVOY_AUTH_KNOB, ENVOY_AUTH_KNOB_LEGACY, EXT_AUTHZ_PATH_EXTRA,
-    FunctionRequirement, GatewayConfig, GatewayRoute, GatewaySettings, HostedConnection,
-    HostedKind, HostedResource, HostedStepView, HostedVendor, Integration, IntegrationState,
-    ListenerConfig, LocalSecrets, ModuleBinding, NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD,
-    NeonRequirements, PYTHON_CLIENT_BASE_DEPENDENCIES, Plan, PlanCtx, PlanError, PolicyConfig,
-    PythonWorkspace, ReachEdge, Secrets, SecureOrigin, Selection, SiteRequirements,
-    TlsListenerConfig, TlsVirtualHost, TracingConfig, cloud_display_name, function_url_var,
-    is_valid_resource_name, resource_name_rule,
+    DATABRICKS_CLOUD, DatabricksRequirements, ENVOY_AUTH_KNOB, ENVOY_AUTH_KNOB_LEGACY,
+    EXT_AUTHZ_PATH_EXTRA, FunctionRequirement, GatewayConfig, GatewayRoute, GatewaySettings,
+    HostedConnection, HostedKind, HostedResource, HostedStepView, HostedVendor, Integration,
+    IntegrationState, ListenerConfig, LocalSecrets, ModuleBinding, NEON_AI_GATEWAY_TOKEN_VAR,
+    NEON_CLOUD, NeonRequirements, PYTHON_CLIENT_BASE_DEPENDENCIES, Plan, PlanCtx, PlanError,
+    PolicyConfig, PythonWorkspace, ReachEdge, Secrets, SecureOrigin, Selection, SiteRequirements,
+    TlsListenerConfig, TlsVirtualHost, TracingConfig, app_url_var, cloud_display_name,
+    function_url_var, is_valid_resource_name, resource_name_rule,
 };
 
 pub use render::compose::{

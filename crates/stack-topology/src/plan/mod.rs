@@ -51,7 +51,6 @@ mod bind;
 mod client_env;
 mod demands;
 pub mod egress;
-mod function;
 mod gateway;
 pub mod hosted;
 mod impersonation;
@@ -64,6 +63,7 @@ pub mod resolve;
 mod route;
 pub mod routing;
 mod settle;
+mod site_hosted;
 
 use crate::address::{AddressError, ServiceRef};
 use crate::catalog::Catalog;
@@ -94,9 +94,10 @@ pub use gateway::{
 };
 use hosted::SecretValues;
 pub use hosted::{
-    AWS_CLOUD, AZURE_CLOUD, DATABRICKS_CLOUD, FunctionRequirement, HostedConnection, HostedKind,
-    HostedResource, HostedStepView, HostedVendor, NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD,
-    NeonRequirements, Secrets, SiteRequirements, cloud_display_name, function_url_var,
+    AWS_CLOUD, AZURE_CLOUD, DATABRICKS_CLOUD, DatabricksRequirements, FunctionRequirement,
+    HostedConnection, HostedKind, HostedResource, HostedStepView, HostedVendor,
+    NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD, NeonRequirements, Secrets, SiteRequirements,
+    app_url_var, cloud_display_name, function_url_var,
 };
 pub use integrations::{Integration, IntegrationState};
 pub use names::{is_valid_resource_name, resource_name_rule};
@@ -373,6 +374,10 @@ pub struct PlanCtx {
     /// each function gets a markdown deploy step.
     #[serde(default, skip_serializing)]
     pub release_manifest: Option<ReleaseManifest>,
+    /// The Databricks workspace the environment's apps deploy to (`[context.databricks]`; see
+    /// [`databricks_bundle`](crate::databricks_bundle)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub databricks: Option<crate::DatabricksSite>,
 }
 
 fn is_zero(n: &u16) -> bool {
@@ -461,6 +466,7 @@ impl Default for PlanCtx {
             secrets: None,
             neon_release: None,
             release_manifest: None,
+            databricks: None,
         }
     }
 }
@@ -757,11 +763,11 @@ pub enum PlanError {
         /// What is wrong.
         reason: String,
     },
-    /// A module hosted off the stack (a Neon Function) calls a module the stack runs: from
-    /// outside the stack's network, it can't reach it. See [`reach`].
-    #[error("`{consumer}` runs as a function and can't reach `{provider}` ({edge}): {hint}")]
+    /// A module hosted on a site (a Neon Function, a Databricks App) calls a module the stack
+    /// runs: from outside the stack's network, it can't reach it. See [`reach`].
+    #[error("`{consumer}` runs outside the stack and can't reach `{provider}` ({edge}): {hint}")]
     Unreachable {
-        /// The function-hosted module making the call.
+        /// The site-hosted module making the call.
         consumer: ModuleId,
         /// The module it calls, which runs in the stack.
         provider: ModuleId,
@@ -1143,7 +1149,30 @@ impl Plan {
                 self.neon_site_requirements(Some(site)),
             ));
         }
-        None
+        let on_site: Vec<(&ModuleId, &HostedResource)> = self
+            .hosted
+            .iter()
+            .filter(|(_, r)| r.site_id() == *site && r.vendor().is_databricks())
+            .collect();
+        if on_site.is_empty() {
+            return None;
+        }
+        let mut req = hosted::DatabricksRequirements::default();
+        let mut vars = BTreeSet::new();
+        for (module, resource) in on_site {
+            if let Some(app) = self.stack_facts.apps.get(module.as_str()) {
+                req.apps.push(app.spec.name.clone());
+                req.secrets
+                    .extend(app.spec.secrets.iter().map(|s| s.key.clone()));
+            }
+            if resource.vendor() == HostedVendor::DatabricksLakebase {
+                req.databases
+                    .extend(resource.step_view(self.provisioned_by(module)).resources);
+            }
+            vars.extend(resource.connection.secret_refs());
+        }
+        req.vars = vars.into_iter().collect();
+        Some(SiteRequirements::Databricks(req))
     }
 
     /// Whether `site` is a Neon branch: something on it is Neon-hosted.
@@ -1315,8 +1344,8 @@ pub(super) struct GatewayWiring {
 ///
 /// The client environment is resolved last, through the finished plan's own addressing API.
 fn plan_env(selection: &Selection, catalog: &Catalog, ctx: &PlanCtx) -> Result<Plan, PlanError> {
-    // A module the selection hosts as a function plans as its hosted wrapper.
-    let functions = function::host_functions(selection, catalog)?;
+    // A module the selection hosts on a site plans as its hosted wrapper.
+    let functions = site_hosted::host_on_sites(selection, catalog)?;
     let catalog = functions.as_ref().unwrap_or(catalog);
     let selection = &*augment::normalize_platform(selection, catalog);
     let mut augmented = augment::augment(selection, catalog, ctx, false, false)?;

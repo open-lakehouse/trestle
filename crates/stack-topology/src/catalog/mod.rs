@@ -25,6 +25,7 @@ use std::sync::Arc;
 use crate::catalog::module::DataModule;
 use crate::catalog::module::{Module, ModuleId};
 
+pub mod app;
 pub(crate) mod baseline;
 pub mod credentials;
 pub mod deploy;
@@ -189,13 +190,17 @@ mod tests {
         let cat = baseline_catalog();
         assert_eq!(
             cat.providers_of("experiment_tracking"),
-            vec![&ModuleId::from("mlflow")]
+            vec![
+                &ModuleId::from("mlflow"),
+                &ModuleId::from("databricks-mlflow")
+            ]
         );
         assert_eq!(
             cat.providers_of("data_catalog"),
             vec![
                 &ModuleId::from("unity-catalog-oss"),
-                &ModuleId::from("unity-catalog-rs")
+                &ModuleId::from("unity-catalog-rs"),
+                &ModuleId::from("databricks-unity-catalog")
             ]
         );
     }

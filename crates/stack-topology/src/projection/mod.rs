@@ -107,6 +107,10 @@ pub struct ModuleDto {
     /// selection hosts it with a `hosted` entry whose connection is `{ kind = "function" }`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
+    /// Set for a service module that can run as a Databricks App: the app's name. A selection
+    /// hosts it with a `hosted` entry whose connection is `{ kind = "app" }`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     /// The API it serves, when other implementations serve the same one (e.g.
     /// `unity-catalog`): modules with the same `api` are alternatives for one component.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -362,6 +366,7 @@ pub fn catalog_dto_of(catalog: &Catalog) -> CatalogDto {
                     .unwrap_or_else(|| kind.default_resource()),
             }),
             function: m.provides().function.clone(),
+            app: m.provides().app.as_ref().map(|a| a.name.clone()),
             api: m.provides().api.clone(),
             requires_apis: m.provides().requires_apis.clone(),
             protocols: m.provides().protocols.clone(),

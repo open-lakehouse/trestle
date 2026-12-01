@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:ddd32d5955acaac4eed467d91e5dd6c6bb46aa77ac8b03ad5c34bae10a387da0"
+    "digest": "sha256:c49f57569e2bd4b491ce66aef9a2d9064e607209dd89dc11bd8c781e6534c13c"
   },
   "modules": [
     {
@@ -510,6 +510,43 @@
       }
     },
     {
+      "id": "lakebase",
+      "model": "lakebase",
+      "display_name": "Lakebase",
+      "summary": "The Lakebase Postgres of a Databricks workspace; README.md sets up its project.",
+      "category": "metadata_db",
+      "provider_of": "relational_db",
+      "requires": [],
+      "conflicts_with": [],
+      "resource_kinds": [
+        "relational_db"
+      ],
+      "resource_nouns": [
+        {
+          "kind": "relational_db",
+          "singular": "database",
+          "plural": "databases"
+        }
+      ],
+      "knobs": [],
+      "helpers": [],
+      "hosted": {
+        "kind": "postgres",
+        "default": {
+          "cloud": "databricks",
+          "vendor": "databricks-lakebase",
+          "connection": {
+            "kind": "postgres",
+            "host": "${LAKEBASE_HOST}",
+            "port": 5432,
+            "database": "{name}",
+            "username": "${LAKEBASE_USER}",
+            "password": "${LAKEBASE_PASSWORD}"
+          }
+        }
+      }
+    },
+    {
       "id": "mlflow",
       "model": "mlflow",
       "display_name": "MLflow",
@@ -580,6 +617,31 @@
         }
       ],
       "hosted": null
+    },
+    {
+      "id": "databricks-mlflow",
+      "model": "databricksMlflow",
+      "display_name": "MLflow (Databricks)",
+      "summary": "The MLflow tracking server of a Databricks workspace.",
+      "category": "ml",
+      "provider_of": "experiment_tracking",
+      "requires": [],
+      "conflicts_with": [],
+      "resource_kinds": [],
+      "resource_nouns": [],
+      "knobs": [],
+      "helpers": [],
+      "hosted": {
+        "kind": "service",
+        "default": {
+          "cloud": "databricks",
+          "vendor": "databricks-workspace",
+          "connection": {
+            "kind": "service",
+            "url": "${DATABRICKS_HOST}"
+          }
+        }
+      }
     },
     {
       "id": "unity-catalog-oss",
@@ -781,6 +843,32 @@
           ]
         }
       ]
+    },
+    {
+      "id": "databricks-unity-catalog",
+      "model": "databricksUnityCatalog",
+      "display_name": "Unity Catalog (Databricks)",
+      "summary": "The Unity Catalog of a Databricks workspace.",
+      "category": "lakehouse",
+      "provider_of": "data_catalog",
+      "requires": [],
+      "conflicts_with": [],
+      "resource_kinds": [],
+      "resource_nouns": [],
+      "knobs": [],
+      "helpers": [],
+      "hosted": {
+        "kind": "service",
+        "default": {
+          "cloud": "databricks",
+          "vendor": "databricks-workspace",
+          "connection": {
+            "kind": "service",
+            "url": "${DATABRICKS_HOST}"
+          }
+        }
+      },
+      "api": "unity-catalog"
     },
     {
       "id": "jaeger",
