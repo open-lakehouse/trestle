@@ -21,8 +21,7 @@
 //! [`port_conflicts`] checks the planned members against each other.
 //!
 //! Pure and WASM-clean, like [`manifest`](crate::manifest): (de)serialization works on strings,
-//! and only [`read_from`](WorkspaceManifest::read_from) / [`write_to`](WorkspaceManifest::write_to)
-//! touch the filesystem, behind the `std-io` feature.
+//! and only `read_from` / `write_to` touch the filesystem, behind the `std-io` feature.
 
 use std::collections::BTreeMap;
 

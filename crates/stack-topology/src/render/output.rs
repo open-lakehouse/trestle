@@ -7,8 +7,7 @@
 //!
 //! Building a [`MaterializedOutput`] is pure (no I/O), so it works in the browser too — a
 //! consumer can iterate [`files`](MaterializedOutput::files) without touching disk. Writing
-//! them is the one I/O step, behind [`write_to`](MaterializedOutput::write_to) and the
-//! non-default `std-io` feature, so the default build stays WASM-clean.
+//! them is the one I/O step, behind `write_to` and the non-default `std-io` feature, so the default build stays WASM-clean.
 
 use std::fmt::Write as _;
 
@@ -66,7 +65,7 @@ impl OutputFile {
 /// [`python_client_files`](crate::render::python_client::python_client_files)).
 ///
 /// Build one with [`Plan::materialize`](crate::Plan::materialize). Pure and WASM-clean;
-/// [`write_to`](Self::write_to) (behind the `std-io` feature) is the only step that does I/O.
+/// `write_to` (behind the `std-io` feature) is the only step that does I/O.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaterializedOutput {
     /// The files to write, in a deterministic order: the top-level `compose.yaml`, `.env`, and

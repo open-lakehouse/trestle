@@ -3,8 +3,8 @@
 //!
 //! A module is the reusable building block an environment is composed from: a unit a
 //! [`Selection`](crate::Selection) can pick (directly or by capability), authored either as
-//! data (a [`DataModule`], the [`Catalog::from_manifests`](crate::Catalog::from_manifests)
-//! shape) or as a hand-written [`Module`] impl when it varies its topology with a knob. A
+//! data (a [`DataModule`], the shape `Catalog::from_manifests`
+//! reads with the `catalog` feature) or as a hand-written [`Module`] impl when it varies its topology with a knob. A
 //! module:
 //!
 //! - declares the [`ServiceSpec`]s it contributes to the topology (often more than

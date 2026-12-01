@@ -10,8 +10,8 @@
 //!
 //! - [`baseline_catalog`] — an inlined, pure baseline built in Rust (the common
 //!   local-Lakehouse modules), always available with no I/O and no YAML dependency.
-//! - [`Catalog::from_manifests`] / [`Catalog::merge`] — assemble from
-//!   [`DataModule`] values authored as YAML (a `module.yaml` per module
+//! - `Catalog::from_manifests` (the `catalog` feature) / [`Catalog::merge`] — assemble from
+//!   [`crate::DataModule`] values authored as YAML (a `module.yaml` per module
 //!   directory) and overlay them onto the baseline. Parsing YAML is the feature-gated
 //!   `catalog` concern, kept out of the pure core; on-disk *discovery* (walking a directory
 //!   tree) is left to the consumer, which already owns embedding/IO. A YAML manifest is
@@ -39,7 +39,7 @@ pub use baseline::{
 /// A set of modules to plan against, with id and capability indexes.
 ///
 /// Modules are held as `Arc<dyn Module>` so the catalog is cheap to clone and a module can be
-/// either a data-authored [`DataModule`] or a hand-written logic type — the
+/// either a data-authored [`crate::DataModule`] or a hand-written logic type — the
 /// catalog treats them uniformly through the [`Module`] trait.
 #[derive(Clone, Default)]
 pub struct Catalog {

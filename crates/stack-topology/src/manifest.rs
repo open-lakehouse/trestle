@@ -31,9 +31,9 @@
 //! # Purity
 //!
 //! [`to_toml`](EnvManifest::to_toml) / [`from_toml`](EnvManifest::from_toml) are pure and
-//! WASM-clean (they produce / consume a `String`). Only [`read_from`](EnvManifest::read_from) /
-//! [`write_to`](EnvManifest::write_to) touch the filesystem, and they sit behind the `std-io`
-//! feature — mirroring [`MaterializedOutput::write_to`](crate::MaterializedOutput::write_to).
+//! WASM-clean (they produce / consume a `String`). Only `read_from` / `write_to` touch the
+//! filesystem, and they sit behind the `std-io` feature, mirroring
+//! `MaterializedOutput::write_to`.
 
 use serde::{Deserialize, Serialize};
 

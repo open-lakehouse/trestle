@@ -380,7 +380,7 @@ impl Endpoint {
 
     /// This endpoint with [`RouteOptions::inject_credential`] set: its module reaches it through
     /// the egress gateway, which adds `credential` to every request. The counterpart of
-    /// [`strip_client_credentials`](Self::strip_client_credentials) for an upstream outside the
+    /// `strip_client_credentials` (crate-internal) for an upstream outside the
     /// environment.
     pub fn inject_credential(mut self, credential: InjectedCredential) -> Endpoint {
         self.route.inject_credential = Some(credential);
