@@ -1,0 +1,6 @@
+[
+  {
+    "domain": "https://web.example.com",
+    "auth_provider": "better_auth"
+  }
+]

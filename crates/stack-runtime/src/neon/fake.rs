@@ -8,8 +8,9 @@ use async_trait::async_trait;
 
 use super::cli::{ApiBranches, first_json};
 use super::{
-    AiGateway, AiGatewayCredential, Branch, Connection, CreateBranch, Function, NeonControl,
-    NeonError, Storage, StorageCredential,
+    AiGateway, AiGatewayCredential, Branch, Connection, CreateBranch, DeployOptions, Function,
+    McpResource, NeonAuth, NeonControl, NeonError, NewOAuthClient, OAuthClient, OAuthClientUpdate,
+    OAuthProvider, OAuthResource, OAuthServer, OAuthServerUpdate, Storage, StorageCredential,
 };
 use crate::secrets::SecretValue;
 
@@ -30,6 +31,30 @@ pub enum NeonCall {
     CreateCredential(String, String),
     /// [`revoke_credential`](NeonControl::revoke_credential): branch id, token id.
     RevokeCredential(String, String),
+    /// [`deploy`](NeonControl::deploy): branch id, the directory.
+    Deploy(String, std::path::PathBuf),
+    /// [`set_function_env`](NeonControl::set_function_env): branch id, slug, the env names.
+    SetFunctionEnv(String, String, Vec<String>),
+    /// [`enable_neon_auth`](NeonControl::enable_neon_auth): branch id, database.
+    EnableNeonAuth(String, String),
+    /// [`update_oauth_server`](NeonControl::update_oauth_server): branch id.
+    UpdateOAuthServer(String),
+    /// [`add_auth_domain`](NeonControl::add_auth_domain): branch id, domain.
+    AddAuthDomain(String, String),
+    /// [`create_oauth_client`](NeonControl::create_oauth_client): branch id, name.
+    CreateOAuthClient(String, String),
+    /// [`update_oauth_client`](NeonControl::update_oauth_client): branch id, client id.
+    UpdateOAuthClient(String, String),
+}
+
+/// A branch's Neon Auth.
+#[derive(Clone, Default)]
+struct FakeAuth {
+    base_url: String,
+    server: OAuthServer,
+    domains: Vec<String>,
+    clients: Vec<OAuthClient>,
+    providers: Vec<OAuthProvider>,
 }
 
 #[derive(Clone, Default)]
@@ -42,6 +67,10 @@ struct FakeBranch {
     credentials: BTreeMap<String, String>,
     /// Whether its AI Gateway is enabled (never copied to a child: it is a branch setting).
     ai_gateway: bool,
+    /// Each function's env names.
+    function_env: BTreeMap<String, Vec<String>>,
+    /// Its Neon Auth, when enabled (copied to a child: its data lives in the branch's database).
+    auth: Option<FakeAuth>,
 }
 
 #[derive(Default)]
@@ -51,6 +80,8 @@ struct Inner {
     calls: Vec<NeonCall>,
     signed_in: bool,
     next: u32,
+    /// The functions (slug, env names) a [`deploy`](NeonControl::deploy) leaves on a branch.
+    deploys: Vec<(String, Vec<String>)>,
 }
 
 /// One Neon project in memory, behaving as the spike found the real one does (`docs/neon.md`):
@@ -143,6 +174,47 @@ impl FakeNeon {
         }
     }
 
+    /// Make [`deploy`](NeonControl::deploy) leave these functions (slug, env names) on the
+    /// branch, as a `neon.ts` declaring them would.
+    pub fn on_deploy(&self, functions: &[(&str, &[&str])]) {
+        self.lock().deploys = functions
+            .iter()
+            .map(|(slug, env)| {
+                (
+                    (*slug).to_owned(),
+                    env.iter().map(|e| (*e).to_owned()).collect(),
+                )
+            })
+            .collect();
+    }
+
+    /// The env names of the function `slug` on the branch `name_or_id`.
+    pub fn function_env_names(&self, name_or_id: &str, slug: &str) -> Vec<String> {
+        self.lock()
+            .branches
+            .iter()
+            .find(|b| b.branch.is(name_or_id))
+            .and_then(|b| b.function_env.get(slug).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Add the sign-in provider `id` to the Neon Auth of the branch `name_or_id` (a no-op while
+    /// it has none).
+    pub fn add_oauth_provider(&self, name_or_id: &str, id: &str) {
+        if let Some(auth) = self
+            .lock()
+            .branches
+            .iter_mut()
+            .find(|b| b.branch.is(name_or_id))
+            .and_then(|b| b.auth.as_mut())
+        {
+            auth.providers.push(OAuthProvider {
+                id: id.to_owned(),
+                kind: "shared".into(),
+            });
+        }
+    }
+
     /// Sign the CLI out (or back in).
     pub fn set_signed_in(&self, signed_in: bool) {
         self.lock().signed_in = signed_in;
@@ -191,6 +263,24 @@ impl FakeNeon {
             .find(|b| b.branch.is(name_or_id))
             .ok_or_else(|| NeonError::NoSuchBranch(name_or_id.to_owned()))?;
         Ok(f(b, calls))
+    }
+}
+
+impl FakeNeon {
+    /// `f` on the Neon Auth of the branch; an error, as the CLI's, while it has none.
+    fn with_auth<T>(
+        &self,
+        project: &str,
+        name_or_id: &str,
+        f: impl FnOnce(&mut FakeAuth, &str, &mut Vec<NeonCall>) -> T,
+    ) -> Result<T, NeonError> {
+        self.with_branch(project, name_or_id, |b, calls| match &mut b.auth {
+            Some(auth) => Ok(f(auth, &b.branch.id, calls)),
+            None => Err(NeonError::Failed {
+                command: "neon-auth".into(),
+                stderr: format!("Neon Auth is not configured for branch {}", b.branch.id),
+            }),
+        })?
     }
 }
 
@@ -263,6 +353,11 @@ impl NeonControl for FakeNeon {
             buckets: parent.buckets.clone(),
             credentials: parent.credentials.clone(),
             ai_gateway: false,
+            function_env: parent.function_env.clone(),
+            auth: parent.auth.clone().map(|a| FakeAuth {
+                base_url: a.base_url.replace(&parent.branch.id, &id),
+                ..a
+            }),
         };
         let branch = child.branch.clone();
         inner.branches.push(child);
@@ -448,5 +543,240 @@ impl NeonControl for FakeNeon {
                 token_id.to_owned(),
             ));
         })
+    }
+
+    async fn deploy(
+        &self,
+        project: &str,
+        branch: &str,
+        options: &DeployOptions,
+    ) -> Result<String, NeonError> {
+        let deploys = self.lock().deploys.clone();
+        self.with_branch(project, branch, |b, calls| {
+            for (slug, env) in deploys {
+                let url = format!("https://{}-{slug}.compute.fake.neon.tech/", b.branch.id);
+                b.functions.retain(|f| f.slug != slug);
+                b.functions.push(Function {
+                    slug: slug.clone(),
+                    invocation_url: url,
+                });
+                // `neon deploy` leaves env it doesn't declare alone.
+                let names = b.function_env.entry(slug).or_default();
+                for name in env {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            calls.push(NeonCall::Deploy(b.branch.id.clone(), options.dir.clone()));
+            String::new()
+        })
+    }
+
+    async fn function_env(
+        &self,
+        project: &str,
+        branch: &str,
+        slug: &str,
+    ) -> Result<Option<Vec<String>>, NeonError> {
+        self.with_branch(project, branch, |b, _| {
+            b.functions
+                .iter()
+                .any(|f| f.slug == slug)
+                .then(|| b.function_env.get(slug).cloned().unwrap_or_default())
+        })
+    }
+
+    async fn set_function_env(
+        &self,
+        project: &str,
+        branch: &str,
+        slug: &str,
+        _src: &Path,
+        env: &[(String, SecretValue)],
+    ) -> Result<(), NeonError> {
+        self.with_branch(project, branch, |b, calls| {
+            if !b.functions.iter().any(|f| f.slug == slug) {
+                return Err(NeonError::Failed {
+                    command: format!("functions deploy {slug}"),
+                    stderr: format!("function {slug} not found"),
+                });
+            }
+            let names = b.function_env.entry(slug.to_owned()).or_default();
+            for (name, _) in env {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+            calls.push(NeonCall::SetFunctionEnv(
+                b.branch.id.clone(),
+                slug.to_owned(),
+                env.iter().map(|(k, _)| k.clone()).collect(),
+            ));
+            Ok(())
+        })?
+    }
+
+    async fn neon_auth(&self, project: &str, branch: &str) -> Result<Option<NeonAuth>, NeonError> {
+        self.with_branch(project, branch, |b, _| {
+            b.auth.as_ref().map(|a| NeonAuth {
+                base_url: a.base_url.clone(),
+            })
+        })
+    }
+
+    async fn enable_neon_auth(
+        &self,
+        project: &str,
+        branch: &str,
+        database: &str,
+    ) -> Result<(), NeonError> {
+        self.with_branch(project, branch, |b, calls| {
+            if b.auth.is_none() {
+                b.auth = Some(FakeAuth {
+                    base_url: format!(
+                        "https://ep-{}.neonauth.c-8.eu-central-1.aws.neon.tech/{database}/auth",
+                        b.branch.id
+                    ),
+                    ..FakeAuth::default()
+                });
+            }
+            calls.push(NeonCall::EnableNeonAuth(
+                b.branch.id.clone(),
+                database.to_owned(),
+            ));
+        })
+    }
+
+    async fn oauth_server(&self, project: &str, branch: &str) -> Result<OAuthServer, NeonError> {
+        self.with_auth(project, branch, |a, _, _| a.server.clone())
+    }
+
+    async fn update_oauth_server(
+        &self,
+        project: &str,
+        branch: &str,
+        update: &OAuthServerUpdate,
+    ) -> Result<(), NeonError> {
+        update.check()?;
+        self.with_auth(project, branch, |a, id, calls| {
+            match update {
+                OAuthServerUpdate::Resources(resources) => {
+                    a.server.resources = resources
+                        .iter()
+                        .map(|r| OAuthResource {
+                            identifier: r.clone(),
+                        })
+                        .collect();
+                }
+                OAuthServerUpdate::Enable {
+                    login_page,
+                    consent_page,
+                    mcp_resource,
+                } => {
+                    a.server.enabled = true;
+                    a.server.login_page = Some(login_page.clone());
+                    a.server.consent_page = Some(consent_page.clone());
+                    if let Some(mcp) = mcp_resource {
+                        a.server.mcp = Some(McpResource {
+                            resource: Some(mcp.clone()),
+                        });
+                    }
+                }
+            }
+            calls.push(NeonCall::UpdateOAuthServer(id.to_owned()));
+        })
+    }
+
+    async fn auth_domains(&self, project: &str, branch: &str) -> Result<Vec<String>, NeonError> {
+        self.with_auth(project, branch, |a, _, _| a.domains.clone())
+    }
+
+    async fn add_auth_domain(
+        &self,
+        project: &str,
+        branch: &str,
+        domain: &str,
+    ) -> Result<(), NeonError> {
+        self.with_auth(project, branch, |a, id, calls| {
+            if !a.domains.iter().any(|d| d == domain) {
+                a.domains.push(domain.to_owned());
+            }
+            calls.push(NeonCall::AddAuthDomain(id.to_owned(), domain.to_owned()));
+        })
+    }
+
+    async fn oauth_clients(
+        &self,
+        project: &str,
+        branch: &str,
+    ) -> Result<Vec<OAuthClient>, NeonError> {
+        self.with_auth(project, branch, |a, _, _| a.clients.clone())
+    }
+
+    async fn create_oauth_client(
+        &self,
+        project: &str,
+        branch: &str,
+        client: &NewOAuthClient,
+    ) -> Result<(), NeonError> {
+        client.check()?;
+        let n = {
+            let mut inner = self.lock();
+            inner.next += 1;
+            inner.next
+        };
+        self.with_auth(project, branch, |a, id, calls| {
+            a.clients.push(OAuthClient {
+                client_id: format!("fake-client-{n}"),
+                name: client.name.clone(),
+                kind: "public".into(),
+                redirect_uris: client.redirect_uris.clone(),
+                resources: client.resources.clone(),
+            });
+            calls.push(NeonCall::CreateOAuthClient(
+                id.to_owned(),
+                client.name.clone(),
+            ));
+        })
+    }
+
+    async fn update_oauth_client(
+        &self,
+        project: &str,
+        branch: &str,
+        client_id: &str,
+        update: &OAuthClientUpdate,
+    ) -> Result<(), NeonError> {
+        update.check()?;
+        self.with_auth(project, branch, |a, id, calls| {
+            let client = a
+                .clients
+                .iter_mut()
+                .find(|c| c.client_id == client_id)
+                .ok_or_else(|| NeonError::Failed {
+                    command: format!("neon-auth oauth-client update {client_id}"),
+                    stderr: "client not found".into(),
+                })?;
+            if let Some(uris) = &update.redirect_uris {
+                client.redirect_uris = uris.clone();
+            }
+            if let Some(resources) = &update.resources {
+                client.resources = resources.clone();
+            }
+            calls.push(NeonCall::UpdateOAuthClient(
+                id.to_owned(),
+                client_id.to_owned(),
+            ));
+            Ok(())
+        })?
+    }
+
+    async fn oauth_providers(
+        &self,
+        project: &str,
+        branch: &str,
+    ) -> Result<Vec<OAuthProvider>, NeonError> {
+        self.with_auth(project, branch, |a, _, _| a.providers.clone())
     }
 }

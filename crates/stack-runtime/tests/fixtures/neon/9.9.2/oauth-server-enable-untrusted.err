@@ -1,0 +1,1 @@
+ERROR: loginPage origin must be one of the project's trusted origins — add it first via the domains API; reason:"loginPage origin must be one of the project's trusted origins — add it first via the domains API", code:"OAUTH_PROVIDER_PAGE_NOT_TRUSTED_ORIGIN"

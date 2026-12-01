@@ -1,0 +1,95 @@
+{
+  "branch": {
+    "id": "br-muddy-lake-bgw1op2i",
+    "project_id": "cold-pine-31940897",
+    "parent_id": "br-plain-mode-bg33vpwk",
+    "parent_lsn": "0/2074780",
+    "name": "spike-a",
+    "slug": "br-muddy-lake-bgw1op2i",
+    "project_slug": "cold-pine-31940897",
+    "current_state": "init",
+    "pending_state": "ready",
+    "state_changed_at": "2026-12-01T14:27:32Z",
+    "creation_source": "console",
+    "primary": false,
+    "default": false,
+    "protected": false,
+    "cpu_used_sec": 0,
+    "compute_time_seconds": 0,
+    "active_time_seconds": 0,
+    "written_data_bytes": 0,
+    "data_transfer_bytes": 0,
+    "created_at": "2026-12-01T14:27:32Z",
+    "updated_at": "2026-12-01T14:27:32Z",
+    "ttl_interval_seconds": 10799,
+    "expires_at": "2026-12-01T17:27:31Z",
+    "created_by": {
+      "name": "<personal-5>",
+      "image": "<personal-1>"
+    },
+    "init_source": "parent-data"
+  },
+  "endpoints": [
+    {
+      "host": "ep-young-tree-bg2j0s2n.c-9.eu-central-1.aws.neon.tech",
+      "hosts": {
+        "read_write_host": "ep-young-tree-bg2j0s2n.c-9.eu-central-1.aws.neon.tech",
+        "read_write_pooled_host": "ep-young-tree-bg2j0s2n-pooler.c-9.eu-central-1.aws.neon.tech"
+      },
+      "id": "ep-young-tree-bg2j0s2n",
+      "slug": "ep-young-tree-bg2j0s2n",
+      "branch_slug": "br-muddy-lake-bgw1op2i",
+      "project_slug": "cold-pine-31940897",
+      "project_id": "cold-pine-31940897",
+      "branch_id": "br-muddy-lake-bgw1op2i",
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "region_id": "aws-eu-central-1",
+      "type": "read_write",
+      "current_state": "init",
+      "pending_state": "active",
+      "group": {
+        "size": {
+          "min": 1,
+          "max": 1
+        },
+        "allow_readable_secondaries": false,
+        "computes": [
+          {
+            "binding_id": "wbf",
+            "current_state": "init",
+            "pending_state": "active",
+            "role": "read_write",
+            "compute_host": "ep-young-tree-bg2j0s2n-wbf.c-9.eu-central-1.aws.neon.tech",
+            "compute_pooled_host": "ep-young-tree-bg2j0s2n-wbf-pooler.c-9.eu-central-1.aws.neon.tech",
+            "created_at": "2026-12-01T14:27:33Z",
+            "updated_at": "2026-12-01T14:27:33Z"
+          }
+        ]
+      },
+      "settings": {},
+      "pooler_enabled": false,
+      "pooler_mode": "transaction",
+      "disabled": false,
+      "passwordless_access": true,
+      "creation_source": "console",
+      "created_at": "2026-12-01T14:27:33Z",
+      "updated_at": "2026-12-01T14:27:33Z",
+      "proxy_host": "c-9.eu-central-1.aws.neon.tech",
+      "suspend_timeout_seconds": 0,
+      "provisioner": "k8s-neonvm"
+    }
+  ],
+  "connection_uris": [
+    {
+      "connection_uri": "postgresql://neondb_owner:<password-1>@ep-young-tree-bg2j0s2n.c-9.eu-central-1.aws.neon.tech/neondb?sslmode=require",
+      "connection_parameters": {
+        "database": "neondb",
+        "password": "<password-1>",
+        "role": "neondb_owner",
+        "host": "ep-young-tree-bg2j0s2n.c-9.eu-central-1.aws.neon.tech",
+        "pooler_host": "ep-young-tree-bg2j0s2n-pooler.c-9.eu-central-1.aws.neon.tech"
+      }
+    }
+  ]
+}

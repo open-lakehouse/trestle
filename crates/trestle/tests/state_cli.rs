@@ -26,7 +26,7 @@ impl Home {
     /// it, so the real Neon CLI is never called.
     fn write_neon_stub(&self) {
         let fx = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../stack-runtime/tests/fixtures/neon/8.16.0");
+            .join("../stack-runtime/tests/fixtures/neon/9.9.2");
         let branch = |id: &str, name: &str, default: bool| {
             format!(
                 r#"{{"id":"{id}","name":"{name}","parent_id":null,"default":{default},"expires_at":null}}"#
@@ -92,6 +92,8 @@ esac
             .env("TRESTLE_FAKE_ENGINE", self.path("engine.json"))
             .env("TRESTLE_FAKE_KEYCHAIN", self.path("keychain.json"))
             .env("NEON_CLI", self.path("neon"))
+            // Nothing serves the stub's databases: don't wait for them.
+            .env("NEON_DATABASE_WAIT", "0")
             // MLflow's key passphrase, which its module requires.
             .env("MLFLOW_CRYPTO_KEK_PASSPHRASE", "state-cli-passphrase")
             .env_remove("TRESTLE_LOG");
@@ -689,7 +691,7 @@ fn a_hybrid_environment_runs_on_a_bound_neon_branch() {
     let keychain = home.keychain();
     let (key, secret) = keychain.iter().next().unwrap();
     assert!(key.starts_with("neon/demo/dev/r1/nak_live_"), "{key}");
-    assert_eq!(secret, "<s3-secret-access-key-1>");
+    assert_eq!(secret, "<s3-secret-access-key-2>");
 
     let ps = home.json(&["ps", "--json"], "instances");
     assert_eq!(ps[0]["neon_branch"], "main");
@@ -704,7 +706,7 @@ fn a_hybrid_environment_runs_on_a_bound_neon_branch() {
     );
     assert_eq!(vars["PGHOST"]["provenance"]["name"], "neon");
     assert_eq!(vars["NEON_S3_SECRET_ACCESS_KEY"]["secret"], true);
-    assert!(!effective.to_string().contains("<s3-secret-access-key-1>"));
+    assert!(!effective.to_string().contains("<s3-secret-access-key-2>"));
     assert!(!effective.to_string().contains("<password-1>"));
 
     // `up` again keeps the binding: nothing is minted twice.
