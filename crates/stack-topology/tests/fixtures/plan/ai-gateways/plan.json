@@ -502,7 +502,10 @@
         "role": "object_store",
         "placement": {
           "kind": "external",
-          "origin": "${NEON_S3_ENDPOINT}"
+          "origin": "${NEON_S3_ENDPOINT}",
+          "site": {
+            "cloud": "neon"
+          }
         },
         "endpoints": [
           {

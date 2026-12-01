@@ -212,6 +212,7 @@ fn on_uc_function(uc_url: Option<&str>) -> Plan {
         ModuleId::from("unity-catalog-rs"),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(HostedVendor::NeonFunction),
             connection: HostedConnection::Function { url: None },
         },

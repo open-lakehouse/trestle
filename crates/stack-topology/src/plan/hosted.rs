@@ -147,6 +147,7 @@ impl HostedKind {
     pub fn default_resource(self) -> HostedResource {
         HostedResource {
             cloud: self.default_cloud().map(Into::into),
+            site: None,
             vendor: Some(self.default_vendor()),
             connection: self.default_connection(),
         }
@@ -270,6 +271,12 @@ pub struct HostedResource {
     /// label that groups hosted resources in the topology. `None` for an unnamed environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<String>,
+    /// Which of the cloud's sites it is on (a Neon branch, a Databricks workspace, a cloud
+    /// account), when the environment uses more than one of the same cloud: resources with the
+    /// same `cloud` and `site` are on one [site](crate::SiteId). `None` for the cloud's only
+    /// site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     /// Who runs it, which decides its setup steps; defaults to the kind's
     /// [default vendor](HostedKind::default_vendor). The planner fills it in, along with a
     /// `cloud` derived from it.
@@ -280,6 +287,15 @@ pub struct HostedResource {
 }
 
 impl HostedResource {
+    /// The [site](crate::SiteId) it is on: its `cloud` (`""` when unnamed) and `site`. Read
+    /// after planning, when the cloud is filled in from the vendor.
+    pub fn site_id(&self) -> crate::SiteId {
+        crate::SiteId {
+            cloud: self.cloud.clone().unwrap_or_default(),
+            name: self.site.clone(),
+        }
+    }
+
     /// The effective vendor: the configured one, else the kind's default.
     pub fn vendor(&self) -> HostedVendor {
         self.vendor
@@ -1054,16 +1070,38 @@ pub struct FunctionRequirement {
     pub secrets: Vec<String>,
 }
 
-/// The [`NeonRequirements`] of `hosted` resources, with each provider's provisioned names from
-/// `provisioned` and each function's slug and deployment from `functions`.
+/// What one [site](crate::SiteId) must supply, by the kind of site it is (see
+/// [`Plan::site_requirements`](super::Plan::site_requirements)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SiteRequirements {
+    /// A Neon branch.
+    Neon(NeonRequirements),
+}
+
+impl HostedVendor {
+    /// Whether a resource of this vendor is on a Neon branch.
+    pub fn is_neon(self) -> bool {
+        matches!(self, HostedVendor::Neon | HostedVendor::NeonFunction)
+    }
+}
+
+/// The [`NeonRequirements`] of `hosted` resources (those on `site` alone, or on every site when
+/// it is `None`), with each provider's provisioned names from `provisioned` and each function's
+/// slug and deployment from `functions`.
 pub(super) fn neon_requirements<'a>(
     hosted: &BTreeMap<ModuleId, HostedResource>,
+    site: Option<&crate::SiteId>,
     provisioned: impl Fn(&ModuleId) -> &'a [String],
     functions: impl Fn(&ModuleId) -> Option<&'a HostedFunction>,
 ) -> NeonRequirements {
     let mut out = NeonRequirements::default();
     let mut vars = BTreeSet::new();
-    for (module, resource) in hosted {
+    let on_site = hosted
+        .iter()
+        .filter(|(_, resource)| site.is_none_or(|site| resource.site_id() == *site));
+    for (module, resource) in on_site {
         let view = resource.step_view(provisioned(module));
         match (resource.vendor(), &resource.connection) {
             (HostedVendor::Neon, HostedConnection::Postgres { .. }) => {
@@ -1267,6 +1305,7 @@ mod tests {
             ModuleId::from("aws-s3"),
             HostedResource {
                 cloud: None,
+                site: None,
                 vendor: None,
                 connection: rds(),
             },

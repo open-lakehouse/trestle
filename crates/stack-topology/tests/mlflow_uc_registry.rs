@@ -134,7 +134,7 @@ fn with_unity_catalog_the_server_serves_its_registry_from_uc() {
 fn with_unity_catalog_clients_use_uc_as_their_registry() {
     let p = plan(&["mlflow", "unity-catalog-oss"]);
     for vantage in [Vantage::Host, Vantage::Container] {
-        let env = p.client_env(vantage);
+        let env = p.client_env(vantage.clone());
         // The MLflow client appends `/api/2.1/unity-catalog` to the `uc:` origin itself.
         let uc_url = env.get("UNITY_CATALOG_URL").expect("UC address");
         let origin = uc_url

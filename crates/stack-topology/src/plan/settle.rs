@@ -215,6 +215,7 @@ pub(super) fn settle(
                             .module(id)
                             .map(|m| m.provides().function_secrets.clone())
                             .unwrap_or_default(),
+                        site: hosted.resources[id].site_id(),
                     },
                 )
             })
@@ -257,9 +258,11 @@ pub(super) fn settle(
         if let Some(provider) = hosted.modules.get(module.id()) {
             let fronted = stack_facts.functions.contains_key(module.id().as_str())
                 && super::gateway::frontable(&provider.origin);
+            let site = hosted.resources[module.id()].site_id();
             for service in &mut module_services {
                 service.placement = Placement::External {
                     origin: provider.origin.clone(),
+                    site: Some(site.clone()),
                 };
                 for endpoint in &mut service.endpoints {
                     if !fronted {

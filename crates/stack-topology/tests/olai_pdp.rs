@@ -26,6 +26,7 @@ fn as_function(mut selection: Selection, id: &str) -> Selection {
         ModuleId::from(id),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(HostedVendor::NeonFunction),
             connection: HostedConnection::Function { url: None },
         },

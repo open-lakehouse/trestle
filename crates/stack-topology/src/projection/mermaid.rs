@@ -30,23 +30,28 @@ pub fn graph_mermaid(graph: &GraphDto) -> String {
 
     let mut out = String::from("flowchart LR\n");
 
-    // The stack's own nodes first, then each cloud's hosted providers in a subgraph, clouds in
+    // The stack's own nodes first, then each site's hosted providers in a subgraph, sites in
     // order of their first node.
-    let mut clouds: Vec<&str> = Vec::new();
+    // A site's group (`cloud<N>`) is titled by its first node's group name.
+    let mut sites: Vec<(String, String)> = Vec::new();
     for (i, node) in graph.nodes.iter().enumerate() {
-        match node.cloud.as_deref() {
+        match node.group_key() {
             None => {
                 let _ = writeln!(out, "    {}", node_line(i, node));
             }
-            Some(cloud) if !clouds.contains(&cloud) => clouds.push(cloud),
+            Some(key) if !sites.iter().any(|(k, _)| *k == key) => {
+                let title = node.cloud_name.clone().unwrap_or_else(|| {
+                    crate::cloud_display_name(node.cloud.as_deref().unwrap_or_default()).to_string()
+                });
+                sites.push((key, title));
+            }
             Some(_) => {}
         }
     }
-    for (c, cloud) in clouds.iter().enumerate() {
-        let title = crate::cloud_display_name(cloud);
+    for (c, (key, title)) in sites.iter().enumerate() {
         let _ = writeln!(out, "    subgraph cloud{c}[\"{}\"]", escape(title));
         for (i, node) in graph.nodes.iter().enumerate() {
-            if node.cloud.as_deref() == Some(cloud) {
+            if node.group_key().as_ref() == Some(key) {
                 let _ = writeln!(out, "        {}", node_line(i, node));
             }
         }
@@ -197,6 +202,7 @@ mod tests {
             placement: None,
             cloud: None,
             cloud_name: None,
+            site: None,
             api: None,
             surfaces: vec![],
             offers: vec![],

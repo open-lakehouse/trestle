@@ -18,6 +18,7 @@ fn hybrid_selection() -> Selection {
         ModuleId::from("hosted-postgres"),
         HostedResource {
             cloud: Some("aws".into()),
+            site: None,
             vendor: None,
             connection: HostedConnection::Postgres {
                 host: "db.example.com".into(),
@@ -33,6 +34,7 @@ fn hybrid_selection() -> Selection {
         ModuleId::from("aws-s3"),
         HostedResource {
             cloud: Some("aws".into()),
+            site: None,
             vendor: None,
             connection: HostedConnection::S3 {
                 region: "us-east-1".into(),
@@ -325,6 +327,7 @@ fn a_preview_without_secrets_keeps_the_references() {
 fn a_hosted_entry_must_configure_a_hosted_module_of_its_kind() {
     let postgres = HostedResource {
         cloud: None,
+        site: None,
         vendor: None,
         connection: HostedConnection::Postgres {
             host: "db".into(),
@@ -401,6 +404,7 @@ fn azure_storage_binds_abfss_uris_for_the_account() {
         ModuleId::from("azure-storage"),
         HostedResource {
             cloud: Some("azure".into()),
+            site: None,
             vendor: None,
             connection: HostedConnection::AzureBlob {
                 account: "lakeacct".into(),

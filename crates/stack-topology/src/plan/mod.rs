@@ -42,7 +42,7 @@
 //! [`PlanError::PrefixCollision`]: the planner fails, and the fix is an explicit
 //! prefix override on one of them — making the exception visible and local.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -96,7 +96,7 @@ use hosted::SecretValues;
 pub use hosted::{
     AWS_CLOUD, AZURE_CLOUD, DATABRICKS_CLOUD, FunctionRequirement, HostedConnection, HostedKind,
     HostedResource, HostedStepView, HostedVendor, NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD,
-    NeonRequirements, Secrets, cloud_display_name, function_url_var,
+    NeonRequirements, Secrets, SiteRequirements, cloud_display_name, function_url_var,
 };
 pub use integrations::{Integration, IntegrationState};
 pub use names::{is_valid_resource_name, resource_name_rule};
@@ -914,16 +914,16 @@ impl GatewayFacts {
     /// A [`Remote`](Vantage::Remote) caller can't reach the gateway at all, and the resolver's
     /// entry points ([`ServiceRef::address`], the client environment's gateway origin) reject it
     /// before asking; it is grouped with the host here only so the match stays total.
-    pub(crate) fn shared_listener(&self, from: Vantage) -> (Scheme, String, u16) {
+    pub(crate) fn shared_listener(&self, from: &Vantage) -> (Scheme, String, u16) {
         match (from, &self.secure) {
             (Vantage::Container, None) => (Scheme::Http, self.service.clone(), self.internal_port),
             (Vantage::Container, Some(s)) => {
                 (Scheme::Http, s.internal_host.clone(), self.internal_port)
             }
-            (Vantage::Host | Vantage::InProcess | Vantage::Remote, None) => {
+            (Vantage::Host | Vantage::InProcess | Vantage::Remote { .. }, None) => {
                 (Scheme::Http, "localhost".into(), self.host_port)
             }
-            (Vantage::Host | Vantage::InProcess | Vantage::Remote, Some(s)) => {
+            (Vantage::Host | Vantage::InProcess | Vantage::Remote { .. }, Some(s)) => {
                 (Scheme::Https, s.public_host.clone(), self.host_port)
             }
         }
@@ -931,7 +931,7 @@ impl GatewayFacts {
 
     /// The shared listener's origin (`scheme://host:port`, no trailing slash) as reached from
     /// `from`, with its bare host.
-    pub(crate) fn origin(&self, from: Vantage) -> (String, String) {
+    pub(crate) fn origin(&self, from: &Vantage) -> (String, String) {
         let (scheme, host, port) = self.shared_listener(from);
         (format!("{}://{host}:{port}", scheme.url_scheme()), host)
     }
@@ -1116,12 +1116,57 @@ impl Plan {
     /// is Neon-hosted): the databases and buckets its Neon Postgres and object storage serve,
     /// the functions its function-hosted modules run as, and the variables binding the branch
     /// must set.
+    ///
+    /// The Neon case of [`site_requirements`](Self::site_requirements), across every Neon site
+    /// (an environment has one branch, so that is the only one).
     pub fn neon_requirements(&self) -> NeonRequirements {
+        self.neon_site_requirements(None)
+    }
+
+    /// Every [site](crate::SiteId) the plan hosts a module or resource on, sorted.
+    pub fn sites(&self) -> Vec<crate::SiteId> {
+        self.hosted
+            .values()
+            .map(HostedResource::site_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// What `site` must supply for the environment, by the kind of site it is: a Neon branch's
+    /// [`NeonRequirements`]. `None` for a site the plan has nothing on, or one whose
+    /// requirements aren't modeled (a cloud account's resources are set up by their deploy
+    /// steps).
+    pub fn site_requirements(&self, site: &crate::SiteId) -> Option<SiteRequirements> {
+        if self.is_neon_site(site) {
+            return Some(SiteRequirements::Neon(
+                self.neon_site_requirements(Some(site)),
+            ));
+        }
+        None
+    }
+
+    /// Whether `site` is a Neon branch: something on it is Neon-hosted.
+    fn is_neon_site(&self, site: &crate::SiteId) -> bool {
+        self.hosted
+            .values()
+            .any(|r| r.site_id() == *site && r.vendor().is_neon())
+    }
+
+    /// The [`NeonRequirements`] of `site`, or of every Neon site when `None`. What the stack
+    /// needs of a branch beyond its hosted resources (the egress gateway's function routes, the
+    /// AI Gateway) belongs to the first Neon site.
+    fn neon_site_requirements(&self, site: Option<&crate::SiteId>) -> NeonRequirements {
         let mut req = hosted::neon_requirements(
             &self.hosted,
+            site,
             |m| self.provisioned_by(m),
             |m| self.stack_facts.functions.get(m.as_str()),
         );
+        let primary = self.sites().into_iter().find(|s| self.is_neon_site(s));
+        if site.is_some() && site != primary.as_ref() {
+            return req;
+        }
         // A function route reaches a function on the branch that no module may run.
         for route in self.egress.iter().flat_map(|e| &e.routes) {
             let (Some(slug), Some(egress)) = (&route.function, &self.egress) else {
@@ -1172,7 +1217,7 @@ impl Plan {
             Vantage::Container => &self.client_env_container,
             Vantage::Host | Vantage::InProcess => &self.client_env_host,
             // A caller outside the stack reaches none of what the client environment points at.
-            Vantage::Remote => {
+            Vantage::Remote { .. } => {
                 static EMPTY: std::sync::OnceLock<InjectedEnv> = std::sync::OnceLock::new();
                 EMPTY.get_or_init(InjectedEnv::new)
             }
@@ -1199,7 +1244,7 @@ impl Plan {
     /// [`GatewayConfig::secure`]). `None` without a gateway.
     pub fn gateway_url(&self) -> Option<String> {
         self.has_gateway()
-            .then(|| self.gateway_facts.origin(Vantage::Host).0)
+            .then(|| self.gateway_facts.origin(&Vantage::Host).0)
     }
 
     /// Every host port the environment binds, sorted by port, each with its owner: the ports a

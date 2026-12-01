@@ -131,17 +131,17 @@ impl<'a> ServiceRef<'a> {
     /// [`address_direct`](Self::address_direct).
     pub fn address(&self, from: Vantage, endpoint_id: &str) -> Result<Url, AddressError> {
         let endpoint = lookup(self.spec, endpoint_id)?;
-        if let Placement::External { origin } = &self.spec.placement {
+        if let Placement::External { origin, .. } = &self.spec.placement {
             return external_url(origin, endpoint);
         }
         // Not even through the gateway: it is on the stack's network too.
-        reject_remote(from, self.spec)?;
+        reject_remote(&from, self.spec)?;
         match self.routes.get(&self.spec.name, endpoint_id) {
             Some(route) => {
-                let (scheme, target) = gateway_target(from, route, endpoint, self.facts);
+                let (scheme, target) = gateway_target(&from, route, endpoint, self.facts);
                 finish(scheme, target)
             }
-            None => finish(endpoint.scheme, direct_target(from, self.spec, endpoint)?),
+            None => finish(endpoint.scheme, direct_target(&from, self.spec, endpoint)?),
         }
     }
 
@@ -150,11 +150,11 @@ impl<'a> ServiceRef<'a> {
     /// the gateway-by-default posture of [`address`](Self::address).
     pub fn address_direct(&self, from: Vantage, endpoint_id: &str) -> Result<Url, AddressError> {
         let endpoint = lookup(self.spec, endpoint_id)?;
-        if let Placement::External { origin } = &self.spec.placement {
+        if let Placement::External { origin, .. } = &self.spec.placement {
             return external_url(origin, endpoint);
         }
-        reject_remote(from, self.spec)?;
-        let target = direct_target(from, self.spec, endpoint)?;
+        reject_remote(&from, self.spec)?;
+        let target = direct_target(&from, self.spec, endpoint)?;
         finish(endpoint.scheme, target)
     }
 }
@@ -180,8 +180,8 @@ fn finish(scheme: Scheme, target: Target) -> Result<Url, AddressError> {
 /// gateway's compose service (or its secure in-network alias) on its internal port from a
 /// container, `localhost` (or the secure `*.localhost` host, over HTTPS) on the host-published
 /// port otherwise. See [`GatewayFacts::shared_listener`].
-pub(crate) fn gateway_origin(from: Vantage, facts: &GatewayFacts) -> Result<Url, AddressError> {
-    if from == Vantage::Remote {
+pub(crate) fn gateway_origin(from: &Vantage, facts: &GatewayFacts) -> Result<Url, AddressError> {
+    if from.is_remote() {
         return Err(AddressError::Unreachable {
             service: facts.service.clone(),
             placement: "in a container",
@@ -318,8 +318,8 @@ fn placement_phrase(placement: &Placement) -> &'static str {
 
 /// [`AddressError::Unreachable`] when a [`Remote`](Vantage::Remote) caller targets anything but an
 /// [`External`](Placement::External) service.
-fn reject_remote(from: Vantage, to: &ServiceSpec) -> Result<(), AddressError> {
-    if from == Vantage::Remote && !matches!(to.placement, Placement::External { .. }) {
+fn reject_remote(from: &Vantage, to: &ServiceSpec) -> Result<(), AddressError> {
+    if from.is_remote() && !matches!(to.placement, Placement::External { .. }) {
         return Err(unreachable(to));
     }
     Ok(())
@@ -334,7 +334,11 @@ fn unreachable(to: &ServiceSpec) -> AddressError {
 }
 
 /// Whether a caller at `from` can reach `to` at all, wherever its endpoints are.
-pub(crate) fn reachable(from: Vantage, to: &ServiceSpec) -> Result<(), AddressError> {
+///
+/// A [`Remote`](Vantage::Remote) caller reaches an [`External`](Placement::External) service on
+/// its own site (a Lakebase database from a Databricks App on the same workspace) and one on any
+/// other site or none, at its public origin; nothing else.
+pub(crate) fn reachable(from: &Vantage, to: &ServiceSpec) -> Result<(), AddressError> {
     reject_remote(from, to)
 }
 
@@ -343,12 +347,12 @@ pub(crate) fn reachable(from: Vantage, to: &ServiceSpec) -> Result<(), AddressEr
 /// runs, or the origin followed by `path` for an [`External`](Placement::External) one (a
 /// `${VAR}` origin stays a reference). What a platform-feature integration's endpoint is.
 pub(crate) fn protocol_url(
-    from: Vantage,
+    from: &Vantage,
     to: &ServiceSpec,
     endpoint: &Endpoint,
     path: &str,
 ) -> Result<String, AddressError> {
-    if let Placement::External { origin } = &to.placement {
+    if let Placement::External { origin, .. } = &to.placement {
         return Ok(format!("{}{path}", origin.trim_end_matches('/')));
     }
     let (host, port, _) = direct_target(from, to, endpoint)?;
@@ -361,7 +365,7 @@ pub(crate) fn protocol_url(
 /// The (host, port, path) for a direct reach — straight to the callee. Never called for an
 /// [`External`](Placement::External) service (see [`external_url`]).
 fn direct_target(
-    from: Vantage,
+    from: &Vantage,
     to: &ServiceSpec,
     endpoint: &Endpoint,
 ) -> Result<Target, AddressError> {
@@ -385,11 +389,11 @@ fn direct_target(
         (Vantage::Host | Vantage::InProcess, Placement::Host | Placement::InProcess) => {
             "127.0.0.1".to_string()
         }
-        (_, Placement::External { origin }) => {
+        (_, Placement::External { origin, .. }) => {
             return Err(AddressError::InvalidUrl(origin.clone()));
         }
         // Outside the stack, nothing in it is in reach.
-        (Vantage::Remote, _) => return Err(unreachable(to)),
+        (Vantage::Remote { .. }, _) => return Err(unreachable(to)),
     };
 
     // Port: a container-internal target uses its internal port; everything that
@@ -409,7 +413,7 @@ fn direct_target(
                 endpoint: endpoint.id.clone(),
             })?
         }
-        (Vantage::Remote, _) => return Err(unreachable(to)),
+        (Vantage::Remote { .. }, _) => return Err(unreachable(to)),
     };
 
     Ok((host, port, endpoint.path.clone()))
@@ -420,7 +424,7 @@ fn direct_target(
 /// here; what matters is the assigned route's [`Listener`]. The endpoint's scheme is kept,
 /// except that an HTTP endpoint on a shared listener that serves HTTPS is reached over HTTPS.
 fn gateway_target(
-    from: Vantage,
+    from: &Vantage,
     route: &AssignedRoute,
     endpoint: &Endpoint,
     facts: &GatewayFacts,
@@ -452,9 +456,10 @@ fn gateway_target(
         }
         // From the host or in-process, a dedicated listener is reached on localhost. (A remote
         // caller never gets here: `address` rejects it first.)
-        (Vantage::Host | Vantage::InProcess | Vantage::Remote, Listener::Dedicated { port }) => {
-            (endpoint.scheme, "localhost".to_string(), *port)
-        }
+        (
+            Vantage::Host | Vantage::InProcess | Vantage::Remote { .. },
+            Listener::Dedicated { port },
+        ) => (endpoint.scheme, "localhost".to_string(), *port),
     };
 
     // Client-facing path is the route prefix followed by the endpoint's own path.
@@ -660,6 +665,13 @@ mod tests {
             .to_string()
     }
 
+    /// A caller on the unnamed Neon site.
+    fn remote() -> Vantage {
+        Vantage::Remote {
+            site: crate::SiteId::of("neon"),
+        }
+    }
+
     #[test]
     fn remote_reaches_only_external_origins() {
         let facts = facts();
@@ -678,41 +690,49 @@ mod tests {
             let unreachable = |e: AddressError| matches!(e, AddressError::Unreachable { ref service, .. } if *service == spec.name);
             let ep = spec.endpoint(endpoint).unwrap();
             for err in [
-                svc.address(Vantage::Remote, endpoint).unwrap_err(),
-                svc.address_direct(Vantage::Remote, endpoint).unwrap_err(),
-                protocol_url(Vantage::Remote, &spec, ep, "").unwrap_err(),
+                svc.address(remote(), endpoint).unwrap_err(),
+                svc.address_direct(remote(), endpoint).unwrap_err(),
+                protocol_url(&remote(), &spec, ep, "").unwrap_err(),
             ] {
                 assert!(unreachable(err), "{}", spec.name);
             }
-            assert!(reachable(Vantage::Remote, &spec).is_err());
+            assert!(reachable(&remote(), &spec).is_err());
         }
         assert!(matches!(
-            gateway_origin(Vantage::Remote, &facts),
+            gateway_origin(&remote(), &facts),
             Err(AddressError::Unreachable { .. })
         ));
 
-        // An external origin is reached from a remote caller as from every other vantage.
+        // An external origin is reached from a remote caller as from every other vantage: on
+        // the caller's own site, on another site, or on none.
         let mut function = container_marquez();
         function.placement = Placement::External {
             origin: "${LINEAGE_FUNCTION_URL}".into(),
+            site: Some(crate::SiteId::of("neon")),
         };
         let ep = function.endpoint("lineage").unwrap().clone();
         for from in [
-            Vantage::Remote,
+            remote(),
+            Vantage::Remote {
+                site: crate::SiteId::named("neon", "other"),
+            },
+            Vantage::Remote {
+                site: crate::SiteId::of("databricks"),
+            },
             Vantage::Container,
             Vantage::Host,
             Vantage::InProcess,
         ] {
             let svc = ServiceRef::new(&function, &routed, &facts);
             assert_eq!(
-                restore_refs(svc.address(from, "lineage").unwrap().as_str()),
+                restore_refs(svc.address(from.clone(), "lineage").unwrap().as_str()),
                 "${LINEAGE_FUNCTION_URL}/api/v1/lineage"
             );
             assert_eq!(
-                protocol_url(from, &function, &ep, "/v1/x").unwrap(),
+                protocol_url(&from, &function, &ep, "/v1/x").unwrap(),
                 "${LINEAGE_FUNCTION_URL}/v1/x"
             );
-            assert!(reachable(from, &function).is_ok());
+            assert!(reachable(&from, &function).is_ok());
         }
     }
 
@@ -721,19 +741,19 @@ mod tests {
         let pg = container_postgres();
         let ep = pg.endpoint("sql").unwrap();
         assert_eq!(
-            protocol_url(Vantage::Container, &pg, ep, "").unwrap(),
+            protocol_url(&Vantage::Container, &pg, ep, "").unwrap(),
             "tcp://db:5432"
         );
         let marquez = container_marquez();
         let ep = marquez.endpoint("lineage").unwrap();
         // The offer's path replaces the endpoint's own, and the gateway is never in the way.
         assert_eq!(
-            protocol_url(Vantage::Container, &marquez, ep, "/v1/traces").unwrap(),
+            protocol_url(&Vantage::Container, &marquez, ep, "/v1/traces").unwrap(),
             "http://marquez-api:5000/v1/traces"
         );
         let uc = host_catalog(54321);
         assert_eq!(
-            protocol_url(Vantage::Container, &uc, &uc.endpoints[0], "").unwrap(),
+            protocol_url(&Vantage::Container, &uc, &uc.endpoints[0], "").unwrap(),
             "http://host.docker.internal:54321"
         );
     }
@@ -758,7 +778,11 @@ mod tests {
             ),
         ];
         for (from, want) in cases {
-            assert_eq!(addr(from, &uc, "rest", &RoutePlan::new()), want, "{from:?}");
+            assert_eq!(
+                addr(from.clone(), &uc, "rest", &RoutePlan::new()),
+                want,
+                "{from:?}"
+            );
         }
     }
 

@@ -196,6 +196,10 @@ export interface HostedResource {
   /** The cloud environment it lives in (e.g. "aws"); groups nodes on the canvas.
    *  Defaults from the vendor. */
   cloud?: string | null;
+  /** Which of the cloud's sites it is on (a Neon branch, a Databricks
+   *  workspace), when the environment uses more than one of the same cloud.
+   *  Absent for the cloud's only site. */
+  site?: string | null;
   /** Who runs it; defaults to the kind's usual vendor. */
   vendor?: HostedVendor | null;
   connection: HostedConnection;
@@ -354,9 +358,13 @@ export interface GraphNodeDto {
   cloud?: string | null;
   /** The name `cloud`'s group is shown under ("Neon", "Databricks", "AWS",
    *  "Azure", "Hosted" when unnamed), from the planner's
-   *  `cloud_display_name`. Set exactly when `cloud` is; absent in snapshots
+   *  `cloud_display_name`, followed by the site's name on a named site
+   *  ("Neon (staging)"). Set exactly when `cloud` is; absent in snapshots
    *  saved before it existed. */
   cloud_name?: string;
+  /** The name of the cloud's site it is on, when the environment names one.
+   *  Nodes are grouped by `cloud` and `site` together (see `siteKey`). */
+  site?: string;
   /** The API it serves, when other implementations serve the same one (e.g.
    *  `unity-catalog`): a host finds the stack's server of an API by it. */
   api?: string | null;

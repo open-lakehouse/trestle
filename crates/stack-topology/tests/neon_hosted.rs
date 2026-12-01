@@ -9,6 +9,7 @@ use olai_stack_topology::{
 fn function() -> HostedResource {
     HostedResource {
         cloud: None,
+        site: None,
         vendor: Some(HostedVendor::NeonFunction),
         connection: HostedConnection::Function { url: None },
     }
@@ -35,6 +36,7 @@ fn hybrid() -> Selection {
         ModuleId::from("hosted-postgres"),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(HostedVendor::Neon),
             connection: HostedConnection::Postgres {
                 host: "${PGHOST}".into(),
@@ -289,6 +291,7 @@ fn only_a_function_capable_module_runs_as_one() {
         ModuleId::from("hosted-postgres"),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(HostedVendor::NeonFunction),
             connection: HostedConnection::Postgres {
                 host: "h".into(),

@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::site::SiteId;
+
 /// The DNS name a container uses to reach the host machine — the one place the address
 /// resolver and the gateway's cluster wiring cross the container → host boundary.
 ///
@@ -43,12 +45,16 @@ pub enum Placement {
         /// `https://s3.us-east-1.amazonaws.com`, `tcp://db.example.com:5432`). An endpoint's
         /// address is this origin plus the endpoint's path; its declared ports don't apply.
         origin: String,
+        /// The [site](crate::SiteId) it is hosted on, when it is a hosted module or resource
+        /// (`None` for an origin no site owns).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<SiteId>,
     },
 }
 
 /// Where the *caller* sits. The same callee resolves to different addresses
 /// depending on this — the crux the resolver exists to centralize.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vantage {
     /// Calling from inside the host process (e.g. the embedded engine wiring up
@@ -62,8 +68,18 @@ pub enum Vantage {
     Container,
     /// Calling from a site outside the stack: a module hosted off the orchestrator (a Neon
     /// Function on a branch). It is outside every network the stack runs, so it reaches only
-    /// [`External`](Placement::External) origins; a container, a host process and the stack's
-    /// gateway are all out of its reach. Which site it is on comes later; today every remote
-    /// caller is treated alike.
-    Remote,
+    /// [`External`](Placement::External) origins: those on its own site, and those elsewhere
+    /// at their public origin. A container, a host process and the stack's gateway are all out
+    /// of its reach.
+    Remote {
+        /// The site it runs on.
+        site: SiteId,
+    },
+}
+
+impl Vantage {
+    /// Whether this is a caller on a site, outside the stack (see [`Remote`](Self::Remote)).
+    pub fn is_remote(&self) -> bool {
+        matches!(self, Self::Remote { .. })
+    }
 }

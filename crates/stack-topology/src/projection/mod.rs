@@ -893,6 +893,7 @@ mod tests {
             "hosted-postgres".into(),
             HostedResource {
                 cloud: Some("neon".into()),
+                site: None,
                 vendor: None,
                 connection: HostedConnection::Postgres {
                     host: "db.example.com".into(),

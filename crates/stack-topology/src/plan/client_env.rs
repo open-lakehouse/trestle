@@ -22,7 +22,7 @@ pub(super) fn resolve_client_env(plan: &Plan, from: Vantage) -> Result<InjectedE
                     Err(AddressError::NoSuchRole(Role::GATEWAY.into()))
                 }
                 ClientValue::GatewayOrigin => {
-                    gateway_origin(from, &plan.gateway_facts).map(|u| origin(&u))
+                    gateway_origin(&from, &plan.gateway_facts).map(|u| origin(&u))
                 }
                 ClientValue::Endpoint {
                     module: owner,
@@ -37,7 +37,7 @@ pub(super) fn resolve_client_env(plan: &Plan, from: Vantage) -> Result<InjectedE
                             module: owner.to_string(),
                             service: service.clone(),
                         })
-                        .and_then(|s| s.address(from, endpoint))
+                        .and_then(|s| s.address(from.clone(), endpoint))
                         .map(|url| {
                             let part = match part {
                                 UrlPart::Full => url.as_str().trim_end_matches('/').to_string(),

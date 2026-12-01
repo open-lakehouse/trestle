@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { GraphNodeDto, TopologyEdgeDto } from "../types.js";
-import { cloudFrames, cloudName, isModuleNode } from "./cloud.js";
+import { cloudFrames, cloudName, isModuleNode, siteKey } from "./cloud.js";
 import { edgeLabel, edgeTitle } from "./MarkitectureCanvas.js";
 import { cloudGroupTitle } from "./nodes/CloudGroupNode.js";
 
@@ -96,5 +96,21 @@ describe("cloud frames", () => {
       "@databricks-ai-gateway",
       "@databricks-sandbox-host",
     ]);
+  });
+
+  test("two sites of one cloud get a frame each", () => {
+    const staging: GraphNodeDto = {
+      ...node("headwaters", "external", "neon"),
+      site: "staging",
+      cloud_name: "Neon (staging)",
+    };
+    const frames = cloudFrames([
+      node("hosted-postgres", "external", "neon"),
+      staging,
+    ]);
+    expect(siteKey(staging)).toBe("neon:staging");
+    expect([...frames.keys()]).toEqual(["neon", "neon:staging"]);
+    expect(frames.get("neon:staging")?.cloud).toBe("neon");
+    expect(frames.get("neon:staging")?.name).toBe("Neon (staging)");
   });
 });

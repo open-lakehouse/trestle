@@ -1105,6 +1105,8 @@ pub struct HostedFunction {
     pub env: BTreeMap<String, String>,
     /// The secret variables its deployment must set (see [`Provides::function_secrets`]).
     pub secrets: Vec<String>,
+    /// The site it runs on (a Neon branch).
+    pub site: crate::SiteId,
 }
 
 impl StackFacts {

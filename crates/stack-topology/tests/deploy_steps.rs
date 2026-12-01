@@ -32,6 +32,7 @@ fn selection(vendor: HostedVendor) -> Selection {
         ModuleId::from("hosted-postgres"),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(vendor),
             connection: HostedConnection::Postgres {
                 host,
@@ -229,6 +230,7 @@ fn rendered_scripts_are_valid_bash() {
         ModuleId::from("aws-s3"),
         HostedResource {
             cloud: None,
+            site: None,
             vendor: Some(HostedVendor::Generic),
             connection: HostedConnection::S3 {
                 region: "auto".into(),

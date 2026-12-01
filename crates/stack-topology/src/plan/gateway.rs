@@ -342,7 +342,7 @@ pub(super) fn ensure_cluster(
     let (host, port, tls) = match &service.placement {
         Placement::Container { service } => (service.clone(), endpoint.internal_port, None),
         // A service outside the stack (a function) is reached at its origin.
-        Placement::External { origin } => {
+        Placement::External { origin, .. } => {
             external_upstream(origin).ok_or_else(|| PlanError::InvalidHosted {
                 module: ModuleId::from(service.name.as_str()),
                 reason: format!("the gateway can't front its origin `{origin}`"),

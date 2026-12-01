@@ -418,6 +418,7 @@ mod tests {
             .insert("UC_SERVER_CONFIG_YAML".into(), "from the release".into());
         uc.secrets.push("UC_SERVER_KEK".into());
         let planned = crate::HostedFunction {
+            site: crate::SiteId::of("neon"),
             slug: "unitycatalog".into(),
             url: String::new(),
             env: [

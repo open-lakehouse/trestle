@@ -572,7 +572,7 @@ fn declared_routes(services: &BTreeMap<ModuleId, Vec<ServiceSpec>>) -> Vec<Egres
     let mut out = Vec::new();
     for (module, specs) in services {
         for spec in specs {
-            let Placement::External { origin } = &spec.placement else {
+            let Placement::External { origin, .. } = &spec.placement else {
                 continue;
             };
             for endpoint in &spec.endpoints {

@@ -313,12 +313,13 @@ pub(super) fn resolve_endpoints(
                     offer.endpoint
                 ))
             })?;
-        let from = if functions.contains_key(integration.module.as_str()) {
-            Vantage::Remote
-        } else {
-            Vantage::Container
+        let from = match functions.get(integration.module.as_str()) {
+            Some(function) => Vantage::Remote {
+                site: function.site.clone(),
+            },
+            None => Vantage::Container,
         };
-        *endpoint = Some(protocol_url(from, service, served, &offer.path).map_err(
+        *endpoint = Some(protocol_url(&from, service, served, &offer.path).map_err(
             |e| match e {
                 AddressError::Unreachable { .. } => unreachable(
                     &integration.module,
