@@ -3,6 +3,18 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::NeonError;
+
+/// `values` for `what`, which the CLI needs at least one of.
+fn non_empty(what: &str, values: &[String]) -> Result<(), NeonError> {
+    if values.is_empty() {
+        return Err(NeonError::InvalidRequest(format!(
+            "{what} needs at least one value"
+        )));
+    }
+    Ok(())
+}
+
 /// A branch's Neon Auth, as `neon neon-auth status` prints it once it is enabled.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NeonAuth {
@@ -80,6 +92,18 @@ pub struct OAuthClient {
     pub resources: Vec<String>,
 }
 
+impl OAuthServerUpdate {
+    /// Whether the CLI would take it: a resource list isn't empty.
+    pub fn check(&self) -> Result<(), NeonError> {
+        match self {
+            OAuthServerUpdate::Resources(resources) => {
+                non_empty("the OAuth server's resources", resources)
+            }
+            OAuthServerUpdate::Enable { .. } => Ok(()),
+        }
+    }
+}
+
 /// A public OAuth client to create (`neon-auth oauth-client create --type public`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewOAuthClient {
@@ -91,14 +115,40 @@ pub struct NewOAuthClient {
     pub resources: Vec<String>,
 }
 
+impl NewOAuthClient {
+    /// Whether the CLI would take it: it requires redirect URIs and resources.
+    pub fn check(&self) -> Result<(), NeonError> {
+        non_empty("an OAuth client's redirect URIs", &self.redirect_uris)?;
+        non_empty("an OAuth client's resources", &self.resources)
+    }
+}
+
 /// A change to an [`OAuthClient`] (`neon-auth oauth-client update`); `None` leaves a field as
-/// it is.
+/// it is, and a list given replaces the stored one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OAuthClientUpdate {
     /// Its redirect URIs.
     pub redirect_uris: Option<Vec<String>>,
     /// Its resources.
     pub resources: Option<Vec<String>>,
+}
+
+impl OAuthClientUpdate {
+    /// Whether the CLI would take it: something changes, and no list given is empty.
+    pub fn check(&self) -> Result<(), NeonError> {
+        if self.redirect_uris.is_none() && self.resources.is_none() {
+            return Err(NeonError::InvalidRequest(
+                "an OAuth client update changes nothing".into(),
+            ));
+        }
+        if let Some(uris) = &self.redirect_uris {
+            non_empty("an OAuth client's redirect URIs", uris)?;
+        }
+        if let Some(resources) = &self.resources {
+            non_empty("an OAuth client's resources", resources)?;
+        }
+        Ok(())
+    }
 }
 
 /// A sign-in provider of a branch's Neon Auth (`neon-auth oauth-provider list`).

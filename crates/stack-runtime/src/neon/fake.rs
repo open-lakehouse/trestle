@@ -658,6 +658,7 @@ impl NeonControl for FakeNeon {
         branch: &str,
         update: &OAuthServerUpdate,
     ) -> Result<(), NeonError> {
+        update.check()?;
         self.with_auth(project, branch, |a, id, calls| {
             match update {
                 OAuthServerUpdate::Resources(resources) => {
@@ -719,6 +720,7 @@ impl NeonControl for FakeNeon {
         branch: &str,
         client: &NewOAuthClient,
     ) -> Result<(), NeonError> {
+        client.check()?;
         let n = {
             let mut inner = self.lock();
             inner.next += 1;
@@ -746,6 +748,7 @@ impl NeonControl for FakeNeon {
         client_id: &str,
         update: &OAuthClientUpdate,
     ) -> Result<(), NeonError> {
+        update.check()?;
         self.with_auth(project, branch, |a, id, calls| {
             let client = a
                 .clients

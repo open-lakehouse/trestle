@@ -47,7 +47,9 @@ pub use auth::{
     McpResource, NeonAuth, NewOAuthClient, OAuthClient, OAuthClientUpdate, OAuthProvider,
     OAuthResource, OAuthServer, OAuthServerUpdate,
 };
-pub use cli::{DatabaseProbe, NEON_DATABASE_WAIT_VAR, NeonCli, PgProbe, locate_neon};
+pub use cli::{
+    DatabaseProbe, NEON_DATABASE_WAIT_VAR, NeonCli, PG_PROBE_TIMEOUT, PgProbe, locate_neon,
+};
 #[cfg(feature = "testing")]
 pub use fake::{FakeNeon, NeonCall};
 pub use source::{
@@ -121,6 +123,10 @@ pub enum NeonError {
     /// The branch has no object storage, but the plan uses it.
     #[error("branch `{0}` has no object storage enabled")]
     NoStorage(String),
+    /// A request the CLI would refuse (an empty list where it needs at least one value), refused
+    /// before running it.
+    #[error("invalid Neon request: {0}")]
+    InvalidRequest(String),
     /// A database [`create_database`](NeonControl::create_database) created never accepted
     /// connections.
     #[error("database `{database}` on branch `{branch}` never accepted connections: {reason}")]
@@ -436,7 +442,9 @@ pub trait NeonControl: Send + Sync {
 
     /// Set env vars (and secrets) on the function `slug` by deploying it again from `src` (a
     /// built directory, zipped as it is: `functions deploy --no-bundle --env K=V …`). The CLI
-    /// has no verb that sets a function's env alone.
+    /// has no verb that sets a function's env alone, and takes the values only as arguments: while
+    /// it runs, they are visible to other processes of the machine (`ps`). Error messages
+    /// redact them.
     async fn set_function_env(
         &self,
         project: &str,
@@ -460,7 +468,8 @@ pub trait NeonControl: Send + Sync {
     /// The branch's Neon Auth OAuth server.
     async fn oauth_server(&self, project: &str, branch: &str) -> Result<OAuthServer, NeonError>;
 
-    /// Change the branch's Neon Auth OAuth server.
+    /// Change the branch's Neon Auth OAuth server ([`NeonError::InvalidRequest`] for an empty
+    /// [`Resources`](OAuthServerUpdate::Resources) list).
     async fn update_oauth_server(
         &self,
         project: &str,
@@ -486,7 +495,8 @@ pub trait NeonControl: Send + Sync {
         branch: &str,
     ) -> Result<Vec<OAuthClient>, NeonError>;
 
-    /// Create a public OAuth client on the branch's Neon Auth.
+    /// Create a public OAuth client on the branch's Neon Auth; it needs at least one redirect URI
+    /// and one resource ([`NeonError::InvalidRequest`] otherwise).
     async fn create_oauth_client(
         &self,
         project: &str,
@@ -494,7 +504,9 @@ pub trait NeonControl: Send + Sync {
         client: &NewOAuthClient,
     ) -> Result<(), NeonError>;
 
-    /// Change the OAuth client `client_id`.
+    /// Change the OAuth client `client_id`: each list given replaces the stored one and needs at
+    /// least one value, and at least one must be given ([`NeonError::InvalidRequest`]
+    /// otherwise).
     async fn update_oauth_client(
         &self,
         project: &str,

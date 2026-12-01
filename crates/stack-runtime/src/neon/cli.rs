@@ -80,7 +80,11 @@ pub trait DatabaseProbe: Send + Sync {
     async fn connect(&self, url: &SecretValue) -> Result<(), String>;
 }
 
-/// The [`DatabaseProbe`] that opens (and closes) a Postgres connection.
+/// How long [`PgProbe`] waits for one connection attempt.
+pub const PG_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The [`DatabaseProbe`] that opens (and closes) a Postgres connection, giving up on an attempt
+/// after [`PG_PROBE_TIMEOUT`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PgProbe;
 
@@ -88,9 +92,12 @@ pub struct PgProbe;
 impl DatabaseProbe for PgProbe {
     async fn connect(&self, url: &SecretValue) -> Result<(), String> {
         use sqlx::Connection as _;
-        let conn = sqlx::PgConnection::connect(url.expose())
-            .await
-            .map_err(|e| e.to_string())?;
+        // Bounded, so a host that drops packets costs a try, not the OS's TCP timeout.
+        let conn =
+            tokio::time::timeout(PG_PROBE_TIMEOUT, sqlx::PgConnection::connect(url.expose()))
+                .await
+                .map_err(|_| format!("no answer within {} s", PG_PROBE_TIMEOUT.as_secs()))?
+                .map_err(|e| e.to_string())?;
         // A failed goodbye doesn't make the database unreachable.
         let _ = conn.close().await;
         Ok(())
@@ -820,6 +827,7 @@ impl NeonControl for NeonCli {
         branch: &str,
         update: &OAuthServerUpdate,
     ) -> Result<(), NeonError> {
+        update.check()?;
         let mut args = vec!["config", "oauth-server", "update"];
         match update {
             OAuthServerUpdate::Resources(resources) => {
@@ -879,6 +887,7 @@ impl NeonControl for NeonCli {
         branch: &str,
         client: &NewOAuthClient,
     ) -> Result<(), NeonError> {
+        client.check()?;
         let mut args = vec![
             "oauth-client",
             "create",
@@ -887,7 +896,6 @@ impl NeonControl for NeonCli {
             "--type",
             "public",
         ];
-        // A flag with no values is an error, not an empty list.
         list_flag(&mut args, "--redirect-uris", &client.redirect_uris);
         list_flag(&mut args, "--resources", &client.resources);
         self.auth_change(project, branch, &args).await
@@ -900,6 +908,7 @@ impl NeonControl for NeonCli {
         client_id: &str,
         update: &OAuthClientUpdate,
     ) -> Result<(), NeonError> {
+        update.check()?;
         let mut args = vec!["oauth-client", "update", client_id];
         if let Some(uris) = &update.redirect_uris {
             list_flag(&mut args, "--redirect-uris", uris);
@@ -920,7 +929,8 @@ impl NeonControl for NeonCli {
     }
 }
 
-/// `flag v1 v2 …`, or nothing when `values` is empty.
+/// `flag v1 v2 …` (the requests' `check` keeps `values` from being empty: a bare flag is a
+/// usage error).
 fn list_flag<'a>(args: &mut Vec<&'a str>, flag: &'a str, values: &'a [String]) {
     if !values.is_empty() {
         args.push(flag);

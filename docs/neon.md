@@ -75,7 +75,8 @@ status when off, and the lines around a function deploy) as text.
 - **A new database may not be served yet.** luminescent-lakehouse saw a database's
   first connections fail right after `databases create` returned, and waited. In the
   9.9.2 capture the first connection succeeded at once. `create_database` connects to
-  the new database before returning (30 tries, 2 s apart by default:
+  the new database before returning (30 tries, 2 s apart, each given up after
+  10 s, by default:
   `NeonCli::with_database_probe`, or `NEON_DATABASE_WAIT=<seconds>` for the CLI
   `NeonCli::new()` finds, where `0` doesn't wait), and otherwise fails with
   `NeonError::DatabaseUnreachable`.
@@ -115,7 +116,9 @@ status when off, and the lines around a function deploy) as text.
     a missing one.
 - **A function's env is set by deploying it again.** No verb sets env alone:
   `functions deploy <slug> --src <dir> --no-bundle --env K=V` uploads `<dir>` as it is
-  (it must hold `index.mjs` or `index.js`). A second deploy's `--env` **adds to the
+  (it must hold `index.mjs` or `index.js`). The values are arguments, so other
+  processes on the machine can read them (`ps`) while it runs; trestle's error
+  messages redact them. A second deploy's `--env` **adds to the
   env** rather than replacing it (`SPIKE_A`, then `SPIKE_B`, gives both). A child
   branch gets its parent's function env with the function.
 - `functions get -E` lists names only, never values. For a function the branch
@@ -151,9 +154,12 @@ status when off, and the lines around a function deploy) as text.
   until `domain add <origin>` has run.
 - **The OAuth server's settings outlive `neon-auth disable`.** Re-enabled, the
   branch had the resources set before the disable.
-- A list flag with no values (`oauth-client create --redirect-uris` alone) is a
-  usage error that prints the verb's help. `NeonCli` leaves out a flag whose list is
-  empty, and `OAuthClientUpdate` leaves out a field that is `None`.
+- `oauth-client create` requires `--redirect-uris` and `--resources` ("Missing
+  required argument: resources"), and a list flag with no values is a usage error
+  that prints the verb's help. `update`'s lists replace the stored ones and need at
+  least one value. `NeonCli` and `FakeNeon` refuse an empty list (and an update
+  that changes nothing) with `NeonError::InvalidRequest` before running anything;
+  `OAuthClientUpdate` leaves out a field that is `None`.
 - A new branch lists `google` as a sign-in provider of type `shared` (Neon's own
   OAuth app).
 

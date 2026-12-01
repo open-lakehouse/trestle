@@ -328,17 +328,43 @@ async fn deploy_function_env_and_neon_auth_parse() {
         (clients[0].name.as_str(), clients[0].kind.as_str()),
         ("spike", "public")
     );
+    // The CLI requires both lists: an empty one is refused before it runs.
+    let empty = NewOAuthClient {
+        name: "cli".into(),
+        redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
+        resources: vec![],
+    };
+    assert!(matches!(
+        neon.create_oauth_client(p, "main", &empty).await,
+        Err(NeonError::InvalidRequest(_))
+    ));
     neon.create_oauth_client(
         p,
         "main",
         &NewOAuthClient {
-            name: "cli".into(),
-            redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
-            resources: vec![],
+            resources: vec!["https://spike.example.com".into()],
+            ..empty
         },
     )
     .await
     .unwrap();
+    for update in [
+        OAuthClientUpdate::default(),
+        OAuthClientUpdate {
+            redirect_uris: Some(vec![]),
+            resources: None,
+        },
+    ] {
+        assert!(matches!(
+            neon.update_oauth_client(p, "main", "id", &update).await,
+            Err(NeonError::InvalidRequest(_))
+        ));
+    }
+    assert!(matches!(
+        neon.update_oauth_server(p, "main", &OAuthServerUpdate::Resources(vec![]))
+            .await,
+        Err(NeonError::InvalidRequest(_))
+    ));
     neon.update_oauth_client(
         p,
         "main",
@@ -381,13 +407,31 @@ async fn deploy_function_env_and_neon_auth_parse() {
     assert!(line("neon-auth config oauth-server update --enabled").contains(
         "--login-page https://web.example.com/login --consent-page https://web.example.com/consent"
     ));
-    // An empty list leaves its flag out: `--resources` with no value is a usage error.
-    let create = line("neon-auth oauth-client create");
-    assert!(create.contains("--type public --redirect-uris http://127.0.0.1:8765/callback"));
-    assert!(!create.contains("--resources"), "{create}");
-    let update = line("neon-auth oauth-client update");
-    assert!(update.contains("--redirect-uris http://127.0.0.1:8766/callback"));
-    assert!(!update.contains("--resources"), "{update}");
+    // Only the valid create ran, with both lists.
+    let creates: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.starts_with("neon-auth oauth-client create"))
+        .collect();
+    assert_eq!(creates.len(), 1, "{calls}");
+    assert!(creates[0].contains(
+        "--type public --redirect-uris http://127.0.0.1:8765/callback --resources https://spike.example.com"
+    ));
+    // A list left `None` is left out; the refused updates never ran.
+    let updates: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.starts_with("neon-auth oauth-client update"))
+        .collect();
+    assert_eq!(updates.len(), 1, "{calls}");
+    assert!(updates[0].contains("--redirect-uris http://127.0.0.1:8766/callback"));
+    assert!(!updates[0].contains("--resources"), "{}", updates[0]);
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.starts_with("neon-auth config oauth-server update"))
+            .count(),
+        2,
+        "{calls}"
+    );
     // Every Neon Auth verb names the branch.
     assert!(
         calls
@@ -498,7 +542,7 @@ async fn the_fake_deploys_and_keeps_neon_auth_per_branch() {
         &NewOAuthClient {
             name: "cli".into(),
             redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
-            resources: vec![],
+            resources: vec!["https://example.com".into()],
         },
     )
     .await
@@ -518,11 +562,25 @@ async fn the_fake_deploys_and_keeps_neon_auth_per_branch() {
     let client = neon.oauth_clients("p", "main").await.unwrap().remove(0);
     assert_eq!(client.redirect_uris, ["http://127.0.0.1:8765/callback"]);
     assert_eq!(client.resources, ["https://uc.example.com"]);
-    assert!(
-        neon.update_oauth_client("p", "main", "nope", &OAuthClientUpdate::default())
-            .await
-            .is_err()
-    );
+    // Refused like the CLI's: nothing to change, then an unknown client.
+    assert!(matches!(
+        neon.update_oauth_client(
+            "p",
+            "main",
+            &client.client_id,
+            &OAuthClientUpdate::default()
+        )
+        .await,
+        Err(NeonError::InvalidRequest(_))
+    ));
+    let change = OAuthClientUpdate {
+        resources: Some(vec!["https://uc.example.com".into()]),
+        ..OAuthClientUpdate::default()
+    };
+    assert!(matches!(
+        neon.update_oauth_client("p", "main", "nope", &change).await,
+        Err(NeonError::Failed { .. })
+    ));
 
     // A child gets its parent's Neon Auth (on its own URL) and function env, as Neon's do.
     let child = create_owned_branch(&neon, "p", "child", Some("main"), None, None)
