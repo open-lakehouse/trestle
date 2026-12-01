@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:3d84ff9765f259920fdeee66b25cb54060d74657d7f1d91c3ff4809014693ae7"
+    "digest": "sha256:ddd32d5955acaac4eed467d91e5dd6c6bb46aa77ac8b03ad5c34bae10a387da0"
   },
   "modules": [
     {
@@ -774,7 +774,11 @@
           "protocols": [
             "olai-authorize"
           ],
-          "note": "its authorizer also needs callers to present olai-auth tokens, which the gateway's sign-in doesn't issue"
+          "note": "`olai-pdp` serves it; its authorizer also needs callers to present olai-auth tokens, which the gateway's sign-in doesn't issue",
+          "function_env": "AUTHZ_URL",
+          "function_secrets": [
+            "AUTHZ_TOKEN_UNITYCATALOG"
+          ]
         }
       ]
     },
@@ -1254,6 +1258,45 @@
           "protocols": [
             "otlp-grpc"
           ]
+        }
+      ]
+    },
+    {
+      "id": "olai-pdp",
+      "model": "olaiPdp",
+      "display_name": "olai policy decision point",
+      "summary": "breakwater's Cedar decision point for services that authorize their own callers (olai-auth's /v1/authorize); in a container or as a Neon Function.",
+      "category": "gateway",
+      "provider_of": "policy",
+      "requires": [],
+      "conflicts_with": [],
+      "resource_kinds": [],
+      "resource_nouns": [],
+      "knobs": [
+        {
+          "key": "image",
+          "title": "Policy decision point image",
+          "kind": {
+            "kind": "string"
+          },
+          "default": "ghcr.io/open-lakehouse/pdp:0.0.2",
+          "required": false,
+          "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+          "advanced": true
+        }
+      ],
+      "helpers": [
+        {
+          "name": "olai-pdp-migrate",
+          "kind": "init"
+        }
+      ],
+      "hosted": null,
+      "function": "authz",
+      "protocols": [
+        {
+          "protocol": "olai-authorize",
+          "endpoint": "http"
         }
       ]
     }

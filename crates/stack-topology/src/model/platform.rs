@@ -238,6 +238,16 @@ pub struct IntegrationSpec {
     /// there is more to say than that (e.g. a second requirement the provider can't meet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// For a module that can run as a function: the variable its deployment is given the
+    /// provider's endpoint in when it runs as one and the integration is on (e.g. `AUTHZ_URL`),
+    /// added to its [`function_env`](crate::Provides::function_env). The planner checks the
+    /// endpoint is in the function's reach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_env: Option<String>,
+    /// The secret variables the function's deployment must also set then (the token it presents
+    /// to the provider), added to its [`function_secrets`](crate::Provides::function_secrets).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub function_secrets: Vec<String>,
 }
 
 impl IntegrationSpec {
@@ -249,6 +259,8 @@ impl IntegrationSpec {
             requires: Vec::new(),
             via_gateway: false,
             note: None,
+            function_env: None,
+            function_secrets: Vec::new(),
         }
     }
 
@@ -270,6 +282,14 @@ impl IntegrationSpec {
     /// This spec, with a [`note`](Self::note).
     pub fn noting(mut self, note: &str) -> Self {
         self.note = Some(note.into());
+        self
+    }
+
+    /// This spec, giving a function deployment the provider's endpoint in `var` and these
+    /// `secrets` (see [`function_env`](Self::function_env)).
+    pub fn as_function_env(mut self, var: &str, secrets: &[&str]) -> Self {
+        self.function_env = Some(var.into());
+        self.function_secrets = secrets.iter().map(|s| (*s).to_string()).collect();
         self
     }
 }

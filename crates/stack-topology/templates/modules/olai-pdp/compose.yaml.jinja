@@ -1,0 +1,57 @@
+# olai-pdp: breakwater's Cedar policy decision point (olai-auth's `POST /v1/authorize`).
+# Services that authorize their own callers ask it directly on the network; the gateway doesn't.
+services:
+  # One-shot: apply olai-auth's `authz` schema, then exit. `serve` never migrates.
+  olai-pdp-migrate:
+    image: {{ knobs.image }}
+    restart: "no"
+    command: ["migrate"]
+{%- if dependencies %}
+    depends_on:
+{%- for dep in dependencies %}
+      {{ dep.service }}:
+        condition: service_{{ dep.readiness }}
+{%- endfor %}
+{%- endif %}
+    env_file:
+      - path: ./modules/olai-pdp/.env/olai-pdp.env
+        format: raw
+
+  olai-pdp:
+    image: {{ knobs.image }}
+    restart: unless-stopped
+    command: ["serve"]
+    depends_on:
+      olai-pdp-migrate:
+        condition: service_completed_successfully
+{%- for dep in dependencies %}
+      {{ dep.service }}:
+        condition: service_{{ dep.readiness }}
+{%- endfor %}
+    env_file:
+      - path: ./modules/olai-pdp/.env/olai-pdp.env
+        format: raw
+    environment:
+      PDP_PORT: "8080"
+      PDP_CALLERS: "UNITYCATALOG=UnityCatalog"
+      PDP_POLICY_DIRS: /etc/pdp/policies
+      # Unity Catalog's bearer, passed through by name from whoever launches the stack.
+      AUTHZ_TOKEN_UNITYCATALOG:
+    configs:
+      - source: olai_pdp_policy
+        target: /etc/pdp/policies/olai-pdp.cedar
+    expose:
+      - "8080"
+{%- if published_ports %}
+    ports:
+{%- for p in published_ports %}
+      - "{{ p.host }}:{{ p.container }}"
+{%- endfor %}
+{%- endif %}
+    healthcheck:
+      # The image is distroless: the binary probes its own `GET /health`.
+      test: ["CMD", "/usr/local/bin/pdp", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 10

@@ -453,7 +453,7 @@ by one provider module, and every module that can work with it does:
 ```toml
 [selection.platform]
 identity = true        # sign-in (the `auth`-role provider, Authelia); needs the gateway
-policy = "opa"         # authorization (the `policy`-role provider); needs identity
+policy = "opa"         # authorization (the `policy`-role provider: `opa` or `olai-pdp`); needs identity
 observability = true   # traces (the `tracing`-role provider, Jaeger)
 ```
 
@@ -482,7 +482,7 @@ baseline:
 | `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz`, OTLP/gRPC |
 | `opa` | observability | OTLP/gRPC (`distributed_tracing`) |
 | `omnigent`, `rivers` | identity, from the gateway's `Remote-*` headers | — |
-| `unity-catalog-rs` | policy | olai-auth's `/v1/authorize`, which OPA doesn't serve: incompatible for now |
+| `unity-catalog-rs` | policy | olai-auth's `/v1/authorize`, served by `olai-pdp` (OPA doesn't serve it: incompatible) |
 
 Manifests before version 7 configured sign-in and policy on the gateway
 (`[selection.gateway] auth / policy`, the `envoy` `auth` knob, or `authelia` / `opa` /
@@ -516,6 +516,27 @@ Manifests before version 7 configured sign-in and policy on the gateway
   signed-in user may read and the `writers` or `admins` group may write. Check changes with
   `opa test policies/`, and roll them out with `--set opa.dry_run=true` first: every
   request is allowed and each decision is logged (`docker compose logs opa`).
+
+### A decision point for services: `olai-pdp`
+
+`olai-pdp` is breakwater's Cedar policy decision point
+(`ghcr.io/open-lakehouse/pdp`), serving olai-auth's `POST /v1/authorize`. Unlike
+`opa`, the gateway doesn't call it. A service that authorizes its own callers
+asks it directly: today `unity-catalog-rs`, with `policy = "olai-pdp"`.
+
+- **In the stack** it runs as `http://olai-pdp:8080` on its own `authz`
+  database, which a one-shot `pdp migrate` prepares. It decides with breakwater's
+  built-in `Lakehouse` policies plus `policies/olai-pdp.cedar`, which is written
+  once and then yours. Unity Catalog's `UnityCatalog` namespace needs its schema
+  fragments and policies there. Unity Catalog presents the minted
+  `AUTHZ_TOKEN_UNITYCATALOG`.
+- **As a Neon Function** (slug `authz`, `${AUTHZ_FUNCTION_URL}`), its deployment
+  brings the policies, and the token is a named function secret.
+- **Reachability.** A function can't call a container. A `unity-catalog-rs`
+  function with `olai-pdp` in the stack is `PlanError::Unreachable`. With both
+  as functions, the Unity Catalog deployment gets
+  `AUTHZ_URL=${AUTHZ_FUNCTION_URL}` and the `AUTHZ_TOKEN_UNITYCATALOG` secret
+  from the plan (`Plan::neon_requirements()`).
 
 Dedicated listeners are not gated by default: resource backends (object stores) and UIs with
 their own login (PuppyGraph) stay open. An endpoint opts in with `RouteOptions::gated`

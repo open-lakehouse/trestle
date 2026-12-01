@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:3d84ff9765f259920fdeee66b25cb54060d74657d7f1d91c3ff4809014693ae7"
+    "digest": "sha256:ddd32d5955acaac4eed467d91e5dd6c6bb46aa77ac8b03ad5c34bae10a387da0"
   },
   "recipe": {
     "digest": "sha256:4c6eac7dd507ec78fc5f529540292c54f5fc2711ec2a9f426b46fb6dffc6eac2"
@@ -1101,7 +1101,7 @@
       "feature": "policy",
       "provider": "opa",
       "state": "incompatible",
-      "reason": "`opa` doesn't serve olai-authorize; its authorizer also needs callers to present olai-auth tokens, which the gateway's sign-in doesn't issue"
+      "reason": "`opa` doesn't serve olai-authorize; `olai-pdp` serves it; its authorizer also needs callers to present olai-auth tokens, which the gateway's sign-in doesn't issue"
     },
     {
       "module": "omnigent",

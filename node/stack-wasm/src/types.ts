@@ -143,6 +143,10 @@ export interface IntegrationSpec {
   /** It takes the feature from the gateway in front of it. */
   via_gateway?: boolean;
   note?: string;
+  /** As a function: the variable its deployment gets the provider's endpoint in. */
+  function_env?: string;
+  /** As a function: the secrets its deployment must set for the integration. */
+  function_secrets?: string[];
 }
 
 /** One module's integration with one selected feature (mirrors `Integration`). */
