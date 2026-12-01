@@ -1088,6 +1088,10 @@ pub struct StackFacts {
     /// The provider of each [platform feature](crate::PlatformFeature) the selection turns on.
     /// A template reads it as `stack.platform.observability`.
     pub platform: BTreeMap<crate::PlatformFeature, ModuleId>,
+    /// How the [`functions`](Self::functions) are deployed when the plan has a release
+    /// manifest: from the deploy repository the bundle carries (see
+    /// [`neon_deploy`](crate::neon_deploy)). `None` leaves each function's own deploy step.
+    pub neon_deploy: Option<crate::NeonDeploy>,
 }
 
 /// A module hosted as a function (see [`StackFacts::functions`]).

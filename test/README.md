@@ -20,7 +20,7 @@ Each scenario is a source `env.toml` under `scenarios/` (plus a placeholder
 | **agents-rs** | lakehouse-rs + omnigent, uc-mcp | Unity Catalog tools for agents over MCP (`uc mcp serve`), at the gateway and in-network |
 | **full-azure** | lakehouse modules on Azurite + jaeger, headwaters | Provider substitution (`object_store=azurite`), tracing, lineage UI |
 | **hybrid** | lakehouse on the hosted `hosted-postgres` and `aws-s3` providers (AWS RDS + S3) | Hosted resources: nothing rendered for them, consumers bind the hosted connection, `${VAR}` secrets resolved from `secrets.env` (placeholders) |
-| **neon-hybrid** | mlflow, omnigent on a Neon branch (`hosted-postgres` vendor `neon`, `neon-storage`); unity-catalog, headwaters as Neon Functions | Hosted modules running as `neon-function`s; `secrets.env` stands in for what binding the branch supplies (`trestle up --neon-branch`) |
+| **neon-hybrid** | mlflow, omnigent on a Neon branch (`hosted-postgres` vendor `neon`, `neon-storage`); unity-catalog, headwaters as Neon Functions | Hosted modules running as `neon-function`s; `secrets.env` stands in for what binding the branch supplies (`trestle up --neon-branch`); the functions deploy from luminescent-lakehouse v0.0.6 (`[context.neon_release]`, `neon-manifest.json`), so `neon/` holds their deploy repository |
 
 Gateway URL for every scenario: `http://localhost:9080` (dedicated object-store listener: `:9100`).
 With auth on (**authenticated**, **authorized**) it is `https://<scenario>.localhost:9080` instead,

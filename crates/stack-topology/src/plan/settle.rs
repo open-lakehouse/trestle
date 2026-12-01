@@ -184,7 +184,7 @@ pub(super) fn settle(
     let gateway_auth = gateway.is_some_and(|g| {
         super::integrations::is_active(&integrations, g, PlatformFeature::Identity)
     });
-    let stack_facts = StackFacts {
+    let mut stack_facts = StackFacts {
         gateway_auth,
         platform: platform.clone(),
         modules: graph.nodes.iter().map(|m| m.id().clone()).collect(),
@@ -218,13 +218,27 @@ pub(super) fn settle(
                     },
                 )
             })
+            .map(|(id, function)| (id, from_release(function, ctx)))
             .collect(),
         apis: graph
             .nodes
             .iter()
             .filter_map(|m| Some((m.provides().api.clone()?, m.id().clone())))
             .collect(),
+        neon_deploy: None,
     };
+    // With the release's manifest, the functions deploy from a repository pinning it.
+    let slugs: Vec<String> = stack_facts
+        .functions
+        .values()
+        .map(|f| f.slug.clone())
+        .collect();
+    stack_facts.neon_deploy = crate::neon_deploy::resolve(
+        ctx.neon_release.as_ref(),
+        ctx.release_manifest.as_ref(),
+        &slugs,
+    )
+    .map_err(PlanError::NeonRelease)?;
     for module in &graph.nodes {
         module
             .check_stack(&knobs[module.id()], &stack_facts)
@@ -261,7 +275,6 @@ pub(super) fn settle(
 
     resolve_endpoints(&mut integrations, &graph, &services, &stack_facts.functions)?;
     // A function deployment learns where its active integrations reach their providers.
-    let mut stack_facts = stack_facts;
     for integration in &integrations {
         let IntegrationState::Active {
             endpoint: Some(endpoint),
@@ -328,4 +341,19 @@ fn offset_host_ports(services: &mut [ServiceSpec], offset: u16) -> Result<(), Pl
         }
     }
     Ok(())
+}
+
+/// `function` deployed from the release `ctx` has a manifest of: its env and secrets are the
+/// manifest's (the module's own are for its container). A function the manifest lacks keeps
+/// its own; resolving the deploy reports it.
+fn from_release(mut function: HostedFunction, ctx: &PlanCtx) -> HostedFunction {
+    if let Some(released) = ctx
+        .release_manifest
+        .as_ref()
+        .and_then(|m| m.functions.get(&function.slug))
+    {
+        function.env = released.env.clone();
+        function.secrets = released.secrets.clone();
+    }
+    function
 }

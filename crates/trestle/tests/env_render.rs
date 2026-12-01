@@ -9,7 +9,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use olai_stack_topology::{EnvManifest, ModuleId, PlanCtx, Secrets, Selection, baseline_catalog};
+use olai_stack_topology::{
+    EnvManifest, ModuleId, PlanCtx, RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets, Selection,
+    baseline_catalog,
+};
 use walkdir::WalkDir;
 
 /// Plan + materialize + persist an env.toml to `dir` — the same effect as
@@ -121,10 +124,18 @@ fn scenario_secrets(name: &str) -> Option<Secrets> {
     )
 }
 
+/// The release manifest of a scenario that pins its Neon Functions' release, as `env render`
+/// reads it beside env.toml.
+fn scenario_release_manifest(name: &str) -> Option<ReleaseManifest> {
+    let text = fs::read_to_string(scenarios_dir().join(name).join(RELEASE_MANIFEST_FILE)).ok()?;
+    Some(ReleaseManifest::from_json(&text).expect("scenario release manifest"))
+}
+
 /// Render a scenario manifest into a tempdir.
 fn render_scenario(name: &str, dir: &Path) {
     let mut manifest = load_scenario(name);
     manifest.context.secrets = scenario_secrets(name);
+    manifest.context.release_manifest = scenario_release_manifest(name);
     fs::create_dir_all(dir).expect("create temp dir");
     fs::copy(
         scenarios_dir().join(name).join("env.toml"),

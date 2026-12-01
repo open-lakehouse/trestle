@@ -579,6 +579,21 @@ export interface PlanContext {
   /** A network shared across environments, which only the gateway joins. */
   mesh_network?: string;
   data_root?: string;
+  /** The luminescent-lakehouse release the Neon Functions deploy from
+   *  (`[context.neon_release]`). The planner only reads it with that release's
+   *  manifest, which the CLI reads from `neon-manifest.json`; the wasm planner
+   *  gets none, so it renders each function's own deploy step. */
+  neon_release?: NeonRelease;
+}
+
+/** A release the Neon Functions deploy from (mirrors `NeonRelease`). */
+export interface NeonRelease {
+  /** Its version (`0.0.6`; a leading `v` is fine). */
+  version: string;
+  /** Whose GitHub releases (`open-lakehouse/luminescent-lakehouse` by default). */
+  repository?: string;
+  /** The Neon Auth pages' origin (the shared deployment's by default). */
+  web_origin?: string;
 }
 
 /** The full plan result (mirrors `PlanResultDto`). */

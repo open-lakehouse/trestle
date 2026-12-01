@@ -1,3 +1,4 @@
+{%- if not stack.neon_deploy -%}
 {%- set f = stack.functions[module] -%}
 `{{ module }}` runs as the Neon Function `{{ f.slug }}` on the Neon branch the environment is
 bound to, reached at `{{ f.url }}`; nothing of it runs locally. Deploy it on the branch's parent
@@ -20,5 +21,6 @@ Deploy it with this configuration:
 {%- if f.secrets %}
 
 Set {% for name in f.secrets %}`{{ name }}`{% if not loop.last %}, {% endif %}{% endfor %} on the deployment yourself (`neon functions deploy --env`): {% if f.secrets | length == 1 %}it holds a secret{% else %}they hold secrets{% endif %}, so trestle never writes {% if f.secrets | length == 1 %}it{% else %}them{% endif %}.
+{%- endif %}
 {%- endif %}
 {%- endif %}

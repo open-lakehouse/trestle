@@ -142,9 +142,11 @@ impl EnvManifest {
     /// egress routes ([`Selection::egress`](crate::Selection::egress)); an older file has none,
     /// so it reads unchanged. Version 9 added the secret server's
     /// [source](crate::EgressSelection::source); an older file has none (the launch
-    /// environment), so it reads unchanged.
+    /// environment), so it reads unchanged. Version 10 added the release the Neon Functions
+    /// deploy from ([`PlanCtx::neon_release`](crate::PlanCtx::neon_release)); an older file has
+    /// none, so it reads unchanged.
     pub fn current_version() -> u32 {
-        9
+        10
     }
 
     /// A manifest for `selection` under `context`, at the current schema version.

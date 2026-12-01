@@ -154,6 +154,9 @@ env-render SCENARIO:
   # Scenario secrets for hosted resources (placeholders), when the scenario has any.
   secrets="test/scenarios/{{ SCENARIO }}/secrets.env"
   if [[ -f "$secrets" ]]; then cp "$secrets" "$dst/secrets.env"; fi
+  # The release manifest of the Neon Functions' release, when the scenario pins one.
+  release="test/scenarios/{{ SCENARIO }}/neon-manifest.json"
+  if [[ -f "$release" ]]; then cp "$release" "$dst/neon-manifest.json"; fi
   cargo run --bin trestle -- env render "$dst" --force
 
 # Validate rendered compose syntax for a scenario.
@@ -207,6 +210,7 @@ env-golden-refresh:
       --exclude='secrets/' \
       --exclude='secrets.env' \
       --exclude='plan.json' \
+      --exclude='neon-manifest.json' \
       "scratch/env/$name/" "test/expected/$name/"
   done
   echo ">> golden fixtures refreshed under test/expected/"

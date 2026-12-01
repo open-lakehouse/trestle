@@ -38,17 +38,7 @@ flowchart LR
 
 ## Provision
 
-### 1. Deploy the function (`headwaters`)
-
-`headwaters` runs as the Neon Function `headwaters` on the Neon branch the environment is
-bound to, reached at `https://br-example-123456-headwaters.compute.eu-central-1.aws.neon.tech`; nothing of it runs locally. Deploy it on the branch's parent
-(`neon functions deploy`): a branch created from a parent that has the function gets a copy of
-it, but a branch that existed before the deploy, or one reset since, needs it deployed again.
-`trestle up --neon-branch <branch>` reads the function's URL from the branch and fails when the
-function is missing. Function URLs are public: the function must check the caller's Neon Auth
-token itself.
-
-### 2. Create the Neon project (`hosted-postgres`)
+### 1. Create the Neon project (`hosted-postgres`)
 
 Create a Neon project for the stack's databases. The script needs
 [`neonctl`](https://neon.tech/docs/reference/neon-cli), signed in (`neonctl auth`, or
@@ -59,7 +49,7 @@ Create a Neon project for the stack's databases. The script needs
 bash deploy/hosted-postgres-server.sh
 ```
 
-### 3. Create the databases (`hosted-postgres`)
+### 2. Create the databases (`hosted-postgres`)
 
 Create the databases the stack uses: `omnigent`, `mlflow`. The script adds each one missing to the Neon project
 `NEON_PROJECT_ID` with `neonctl`.
@@ -68,7 +58,7 @@ Create the databases the stack uses: `omnigent`, `mlflow`. The script adds each 
 bash deploy/hosted-postgres-databases.sh
 ```
 
-### 4. Create the buckets (`neon-storage`)
+### 3. Create the buckets (`neon-storage`)
 
 Create the buckets the stack uses: `mlflow`, through the S3-compatible API at `${NEON_S3_ENDPOINT}`.
 The script needs the AWS CLI, signed in with credentials that may create buckets (a profile,
@@ -79,39 +69,32 @@ key that may read and write them.
 bash deploy/neon-storage-buckets.sh
 ```
 
-### 5. Deploy the function (`unity-catalog-rs`)
+### 4. Deploy the Neon Functions
 
-`unity-catalog-rs` runs as the Neon Function `unitycatalog` on the Neon branch the environment is
-bound to, reached at `https://br-example-123456-unitycatalog.compute.eu-central-1.aws.neon.tech`; nothing of it runs locally. Deploy it on the branch's parent
-(`neon functions deploy`): a branch created from a parent that has the function gets a copy of
-it, but a branch that existed before the deploy, or one reset since, needs it deployed again.
-`trestle up --neon-branch <branch>` reads the function's URL from the branch and fails when the
-function is missing. Function URLs are public: the function must check the caller's Neon Auth
-token itself.
+The environment's Neon Functions (`headwaters`, `unitycatalog`) come from
+luminescent-lakehouse v0.0.6, deployed from the repository in [`neon/`](neon/):
+`luminescent.toml` pins the release, `neon.ts` applies it, and
+`.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
+workflow deploys `main` on every push, and any branch by hand; it needs the `NEON_API_KEY`
+secret and the `NEON_PROJECT_ID` variable), or deploy from here with the
+[`luminescent` CLI](https://github.com/open-lakehouse/luminescent-lakehouse/releases/tag/v0.0.6):
+`luminescent deploy <branch>` in `neon/`, which the script runs for `NEON_BRANCH`
+(default `main`). It creates the branch when missing, enables Neon Auth, migrates the
+functions' databases, applies `neon.ts`, configures Neon Auth and checks each function's
+health. A branch created later from a deployed one gets its functions.
 
-Deploy it with this configuration:
+The functions' secrets are set once per branch, never written by trestle:
+`luminescent secrets check <branch>` lists the missing ones with the command that sets each.
+`trestle up --neon-branch <branch>` reads the functions' URLs from the branch and fails when
+one is missing.
 
-`UC_SERVER_CONFIG_YAML`:
-
-```yaml
-# What mangrove's Unity Catalog server runs with wherever it runs: this file in a container,
-# or `UC_SERVER_CONFIG_YAML` for a Neon Function, each followed by its placement's
-# `encryption` block. API-only, and anonymous until the services verify callers' tokens.
-ui: { serve: false }
-auth: { mode: anonymous }
-
-# As a Neon Function, which can't reach the secret server: the key-encryption key is read from
-# `UC_SERVER_KEK` when the server starts, so it is never written here. Without it the server
-# refuses to start; there is no fallback key.
-encryption:
-  active: { id: kek-1, key: { env: UC_SERVER_KEK } }
+```bash
+bash deploy/neon-deploy.sh
 ```
-
-Set `UC_SERVER_KEK` on the deployment yourself (`neon functions deploy --env`): it holds a secret, so trestle never writes it.
 
 ## Configure
 
-### 6. Set the AI Gateway's key passphrase (`mlflow`)
+### 5. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -131,7 +114,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 7. Supply the hosted resources' secrets
+### 6. Supply the hosted resources' secrets
 
 The hosted resources read `HEADWATERS_FUNCTION_URL`, `NEON_S3_ACCESS_KEY_ID`, `NEON_S3_ENDPOINT`, `NEON_S3_REGION`, `NEON_S3_SECRET_ACCESS_KEY`, `PGHOST`, `PGPASSWORD`, `PGUSER`, `UNITYCATALOG_FUNCTION_URL`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:
 
@@ -141,7 +124,7 @@ trestle env render .
 
 ## Start
 
-### 8. Start the stack
+### 7. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -153,7 +136,7 @@ The gateway then serves the stack at <http://localhost:9080>. [LAYOUT.md](LAYOUT
 
 ## Verify
 
-### 9. Find the AI Gateway's traces (`mlflow`)
+### 8. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named

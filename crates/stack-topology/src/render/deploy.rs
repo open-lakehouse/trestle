@@ -35,7 +35,8 @@ pub struct DeployStep {
     pub order: usize,
     /// When it happens.
     pub phase: DeployPhase,
-    /// The module that contributed it; `None` for the deploy target's own step.
+    /// The module that contributed it; `None` for the deploy target's own step and the Neon
+    /// Functions' (owned by `neon`).
     pub module: Option<ModuleId>,
     /// The step's id, unique within its module.
     pub id: String,
@@ -96,6 +97,11 @@ pub fn render_steps(
         stack: &plan.stack_facts,
         hosted: None,
     };
+    // The Neon Functions, deployed from the repository the bundle carries, once for all of
+    // them (each one's own step then renders empty).
+    if plan.stack_facts.neon_deploy.is_some() {
+        steps.extend(render_one(&neon_deploy_step(), &ctx, "neon", None)?);
+    }
     for spec in target.deploy_steps(plan) {
         steps.extend(render_one(&spec, &ctx, target_id.as_str(), None)?);
     }
@@ -105,6 +111,17 @@ pub fn render_steps(
         step.order = i + 1;
     }
     Ok(steps)
+}
+
+/// The step that deploys the plan's Neon Functions from its deploy repository.
+fn neon_deploy_step() -> DeployStepSpec {
+    DeployStepSpec::new(
+        "deploy",
+        DeployPhase::Provision,
+        "Deploy the Neon Functions",
+        include_str!("../../templates/hosted/neon.deploy.md.jinja"),
+    )
+    .with_script(include_str!("../../templates/hosted/neon.deploy.sh.jinja"))
 }
 
 /// Render one step, its script named after `owner` (the module, or the target).
