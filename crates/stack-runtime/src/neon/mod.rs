@@ -47,7 +47,7 @@ pub use auth::{
     McpResource, NeonAuth, NewOAuthClient, OAuthClient, OAuthClientUpdate, OAuthProvider,
     OAuthResource, OAuthServer, OAuthServerUpdate,
 };
-pub use cli::{DatabaseProbe, NeonCli, PgProbe, locate_neon};
+pub use cli::{DatabaseProbe, NEON_DATABASE_WAIT_VAR, NeonCli, PgProbe, locate_neon};
 #[cfg(feature = "testing")]
 pub use fake::{FakeNeon, NeonCall};
 pub use source::{
@@ -303,13 +303,25 @@ pub struct DeployOptions {
 }
 
 /// How long [`NeonControl::create_database`] waits for a new database to accept connections:
-/// `attempts` tries, `delay` apart.
+/// `attempts` tries, `delay` apart (no wait at all with none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DatabaseWait {
     /// How many times to try.
     pub attempts: u32,
     /// How long to wait between tries.
     pub delay: Duration,
+}
+
+impl DatabaseWait {
+    /// A wait of about `secs` seconds (tries 2 s apart, `0`: none); `None` when `secs` isn't a
+    /// number.
+    pub fn from_secs(secs: &str) -> Option<Self> {
+        let secs: u32 = secs.trim().parse().ok()?;
+        Some(DatabaseWait {
+            attempts: secs.div_ceil(2),
+            delay: Duration::from_secs(2),
+        })
+    }
 }
 
 impl Default for DatabaseWait {

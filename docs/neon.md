@@ -76,7 +76,8 @@ status when off, and the lines around a function deploy) as text.
   first connections fail right after `databases create` returned, and waited. In the
   9.9.2 capture the first connection succeeded at once. `create_database` connects to
   the new database before returning (30 tries, 2 s apart by default:
-  `NeonCli::with_database_probe`), and otherwise fails with
+  `NeonCli::with_database_probe`, or `NEON_DATABASE_WAIT=<seconds>` for the CLI
+  `NeonCli::new()` finds, where `0` doesn't wait), and otherwise fails with
   `NeonError::DatabaseUnreachable`.
 
 ## Object storage

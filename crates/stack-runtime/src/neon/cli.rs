@@ -22,6 +22,11 @@ use crate::secrets::SecretValue;
 /// looked for.
 pub const NEON_CLI_VAR: &str = "NEON_CLI";
 
+/// The environment variable that bounds how long [`NeonCli::new`]'s
+/// [`create_database`](NeonControl::create_database) waits for a new database, in seconds
+/// (default 60; `0` doesn't wait at all, e.g. when nothing can connect to the branch from here).
+pub const NEON_DATABASE_WAIT_VAR: &str = "NEON_DATABASE_WAIT";
+
 /// Where the Neon CLI is, in order: `explicit`, `$NEON_CLI`, `neon` on `PATH`, the Homebrew
 /// prefixes and `~/.npm-global/bin`, a login shell's `command -v neon`, then the same for
 /// `neonctl`. An app started from the Finder has launchd's `PATH`, which holds none of them,
@@ -120,11 +125,19 @@ struct Exec<'a> {
 }
 
 impl NeonCli {
-    /// The CLI [`locate_neon`] finds; [`NeonError::NotInstalled`] when there is none.
+    /// The CLI [`locate_neon`] finds; [`NeonError::NotInstalled`] when there is none. New
+    /// databases are waited for as long as [`NEON_DATABASE_WAIT_VAR`] says.
     pub fn new() -> Result<Self, NeonError> {
-        locate_neon(None)
+        let mut cli = locate_neon(None)
             .map(Self::with_program)
-            .ok_or(NeonError::NotInstalled)
+            .ok_or(NeonError::NotInstalled)?;
+        if let Some(wait) = std::env::var(NEON_DATABASE_WAIT_VAR)
+            .ok()
+            .and_then(|s| DatabaseWait::from_secs(&s))
+        {
+            cli.wait = wait;
+        }
+        Ok(cli)
     }
 
     /// The CLI at `program`.
@@ -522,12 +535,15 @@ impl NeonControl for NeonCli {
         ])
         .await?;
         // `databases create` returns before the branch's compute serves the new database.
+        if self.wait.attempts == 0 {
+            return Ok(());
+        }
         let url = self
             .connection(project, branch, Some(name), false)
             .await?
             .url;
         let mut last = String::new();
-        for attempt in 0..self.wait.attempts.max(1) {
+        for attempt in 0..self.wait.attempts {
             if attempt > 0 {
                 tokio::time::sleep(self.wait.delay).await;
             }
@@ -958,6 +974,15 @@ mod tests {
     fn auth_errors_are_told_apart() {
         assert!(is_auth_error("ERROR: Unauthorized. Run `neon auth`"));
         assert!(!is_auth_error("ERROR: branch not found"));
+    }
+
+    #[test]
+    fn the_database_wait_reads_seconds() {
+        let wait = DatabaseWait::from_secs("60").unwrap();
+        assert_eq!((wait.attempts, wait.delay.as_secs()), (30, 2));
+        assert_eq!(DatabaseWait::from_secs(" 3 ").unwrap().attempts, 2);
+        assert_eq!(DatabaseWait::from_secs("0").unwrap().attempts, 0);
+        assert!(DatabaseWait::from_secs("soon").is_none());
     }
 
     #[test]
