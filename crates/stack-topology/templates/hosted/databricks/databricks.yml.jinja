@@ -1,0 +1,81 @@
+# The Databricks asset bundle of `{{ env_name }}`, rendered by trestle: re-render to update.
+# `databricks bundle deploy` uploads each app's directory under apps/ and registers the app;
+# README.md has the steps.
+bundle:
+  name: {{ b.name }}
+{%- if uses_lakebase or uses_secrets %}
+
+variables:
+{%- if uses_lakebase %}
+  lakebase_project:
+    description: The Lakebase project the apps' databases are in.
+    default: {{ b.lakebase_project | yaml }}
+  lakebase_branch:
+    description: The project's branch the apps' databases are on.
+    default: production
+{%- endif %}
+{%- if uses_secrets %}
+  secret_scope:
+    description: The secret scope the apps' secrets are in.
+    default: {{ b.secret_scope | yaml }}
+{%- endif %}
+{%- endif %}
+
+targets:
+  dev:
+    mode: development
+    default: true
+{%- if b.profile %}
+    workspace:
+      profile: {{ b.profile | yaml }}
+{%- endif %}
+
+resources:
+  apps:
+{%- for app in b.apps %}
+    {{ app.key }}:
+      name: {{ app.spec.name | yaml }}
+{%- if app.spec.description %}
+      description: {{ app.spec.description | yaml }}
+{%- endif %}
+      source_code_path: ./apps/{{ app.spec.name }}
+{%- if app.spec.user_api_scopes %}
+      user_api_scopes:
+{%- for scope in app.spec.user_api_scopes %}
+        - {{ scope | yaml }}
+{%- endfor %}
+{%- endif %}
+{%- if app.database or app.spec.secrets or app.spec.volumes %}
+      resources:
+{%- if app.database %}
+        - name: {{ app.spec.database.resource | yaml }}
+          postgres:
+            branch: projects/${var.lakebase_project}/branches/${var.lakebase_branch}
+            database: projects/${var.lakebase_project}/branches/${var.lakebase_branch}/databases/{{ app.database }}
+            permission: {{ app.spec.database.permission }}
+{%- endif %}
+{%- for secret in app.spec.secrets %}
+        - name: {{ secret.key | yaml }}
+          secret:
+            scope: ${var.secret_scope}
+            key: {{ secret.key | yaml }}
+            permission: READ
+{%- endfor %}
+{%- for volume in app.spec.volumes %}
+        - name: {{ volume.resource | yaml }}
+          uc_securable:
+            securable_type: VOLUME
+            securable_full_name: {{ (volume.catalog ~ "." ~ volume.schema ~ "." ~ volume.name) | yaml }}
+            permission: {{ volume.permission }}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+{%- if volumes %}
+  volumes:
+{%- for volume in volumes %}
+    {{ volume.resource }}:
+      catalog_name: {{ volume.catalog | yaml }}
+      schema_name: {{ volume.schema | yaml }}
+      name: {{ volume.name | yaml }}
+{%- endfor %}
+{%- endif %}

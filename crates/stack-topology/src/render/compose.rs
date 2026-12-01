@@ -602,6 +602,14 @@ pub fn materialize(plan: &Plan) -> Result<MaterializedOutput, RenderError> {
         ));
     }
 
+    // The Databricks Apps' asset bundle.
+    if let Some(bundle) = &plan.stack_facts.databricks_bundle {
+        files.extend(crate::render::databricks_bundle::databricks_bundle_files(
+            bundle,
+            &plan.env_name,
+        ));
+    }
+
     // The deployment steps' scripts. They read secrets by variable name, never by value.
     files.extend(
         deploy

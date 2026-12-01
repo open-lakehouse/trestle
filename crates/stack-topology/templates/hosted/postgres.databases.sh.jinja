@@ -11,6 +11,17 @@ for db in {% for r in hosted.resources %}{{ r | shell }} {% endfor %}; do
     echo "created database $db"
   fi
 done
+{%- elif hosted.vendor == "databricks-lakebase" -%}
+: "${LAKEBASE_PROJECT:?set LAKEBASE_PROJECT, or run the project step first}"
+branch="projects/$LAKEBASE_PROJECT/branches/${LAKEBASE_BRANCH:-production}"
+for db in {% for r in hosted.resources %}{{ r | shell }} {% endfor %}; do
+  if databricks postgres get-database "$branch/databases/$db" >/dev/null 2>&1; then
+    echo "database $db exists"
+  else
+    databricks postgres create-database "$branch" --database-id "$db" >/dev/null
+    echo "created database $db"
+  fi
+done
 {%- else -%}
 password_var={{ hosted.vars.password | shell }}
 export PGHOST={{ v.host | shell }}

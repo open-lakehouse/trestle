@@ -15,7 +15,7 @@ use super::PlanError;
 use super::reach::{ReachEdge, unreachable};
 use super::resolve::ResolvedGraph;
 use crate::address::{AddressError, protocol_url};
-use crate::catalog::module::{HostedFunction, ModuleId, ResolvedKnobs};
+use crate::catalog::module::{ModuleId, ResolvedKnobs, StackFacts};
 use crate::model::placement::Vantage;
 use crate::model::platform::{ActiveIntegration, PlatformFeature, protocol};
 use crate::model::role::ServiceSpec;
@@ -268,13 +268,13 @@ fn settle_requires(entries: &mut [(Integration, Vec<PlatformFeature>)]) {
 /// services are known.
 ///
 /// The endpoint is resolved from where the integrating module runs: inside the stack, or, for a
-/// module hosted as a function (in `functions`), from outside it, which reaches only a provider
+/// module hosted on a site (a function or an app), from that site, which reaches only a provider
 /// hosted too. Anything else is a [`PlanError::Unreachable`].
 pub(super) fn resolve_endpoints(
     integrations: &mut [Integration],
     graph: &ResolvedGraph,
     services: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
-    functions: &BTreeMap<String, HostedFunction>,
+    facts: &StackFacts,
 ) -> Result<(), PlanError> {
     for integration in integrations.iter_mut() {
         let IntegrationState::Active { protocol, endpoint } = &mut integration.state else {
@@ -313,10 +313,8 @@ pub(super) fn resolve_endpoints(
                     offer.endpoint
                 ))
             })?;
-        let from = match functions.get(integration.module.as_str()) {
-            Some(function) => Vantage::Remote {
-                site: function.site.clone(),
-            },
+        let from = match facts.site_of(integration.module.as_str()) {
+            Some(site) => Vantage::Remote { site: site.clone() },
             None => Vantage::Container,
         };
         *endpoint = Some(protocol_url(&from, service, served, &offer.path).map_err(
@@ -328,6 +326,7 @@ pub(super) fn resolve_endpoints(
                         feature: integration.feature,
                         protocol: protocol.clone(),
                     },
+                    facts.site_of(integration.module.as_str()),
                 ),
                 other => misconfigured(other.to_string()),
             },

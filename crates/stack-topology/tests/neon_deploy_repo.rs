@@ -290,7 +290,8 @@ fn the_release_pin_round_trips_through_env_toml() {
     let scenario = scenario(true);
     // A manifest written now, at the current version (10 added the pin).
     let fresh = EnvManifest::new(scenario.selection.clone(), scenario.context.clone());
-    assert_eq!(fresh.version, 10);
+    assert_eq!(fresh.version, EnvManifest::current_version());
+    assert!(fresh.version >= 10);
     let text = fresh.to_toml().unwrap();
     assert!(text.contains("[context.neon_release]"), "{text}");
     // The release manifest is data for one render, never persisted.

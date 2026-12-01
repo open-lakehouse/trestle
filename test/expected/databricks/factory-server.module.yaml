@@ -1,0 +1,67 @@
+# luminescent-lakehouse's factory server as a Databricks App, from its
+# crates/factory-server/README.md ("Running as a Databricks App"). A fixture: the module is
+# luminescent's to ship (its flags and its artifact change with its releases), and this copy
+# exercises `provides.app` through a module manifest, the way any app module plugs in.
+id: factory-server
+display_name: Factory server
+summary: The factory's work graph and control room, run as a Databricks App on Lakebase.
+category: agents
+needs:
+  # The store: a Lakebase database the App is granted through its `postgres` resource.
+  - resource: relational_db
+    name: factory
+services:
+  - name: factory-server
+    role: factory
+    placement:
+      kind: container
+      service: factory-server
+    endpoints:
+      - id: api
+        scheme: http
+        internal_port: 8000
+        intent:
+          kind: api
+provides:
+  app:
+    name: factory-server
+    description: The factory's work graph, MCP server and control room.
+    # The binary ships gzipped under the Apps upload's 10 MiB file limit and is unpacked at start.
+    command:
+      - sh
+      - -c
+      - gunzip -c factory-server.gz > /tmp/factory-server && chmod +x /tmp/factory-server && exec /tmp/factory-server --static control-room/
+    env:
+      FACTORY_DB: postgres
+      FACTORY_DB_CREDENTIALS: lakebase
+      FACTORY_MIGRATE: "1"
+      # The App's service principal can create schemas, not objects in `public`.
+      FACTORY_DB_SCHEMA: factory
+      FACTORY_APPS_PROXY: "1"
+      FACTORY_MCP_ROLES: "operator=*;planner=@read,add_item,update_item,add_edge,annotate,submit"
+      FACTORY_MCP_PRINCIPALS: "group:factory-operators=operator"
+      FACTORY_ROLE_ACTIONS: "operator=*;planner=read,draft,submit,operate"
+      FACTORY_OMNIGENT_URL: https://$DATABRICKS_HOST/api/2.0/omnigent
+      FACTORY_GITHUB: app
+      FACTORY_GIT_CREDENTIAL_REFRESH: "1"
+    secrets:
+      - env: FACTORY_OMNIGENT_CLIENT_ID
+        key: factory-omnigent-client-id
+      - env: FACTORY_OMNIGENT_CLIENT_SECRET
+        key: factory-omnigent-client-secret
+      - env: FACTORY_GITHUB_APP_ID
+        key: factory-github-app-id
+      - env: FACTORY_GITHUB_APP_KEY
+        key: factory-github-app-key
+    database:
+      resource: lakebase
+      permission: CAN_CONNECT_AND_CREATE
+    # Any user scope makes the Apps proxy forward each caller's token, so the server reads their
+    # groups from SCIM `/Me` as them.
+    user_api_scopes:
+      - sql
+    files:
+      - path: factory-server.gz
+        how: "`just factory-app-build` in luminescent-lakehouse builds `target/x86_64-unknown-linux-musl/release-app/factory-server.gz`; copy it here (it fails over the 10 MiB limit)."
+      - path: control-room/
+        how: the built control room (`apps/factory`'s `dist/` in luminescent-lakehouse).

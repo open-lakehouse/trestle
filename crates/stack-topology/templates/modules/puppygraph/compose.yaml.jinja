@@ -1,5 +1,5 @@
 # PuppyGraph: graph queries (openCypher over Bolt, Gremlin) over Unity Catalog's tables
-{%- set uc_runs = stack.apis["unity-catalog"] not in stack.functions %}
+{%- set uc_runs = stack.apis["unity-catalog"] not in stack.hosted_urls %}
 services:
   puppygraph:
     image: {{ knobs.image }}

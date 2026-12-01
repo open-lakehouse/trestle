@@ -19,7 +19,7 @@ use super::knobs::resolve_module_knobs;
 use super::resolve::ResolvedGraph;
 use super::{LocalSecrets, PlanCtx, PlanError, Selection, names};
 use crate::catalog::Catalog;
-use crate::catalog::module::{HostedFunction, ModuleId, ResolvedKnobs, StackFacts};
+use crate::catalog::module::{HostedApp, HostedFunction, ModuleId, ResolvedKnobs, StackFacts};
 use crate::model::endpoint::RouteIntent;
 use crate::model::placement::Placement;
 use crate::model::platform::PlatformFeature;
@@ -96,6 +96,7 @@ pub(super) fn settle(
                     kind: m.hosted()?,
                     default: m.provides().hosted_default.clone(),
                     function_slug: m.provides().function.clone(),
+                    app_name: m.provides().app.as_ref().map(|a| a.name.clone()),
                 },
             ))
         })
@@ -227,7 +228,46 @@ pub(super) fn settle(
             .filter_map(|m| Some((m.provides().api.clone()?, m.id().clone())))
             .collect(),
         neon_deploy: None,
+        databricks_bundle: None,
+        apps: hosted
+            .resources
+            .iter()
+            .filter(|(_, resource)| matches!(resource.connection, HostedConnection::App { .. }))
+            .filter_map(|(id, resource)| {
+                let module = graph.module(id)?;
+                let spec = module.provides().app.clone()?;
+                // The database its `relational_db` demand binds, and who serves it.
+                let database = spec.database.as_ref().and_then(|_| {
+                    let needs = graph.needs(id);
+                    let idx = needs
+                        .iter()
+                        .position(|d| d.resource == crate::model::role::Role::RELATIONAL_DB)?;
+                    let provider = chosen.get(&(id.clone(), idx))?.provider.clone();
+                    Some((needs[idx].name.clone(), provider))
+                });
+                Some((
+                    id.to_string(),
+                    HostedApp {
+                        spec,
+                        url: hosted.modules[id].origin.clone(),
+                        site: resource.site_id(),
+                        database,
+                    },
+                ))
+            })
+            .collect(),
+        hosted_urls: hosted
+            .resources
+            .iter()
+            .filter(|(_, resource)| resource.connection.kind().role().is_none())
+            .map(|(id, _)| (id.to_string(), hosted.modules[id].origin.clone()))
+            .collect(),
     };
+    stack_facts.databricks_bundle = crate::databricks_bundle::resolve(
+        &ctx.env_name,
+        ctx.databricks.as_ref(),
+        &stack_facts.apps,
+    );
     // With the release's manifest, the functions deploy from a repository pinning it.
     let slugs: Vec<String> = stack_facts
         .functions
@@ -256,6 +296,8 @@ pub(super) fn settle(
         // bucket is never routed; a function's HTTP surface keeps its routes, so the gateway
         // fronts it at its URL like an in-stack service (its consumers still call the URL).
         if let Some(provider) = hosted.modules.get(module.id()) {
+            // An app is reached through its workspace's Apps proxy, which authenticates its
+            // callers: the stack's gateway doesn't front it.
             let fronted = stack_facts.functions.contains_key(module.id().as_str())
                 && super::gateway::frontable(&provider.origin);
             let site = hosted.resources[module.id()].site_id();
@@ -276,7 +318,7 @@ pub(super) fn settle(
         services.insert(module.id().clone(), module_services);
     }
 
-    resolve_endpoints(&mut integrations, &graph, &services, &stack_facts.functions)?;
+    resolve_endpoints(&mut integrations, &graph, &services, &stack_facts)?;
     // A function deployment learns where its active integrations reach their providers.
     for integration in &integrations {
         let IntegrationState::Active {
@@ -314,7 +356,7 @@ pub(super) fn settle(
     ) {
         deploy.add_plan_wiring(stack_facts.functions.values(), manifest);
     }
-    super::reach::check(&graph, &knobs, &stack_facts, &services)?;
+    super::reach::check(&graph, &knobs, &stack_facts, &services, &hosted.resources)?;
     let provisioned = provisioned_by_provider(&graph, &chosen, selection, catalog, ctx)?;
 
     Ok(Settled {

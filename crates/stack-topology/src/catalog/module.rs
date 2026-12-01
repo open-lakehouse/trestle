@@ -161,6 +161,12 @@ pub struct Provides {
     /// [`plan::hosted`](crate::plan::hosted)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
+    /// Set for a service module that can run as a Databricks App: how (see
+    /// [`AppSpec`](crate::catalog::app::AppSpec)). A selection hosts it with a
+    /// [`HostedConnection::App`](crate::HostedConnection::App) entry, and the environment's
+    /// asset bundle deploys it to the workspace (see [`plan::hosted`](crate::plan::hosted)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<crate::catalog::app::AppSpec>,
     /// For a module that can run as a function: the environment it is deployed with (e.g. its
     /// configuration document), the same configuration its container renders, so both
     /// placements behave alike. Listed in the function's deployment step and in
@@ -1080,7 +1086,7 @@ pub struct StackFacts {
     /// bucket): consumers reach those at a public origin, not on the stack's network.
     pub hosted_roles: BTreeSet<String>,
     /// The modules hosted as functions, by id: none of them runs in the stack, and each is
-    /// reached at its function's URL (see [`plan::function`](crate::plan)).
+    /// reached at its function's URL (see [`plan::site_hosted`](crate::plan)).
     pub functions: BTreeMap<String, HostedFunction>,
     /// The module serving each API in the stack, by API (see [`Provides::api`]). A template
     /// reads it as `stack.apis["unity-catalog-oss"]`.
@@ -1092,6 +1098,32 @@ pub struct StackFacts {
     /// manifest: from the deploy repository the bundle carries (see
     /// [`neon_deploy`](crate::neon_deploy)). `None` leaves each function's own deploy step.
     pub neon_deploy: Option<crate::NeonDeploy>,
+    /// The modules hosted as Databricks Apps, by id: none of them runs in the stack, and the
+    /// environment's asset bundle deploys each to its workspace (see
+    /// [`databricks_bundle`](crate::databricks_bundle)).
+    pub apps: BTreeMap<String, HostedApp>,
+    /// The URL of every service module the stack reaches on a site instead of running it (a
+    /// function, an app, a workspace's own service), by id: a `${VAR}` reference until the plan
+    /// has secrets. A template reads it as `stack.hosted_urls[stack.apis["unity-catalog"]]`.
+    pub hosted_urls: BTreeMap<String, String>,
+    /// How the [`apps`](Self::apps) are deployed: from the asset bundle the environment carries
+    /// (see [`databricks_bundle`](crate::databricks_bundle)). `None` without apps.
+    pub databricks_bundle: Option<crate::DatabricksBundle>,
+}
+
+/// A module hosted as a Databricks App (see [`StackFacts::apps`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct HostedApp {
+    /// How it runs as an app (see [`Provides::app`]).
+    pub spec: crate::AppSpec,
+    /// Its origin: the app's URL, or the `${VAR}` reference it is read from.
+    pub url: String,
+    /// The workspace it runs in.
+    pub site: crate::SiteId,
+    /// The Lakebase database it is granted, when its
+    /// [`AppSpec::database`](crate::AppSpec::database) is set: the database its
+    /// `relational_db` demand names, and the provider serving it.
+    pub database: Option<(String, ModuleId)>,
 }
 
 /// A module hosted as a function (see [`StackFacts::functions`]).
@@ -1110,6 +1142,14 @@ pub struct HostedFunction {
 }
 
 impl StackFacts {
+    /// The site the module `id` runs on, when it is hosted as a function or an app.
+    pub fn site_of(&self, id: &str) -> Option<&crate::SiteId> {
+        self.functions
+            .get(id)
+            .map(|f| &f.site)
+            .or_else(|| self.apps.get(id).map(|a| &a.site))
+    }
+
     /// Whether the module `id` is in the stack.
     pub fn has(&self, id: &str) -> bool {
         self.modules.iter().any(|m| m.as_str() == id)

@@ -91,11 +91,13 @@ export {
   type InspectorPanelProps,
 } from "./inspector/InspectorPanel.js";
 export {
+  DATABRICKS_APP,
   hostedFor,
   NEON_FUNCTION,
   type RunsAs,
   RunsAsSection,
   runsAsFunction,
+  runsOnSite,
 } from "./inspector/RunsAsSection.js";
 export { KnobsStep } from "./knobs/KnobsStep.js";
 export {

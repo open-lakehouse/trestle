@@ -34,6 +34,16 @@ save_secret {{ hosted.vars.username | shell }} "${credentials%%:*}"
 echo "env.toml sets the connection's username: make sure it is ${credentials%%:*}"
 {%- endif %}
 save_secret {{ hosted.vars.password | shell }} "${credentials#*:}"
+{%- elif hosted.vendor == "databricks-lakebase" -%}
+project="${LAKEBASE_PROJECT:-}"
+project="${project:-trestle-{{ env_name }}}"
+if databricks postgres get-project "projects/$project" >/dev/null 2>&1; then
+  echo "Lakebase project $project exists"
+else
+  databricks postgres create-project "$project" >/dev/null
+  echo "created Lakebase project $project"
+fi
+save_secret LAKEBASE_PROJECT "$project"
 {%- elif hosted.vendor == "aws-rds" -%}
 instance={{ ("trestle-" ~ env_name) | shell }}
 region="${AWS_REGION:-us-east-1}"

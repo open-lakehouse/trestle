@@ -124,3 +124,35 @@ describe("Where it runs", () => {
     );
   });
 });
+
+describe("Databricks App", () => {
+  test("a module with an app spec can run as a Databricks App", () => {
+    const factory = {
+      ...module("headwaters"),
+      id: "factory-server",
+      function: undefined,
+      app: "factory-server",
+    };
+    const html = renderToStaticMarkup(
+      <RunsAsSection module={factory} hosted={undefined} onChange={noop} />,
+    );
+    expect(html).toContain("Databricks App");
+    expect(html).not.toContain("Neon Function");
+    const asApp = renderToStaticMarkup(
+      <RunsAsSection
+        module={factory}
+        hosted={hostedFor("app")}
+        onChange={noop}
+      />,
+    );
+    expect(asApp).toContain("asset bundle");
+  });
+
+  test("the app entry is a fresh copy", () => {
+    expect(hostedFor("app")).toEqual({
+      vendor: "databricks-app",
+      connection: { kind: "app" },
+    });
+    expect(runsAsFunction(hostedFor("app"))).toBe(false);
+  });
+});

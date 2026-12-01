@@ -37,7 +37,8 @@ use crate::model::role::Role;
 
 /// The cloud id of Neon: a branch's Postgres, object storage, functions and AI Gateway.
 pub const NEON_CLOUD: &str = "neon";
-/// The cloud id of Databricks: a workspace's AI Gateway (serving endpoints) and sandbox host.
+/// The cloud id of Databricks: a workspace's Apps, Lakebase, Unity Catalog, MLflow, AI Gateway
+/// (serving endpoints) and sandbox host.
 pub const DATABRICKS_CLOUD: &str = "databricks";
 /// The cloud id of Amazon Web Services.
 pub const AWS_CLOUD: &str = "aws";
@@ -76,6 +77,12 @@ pub enum HostedKind {
     AzureBlob,
     /// A service module run as a function (a Neon Function), reached at its URL.
     Function,
+    /// A service module run as an app (a Databricks App), reached at its URL.
+    App,
+    /// A service a site runs for the environment (a Databricks workspace's Unity Catalog or
+    /// MLflow), reached at its URL. Like a function, it keeps the role of the module standing
+    /// for it.
+    Service,
 }
 
 impl HostedKind {
@@ -86,17 +93,25 @@ impl HostedKind {
             HostedKind::S3 => "s3",
             HostedKind::AzureBlob => "azure_blob",
             HostedKind::Function => "function",
+            HostedKind::App => "app",
+            HostedKind::Service => "service",
         }
     }
 
-    /// The resource role the kind provides; `None` for a [`Function`](Self::Function), which
-    /// keeps the role of the module it hosts.
+    /// The resource role the kind provides; `None` for a [`Function`](Self::Function) or an
+    /// [`App`](Self::App), which keeps the role of the module it hosts.
     pub fn role(self) -> Option<&'static str> {
         match self {
             HostedKind::Postgres => Some(Role::RELATIONAL_DB),
             HostedKind::S3 | HostedKind::AzureBlob => Some(Role::OBJECT_STORE),
-            HostedKind::Function => None,
+            HostedKind::Function | HostedKind::App | HostedKind::Service => None,
         }
+    }
+
+    /// Whether the kind hosts a service module the environment deploys (a
+    /// [`Function`](Self::Function) or an [`App`](Self::App)).
+    pub fn hosts_module(self) -> bool {
+        matches!(self, HostedKind::Function | HostedKind::App)
     }
 
     /// The cloud a resource of this kind lives in, when the kind implies one — the label
@@ -107,6 +122,8 @@ impl HostedKind {
             HostedKind::S3 => Some(AWS_CLOUD),
             HostedKind::AzureBlob => Some(AZURE_CLOUD),
             HostedKind::Function => Some(NEON_CLOUD),
+            HostedKind::App => Some(DATABRICKS_CLOUD),
+            HostedKind::Service => None,
         }
     }
 
@@ -139,6 +156,11 @@ impl HostedKind {
             },
             // The URL depends on the module: the planner fills in `${<SLUG>_FUNCTION_URL}`.
             HostedKind::Function => HostedConnection::Function { url: None },
+            // Likewise `${<SLUG>_APP_URL}`.
+            HostedKind::App => HostedConnection::App { url: None },
+            HostedKind::Service => HostedConnection::Service {
+                url: "${SERVICE_URL}".into(),
+            },
         }
     }
 
@@ -161,6 +183,8 @@ impl HostedKind {
             HostedKind::S3 => HostedVendor::AwsS3,
             HostedKind::AzureBlob => HostedVendor::AzureStorage,
             HostedKind::Function => HostedVendor::NeonFunction,
+            HostedKind::App => HostedVendor::DatabricksApp,
+            HostedKind::Service => HostedVendor::Generic,
         }
     }
 }
@@ -186,11 +210,17 @@ pub enum HostedVendor {
     AzureStorage,
     /// A Neon Function deployed on a Neon branch.
     NeonFunction,
+    /// A Databricks App deployed in a Databricks workspace, from the environment's asset bundle.
+    DatabricksApp,
+    /// A Lakebase Postgres database in a Databricks workspace.
+    DatabricksLakebase,
+    /// A service of a Databricks workspace (its Unity Catalog, its MLflow).
+    DatabricksWorkspace,
 }
 
 impl HostedVendor {
     /// Every vendor, in display order.
-    pub const ALL: [HostedVendor; 7] = [
+    pub const ALL: [HostedVendor; 10] = [
         HostedVendor::Generic,
         HostedVendor::Neon,
         HostedVendor::AwsRds,
@@ -198,6 +228,9 @@ impl HostedVendor {
         HostedVendor::AwsS3,
         HostedVendor::AzureStorage,
         HostedVendor::NeonFunction,
+        HostedVendor::DatabricksApp,
+        HostedVendor::DatabricksLakebase,
+        HostedVendor::DatabricksWorkspace,
     ];
 
     /// The vendor's serialized name (`generic`, `neon`, `aws-rds`, …).
@@ -210,6 +243,9 @@ impl HostedVendor {
             HostedVendor::AwsS3 => "aws-s3",
             HostedVendor::AzureStorage => "azure-storage",
             HostedVendor::NeonFunction => "neon-function",
+            HostedVendor::DatabricksApp => "databricks-app",
+            HostedVendor::DatabricksLakebase => "databricks-lakebase",
+            HostedVendor::DatabricksWorkspace => "databricks-workspace",
         }
     }
 
@@ -223,20 +259,27 @@ impl HostedVendor {
             HostedVendor::AwsS3 => "Amazon S3",
             HostedVendor::AzureStorage => "Azure Storage",
             HostedVendor::NeonFunction => "Neon Function",
+            HostedVendor::DatabricksApp => "Databricks App",
+            HostedVendor::DatabricksLakebase => "Lakebase",
+            HostedVendor::DatabricksWorkspace => "Databricks workspace",
         }
     }
 
     /// Whether this vendor offers resources of `kind`. [`Generic`](Self::Generic) fits every
-    /// resource kind; only [`NeonFunction`](Self::NeonFunction) runs functions.
+    /// resource kind; only [`NeonFunction`](Self::NeonFunction) runs functions, and only
+    /// [`DatabricksApp`](Self::DatabricksApp) runs apps.
     pub fn offers(self, kind: HostedKind) -> bool {
         match self {
-            HostedVendor::Generic => kind != HostedKind::Function,
+            HostedVendor::Generic => !kind.hosts_module(),
             // A Neon branch has a Postgres database and an S3-compatible object store.
             HostedVendor::Neon => matches!(kind, HostedKind::Postgres | HostedKind::S3),
             HostedVendor::AwsRds | HostedVendor::AzurePostgres => kind == HostedKind::Postgres,
             HostedVendor::AwsS3 => kind == HostedKind::S3,
             HostedVendor::AzureStorage => kind == HostedKind::AzureBlob,
             HostedVendor::NeonFunction => kind == HostedKind::Function,
+            HostedVendor::DatabricksApp => kind == HostedKind::App,
+            HostedVendor::DatabricksLakebase => kind == HostedKind::Postgres,
+            HostedVendor::DatabricksWorkspace => kind == HostedKind::Service,
         }
     }
 
@@ -248,6 +291,9 @@ impl HostedVendor {
             HostedVendor::Neon | HostedVendor::NeonFunction => Some(NEON_CLOUD),
             HostedVendor::AwsRds | HostedVendor::AwsS3 => Some(AWS_CLOUD),
             HostedVendor::AzurePostgres | HostedVendor::AzureStorage => Some(AZURE_CLOUD),
+            HostedVendor::DatabricksApp
+            | HostedVendor::DatabricksLakebase
+            | HostedVendor::DatabricksWorkspace => Some(DATABRICKS_CLOUD),
         }
     }
 
@@ -255,9 +301,10 @@ impl HostedVendor {
     /// managed services all refuse unencrypted connections.
     pub fn default_ssl_mode(self) -> Option<&'static str> {
         match self {
-            HostedVendor::Neon | HostedVendor::AwsRds | HostedVendor::AzurePostgres => {
-                Some("require")
-            }
+            HostedVendor::Neon
+            | HostedVendor::AwsRds
+            | HostedVendor::AzurePostgres
+            | HostedVendor::DatabricksLakebase => Some("require"),
             _ => None,
         }
     }
@@ -322,9 +369,10 @@ impl HostedResource {
     /// demanded resource names `objects`.
     pub fn step_view(&self, objects: &[String]) -> HostedStepView {
         let (fields, name_field): (Vec<StepField>, &str) = match &self.connection {
-            HostedConnection::Function { url } => {
+            HostedConnection::Function { url } | HostedConnection::App { url } => {
                 (vec![("url", url.clone().unwrap_or_default(), None)], "")
             }
+            HostedConnection::Service { url } => (vec![("url", url.clone(), None)], ""),
             HostedConnection::Postgres {
                 host,
                 port,
@@ -528,6 +576,26 @@ pub enum HostedConnection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
+    /// A service module run as an app.
+    App {
+        /// Where the app is reached: its origin (e.g. `https://<name>-<id>.<region>.databricksapps.com`),
+        /// typically a `${VAR}` reference. Defaults to `${<SLUG>_APP_URL}`, with the name the
+        /// module runs as (see [`app_url_var`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
+    /// A service a site runs for the environment.
+    Service {
+        /// Where the service is reached: its origin (a workspace's URL), typically a `${VAR}`
+        /// reference such as `${DATABRICKS_HOST}`.
+        url: String,
+    },
+}
+
+/// The variable an app-hosted module's URL is read from by default: `<NAME>_APP_URL`, its
+/// name upper-cased with `-` as `_` (`FACTORY_SERVER_APP_URL`).
+pub fn app_url_var(name: &str) -> String {
+    format!("{}_APP_URL", name.to_ascii_uppercase().replace('-', "_"))
 }
 
 /// The variable a function-hosted module's URL is read from by default:
@@ -593,6 +661,10 @@ impl std::fmt::Debug for HostedConnection {
             HostedConnection::Function { url } => {
                 f.debug_struct("Function").field("url", url).finish()
             }
+            HostedConnection::App { url } => f.debug_struct("App").field("url", url).finish(),
+            HostedConnection::Service { url } => {
+                f.debug_struct("Service").field("url", url).finish()
+            }
         }
     }
 }
@@ -605,6 +677,8 @@ impl HostedConnection {
             HostedConnection::S3 { .. } => HostedKind::S3,
             HostedConnection::AzureBlob { .. } => HostedKind::AzureBlob,
             HostedConnection::Function { .. } => HostedKind::Function,
+            HostedConnection::App { .. } => HostedKind::App,
+            HostedConnection::Service { .. } => HostedKind::Service,
         }
     }
 
@@ -617,11 +691,12 @@ impl HostedConnection {
                 region, endpoint, ..
             } => s3_endpoint(region, endpoint.as_deref()),
             HostedConnection::AzureBlob { account, .. } => azure_blob_endpoint(account),
-            HostedConnection::Function { url } => url
+            HostedConnection::Function { url } | HostedConnection::App { url } => url
                 .as_deref()
                 .unwrap_or_default()
                 .trim_end_matches('/')
                 .to_string(),
+            HostedConnection::Service { url } => url.trim_end_matches('/').to_string(),
         }
     }
 
@@ -676,7 +751,9 @@ impl HostedConnection {
                 },
                 tls_trust: None,
             },
-            HostedConnection::Function { .. } => return None,
+            HostedConnection::Function { .. }
+            | HostedConnection::App { .. }
+            | HostedConnection::Service { .. } => return None,
         }))
     }
 
@@ -693,8 +770,11 @@ impl HostedConnection {
             HostedConnection::AzureBlob { account, .. } => {
                 vec![("AZURE_STORAGE_ACCOUNT", account.clone())]
             }
-            // Clients reach a function through the hosted module's own client environment.
-            HostedConnection::Function { .. } => vec![],
+            // Clients reach a function or an app through the hosted module's own client
+            // environment.
+            HostedConnection::Function { .. }
+            | HostedConnection::App { .. }
+            | HostedConnection::Service { .. } => vec![],
         };
         coordinates
             .into_iter()
@@ -747,6 +827,10 @@ impl HostedConnection {
             HostedConnection::Function { url } => HostedConnection::Function {
                 url: url.as_deref().map(&mut f),
             },
+            HostedConnection::App { url } => HostedConnection::App {
+                url: url.as_deref().map(&mut f),
+            },
+            HostedConnection::Service { url } => HostedConnection::Service { url: f(url) },
         }
     }
 
@@ -763,7 +847,9 @@ impl HostedConnection {
             HostedConnection::AzureBlob {
                 connection_string, ..
             } => vec![connection_string],
-            HostedConnection::Function { .. } => vec![],
+            HostedConnection::Function { .. }
+            | HostedConnection::App { .. }
+            | HostedConnection::Service { .. } => vec![],
         }
     }
 
@@ -977,6 +1063,12 @@ pub(super) fn resolve_hosted(
         {
             *url = Some(format!("${{{}}}", function_url_var(slug)));
         }
+        if let (HostedConnection::App { url }, Some(name)) =
+            (&mut resource.connection, &provider.app_name)
+            && url.is_none()
+        {
+            *url = Some(format!("${{{}}}", app_url_var(name)));
+        }
         let connection = match secrets {
             Some(secrets) => {
                 let mut resolved_values = BTreeSet::new();
@@ -1078,6 +1170,36 @@ pub struct FunctionRequirement {
 pub enum SiteRequirements {
     /// A Neon branch.
     Neon(NeonRequirements),
+    /// A Databricks workspace.
+    Databricks(DatabricksRequirements),
+}
+
+/// What the Databricks workspace an environment is bound to must supply (see
+/// [`Plan::site_requirements`](super::Plan::site_requirements)): the apps its bundle deploys,
+/// the Lakebase databases they and the stack use, the secrets the apps read from the bundle's
+/// secret scope, and the variables the workspace-hosted connections read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DatabricksRequirements {
+    /// The apps deployed on it, by name.
+    pub apps: Vec<String>,
+    /// The databases its Lakebase must have.
+    pub databases: Vec<String>,
+    /// The keys the apps read from the bundle's secret scope.
+    pub secrets: Vec<String>,
+    /// Every `${VAR}` the workspace-hosted connections read, sorted.
+    pub vars: Vec<String>,
+}
+
+impl HostedVendor {
+    /// Whether a resource of this vendor is in a Databricks workspace.
+    pub fn is_databricks(self) -> bool {
+        matches!(
+            self,
+            HostedVendor::DatabricksApp
+                | HostedVendor::DatabricksLakebase
+                | HostedVendor::DatabricksWorkspace
+        )
+    }
 }
 
 impl HostedVendor {
@@ -1135,6 +1257,8 @@ pub(super) struct HostedProvider {
     pub default: Option<HostedResource>,
     /// The slug it runs as, for a function.
     pub function_slug: Option<String>,
+    /// The name it runs as, for an app.
+    pub app_name: Option<String>,
 }
 
 /// Why [`resolve_hosted`] failed.
@@ -1299,6 +1423,7 @@ mod tests {
                 kind: HostedKind::S3,
                 default: None,
                 function_slug: None,
+                app_name: None,
             },
         )]);
         let configured = BTreeMap::from([(

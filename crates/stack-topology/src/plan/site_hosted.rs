@@ -1,23 +1,33 @@
-//! **Function-hosted modules**: a service module the environment reaches as a function (a Neon
-//! Function on the branch it is bound to) instead of running it.
+//! **Site-hosted modules**: a service module the environment reaches on a site instead of
+//! running it: as a function (a Neon Function on the branch it is bound to) or as an app (a
+//! Databricks App in its workspace).
 //!
-//! A module that can run as one says so with [`Provides::function`] (its slug). When the
-//! selection's [`hosted`](super::Selection::hosted) entry for it is a
-//! [`HostedConnection::Function`], the planner plans against a catalog in which the module is
-//! wrapped in a [`FunctionHosted`]: the same id, services, knobs and client environment, so
+//! A module that can run as one says so with [`Provides::function`] (its slug) or
+//! [`Provides::app`] (its [`AppSpec`](crate::AppSpec)). When the selection's
+//! [`hosted`](super::Selection::hosted) entry for it is a [`HostedConnection::Function`] or a
+//! [`HostedConnection::App`], the planner plans against a catalog in which the module is
+//! wrapped in a [`SiteHosted`]: the same id, services, knobs and client environment, so
 //! everything that refers to it (a `stack.has("unity-catalog-oss")` check, a client value naming
 //! its endpoint) still does, but hosted like any [hosted provider](super::hosted). Nothing of
-//! it renders: no compose service, no helpers, no resource demands (the function brings its own
-//! storage), and no module it requires. Its services are reached at the function's URL, and the
-//! gateway fronts them there like a local service's (see [`route`](super::route)).
+//! it renders: no compose service, no helpers, and no module it requires. Its services are
+//! reached at the function's or the app's URL, and the gateway fronts them there like a local
+//! service's (see [`route`](super::route)).
+//!
+//! A function brings its own storage, so it demands nothing. An app is granted its database by
+//! the workspace (an app resource), so it keeps its `relational_db` demand when its
+//! [`AppSpec::database`](crate::AppSpec::database) is set, and the planner checks that the
+//! provider is a Lakebase database on the app's workspace.
 //!
 //! What it calls is still checked, though: its platform-feature integrations, the APIs it
 //! consumes, the modules it would require ([`Module::remote_requires`]) and its deployment's
 //! variables must all be in reach of where it runs (see [`reach`](super::reach)).
 //!
-//! What it would demand as a container is kept as [`Provides::function_uses`]: the environment
-//! graph draws it as uses edges to the stack's Neon-hosted providers (the branch's Postgres),
-//! which is where the function finds it.
+//! What a function would demand as a container is kept as [`Provides::function_uses`]: the
+//! environment graph draws it as uses edges to the stack's Neon-hosted providers (the branch's
+//! Postgres), which is where the function finds it.
+//!
+//! [`HostedConnection::Function`]: crate::HostedConnection::Function
+//! [`HostedConnection::App`]: crate::HostedConnection::App
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -30,22 +40,24 @@ use crate::catalog::module::{
     ClientValue, HelperService, Knob, KnobRejection, Module, ModuleId, Provides, RenderSpec,
     ResolvedKnobs, ResourceDemand, StackFacts,
 };
-use crate::model::role::ServiceSpec;
+use crate::model::role::{Role, ServiceSpec};
 use crate::plan::hosted::HostedKind;
 use crate::target::TargetId;
 
 /// The catalog to plan `selection` against: `catalog` with every module the selection hosts
-/// as a function wrapped in a [`FunctionHosted`], or `None` when it hosts none.
+/// as a function or an app wrapped in a [`SiteHosted`], or `None` when it hosts none.
 ///
-/// A function entry for a module that can't run as one (no [`Provides::function`]), or that
-/// isn't in the catalog, is a [`PlanError::InvalidHosted`].
-pub(super) fn host_functions(
+/// A function entry for a module that can't run as one (no [`Provides::function`]), an app
+/// entry for one that can't run as an app (no valid [`Provides::app`]), or an entry for a
+/// module that isn't in the catalog, is a [`PlanError::InvalidHosted`].
+pub(super) fn host_on_sites(
     selection: &Selection,
     catalog: &Catalog,
 ) -> Result<Option<Catalog>, PlanError> {
     let mut hosted = None;
     for (id, resource) in &selection.hosted {
-        if resource.connection.kind() != HostedKind::Function {
+        let kind = resource.connection.kind();
+        if !kind.hosts_module() {
             continue;
         }
         let invalid = |reason: &str| PlanError::InvalidHosted {
@@ -55,43 +67,78 @@ pub(super) fn host_functions(
         let module = catalog
             .get(id)
             .ok_or_else(|| invalid("no such module in the catalog"))?;
-        if module.provides().function.is_none() {
-            return Err(invalid("it can't run as a function"));
+        match kind {
+            HostedKind::Function if module.provides().function.is_none() => {
+                return Err(invalid("it can't run as a function"));
+            }
+            HostedKind::App => match &module.provides().app {
+                None => return Err(invalid("it can't run as a Databricks App")),
+                Some(app) if !app.has_valid_name() => {
+                    return Err(invalid(&format!(
+                        "its app name `{}` isn't 2 to 30 lowercase letters, digits and `-`",
+                        app.name
+                    )));
+                }
+                Some(_) => {}
+            },
+            _ => {}
         }
         hosted
             .get_or_insert_with(|| catalog.clone())
-            .insert(Arc::new(FunctionHosted::new(Arc::clone(module))));
+            .insert(Arc::new(SiteHosted::new(Arc::clone(module), kind)));
     }
     Ok(hosted)
 }
 
-/// A service module hosted as a function (see the [module docs](self)).
-pub(crate) struct FunctionHosted {
+/// A service module hosted on a site (see the [module docs](self)).
+pub(crate) struct SiteHosted {
     inner: Arc<dyn Module>,
     provides: Provides,
+    /// What it still demands: an app's database, nothing for a function.
+    needs: Vec<ResourceDemand>,
 }
 
-impl FunctionHosted {
-    fn new(inner: Arc<dyn Module>) -> Self {
+impl SiteHosted {
+    fn new(inner: Arc<dyn Module>, kind: HostedKind) -> Self {
         let own = inner.provides();
+        let app = kind == HostedKind::App;
         let provides = Provides {
             client_env: own.client_env.clone(),
             python: own.python.clone(),
             function: own.function.clone(),
             function_env: own.function_env.clone(),
             function_secrets: own.function_secrets.clone(),
-            // Still the API's server: consumers reach it at the function's URL.
+            app: own.app.clone(),
+            // Still the API's server: consumers reach it at the function's or the app's URL.
             api: own.api.clone(),
             // A platform feature's provider still serves its protocols there, and the module
             // still integrates with the features it can; the planner checks what it reaches.
             protocols: own.protocols.clone(),
             integrations: own.integrations.clone(),
-            hosted: Some(HostedKind::Function),
-            function_uses: demanded_kinds(inner.needs()),
-            deploy: function_steps(),
+            hosted: Some(kind),
+            function_uses: if app {
+                Vec::new()
+            } else {
+                demanded_kinds(inner.needs())
+            },
+            // The bundle deploys every app in one step (see `render::databricks_bundle`).
+            deploy: if app { Vec::new() } else { function_steps() },
             ..Provides::default()
         };
-        FunctionHosted { inner, provides }
+        let needs = match &own.app {
+            Some(spec) if app && spec.database.is_some() => inner
+                .needs()
+                .iter()
+                .filter(|d| d.resource == Role::RELATIONAL_DB)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        SiteHosted {
+            inner,
+            provides,
+            needs,
+        }
     }
 }
 
@@ -116,7 +163,7 @@ fn function_steps() -> Vec<DeployStepSpec> {
     )]
 }
 
-impl Module for FunctionHosted {
+impl Module for SiteHosted {
     fn id(&self) -> &ModuleId {
         self.inner.id()
     }
@@ -135,8 +182,8 @@ impl Module for FunctionHosted {
     fn provider_of(&self) -> Option<&str> {
         self.inner.provider_of()
     }
-    // What it would run beside (the gateway it registers with) and the resources it would
-    // demand are the function's own business: nothing renders or starts for them.
+    // What it would run beside (the gateway it registers with) is the site's business: nothing
+    // renders or starts for it.
     fn requires(&self) -> &[ModuleId] {
         &[]
     }
@@ -147,11 +194,12 @@ impl Module for FunctionHosted {
     fn conflicts_with(&self) -> &[ModuleId] {
         self.inner.conflicts_with()
     }
+    // A function's storage is its own; an app keeps the database the workspace grants it.
     fn needs(&self) -> &[ResourceDemand] {
-        &[]
+        &self.needs
     }
     fn needs_in(&self, _knobs: &ResolvedKnobs) -> Cow<'_, [ResourceDemand]> {
-        Cow::Borrowed(&[])
+        Cow::Borrowed(&self.needs)
     }
     fn knobs(&self) -> &[Knob] {
         self.inner.knobs()
@@ -165,8 +213,8 @@ impl Module for FunctionHosted {
     fn check_stack(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Result<(), KnobRejection> {
         self.inner.check_stack(knobs, stack)
     }
-    // The secrets its containers would read are the function deployment's business
-    // (`function_secrets`): the stack launches nothing that reads them.
+    // The secrets its containers would read are the deployment's business (`function_secrets`,
+    // an app's secret scope): the stack launches nothing that reads them.
     fn provides(&self) -> &Provides {
         &self.provides
     }

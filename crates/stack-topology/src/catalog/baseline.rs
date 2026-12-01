@@ -159,9 +159,12 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         aws_s3(),
         azure_storage(),
         neon_storage(),
+        lakebase(),
         mlflow(),
+        databricks_mlflow(),
         unity_catalog(),
         unity_catalog_rs(),
+        databricks_unity_catalog(),
         jaeger(),
         headwaters(),
         omnigent(),
@@ -172,9 +175,10 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         opa(),
         // After `opa`, so `policy = true` keeps picking the gateway's engine.
         olai_pdp(),
-    ] as [Arc<dyn Module>; 22])
+    ] as [Arc<dyn Module>; 25])
     .with_default_provider(Role::OBJECT_STORE, "rustfs")
     .with_default_provider(Role::RELATIONAL_DB, "postgres")
+    .with_default_provider(Role::EXPERIMENT_TRACKING, "mlflow")
     // Selecting the `data_catalog` capability picks the OSS server.
     .with_default_provider(Role::DATA_CATALOG, "unity-catalog-oss")
     // No coordinate contracts: a provider vends a typed `Connection`, whose variant fields
@@ -283,6 +287,143 @@ fn neon_storage() -> Arc<dyn Module> {
     Arc::new(module)
 }
 
+/// `lakebase` — a Databricks workspace's Lakebase Postgres in place of the in-stack `postgres`.
+/// A Databricks App on the same workspace is granted its database through an app resource; a
+/// container connects with an OAuth token as its password.
+fn lakebase() -> Arc<dyn Module> {
+    let mut module = hosted_module(
+        "lakebase",
+        "lakebase",
+        "Lakebase",
+        "The Lakebase Postgres of a Databricks workspace; README.md sets up its project.",
+        "metadata_db",
+        HostedKind::Postgres,
+        ServiceSpec {
+            name: "db".into(),
+            role: Role::relational_db(),
+            placement: hosted_placement(),
+            endpoints: vec![Endpoint::internal("sql", Scheme::Tcp, 5432, None)],
+            depends_on: vec![],
+            base_path: String::new(),
+        },
+    );
+    module.provides.hosted_default = Some(HostedResource {
+        cloud: Some(DATABRICKS_CLOUD.into()),
+        site: None,
+        vendor: Some(HostedVendor::DatabricksLakebase),
+        connection: HostedConnection::Postgres {
+            host: "${LAKEBASE_HOST}".into(),
+            port: 5432,
+            database: "{name}".into(),
+            username: "${LAKEBASE_USER}".into(),
+            password: "${LAKEBASE_PASSWORD}".into(),
+            ssl_mode: None,
+        },
+    });
+    Arc::new(module)
+}
+
+/// A workspace service the environment uses but does not run, reached at `${DATABRICKS_HOST}`
+/// (see [`HostedKind::Service`]): one service of `role`, named `service`, with `endpoints`.
+#[allow(clippy::too_many_arguments)]
+fn databricks_service(
+    id: &str,
+    model: &str,
+    display_name: &str,
+    summary: &str,
+    category: &str,
+    role: Role,
+    service: &str,
+    endpoints: Vec<Endpoint>,
+) -> DataModule {
+    let mut module = hosted_module(
+        id,
+        model,
+        display_name,
+        summary,
+        category,
+        HostedKind::Service,
+        ServiceSpec {
+            name: service.into(),
+            role: role.clone(),
+            placement: hosted_placement(),
+            endpoints,
+            depends_on: vec![],
+            base_path: String::new(),
+        },
+    );
+    module.provides.hosted_default = Some(HostedResource {
+        cloud: Some(DATABRICKS_CLOUD.into()),
+        site: None,
+        vendor: Some(HostedVendor::DatabricksWorkspace),
+        connection: HostedConnection::Service {
+            url: "${DATABRICKS_HOST}".into(),
+        },
+    });
+    module.provides.secrets = vec![
+        DeclaredSecret::required(
+            "DATABRICKS_HOST",
+            "The Databricks workspace URL (`https://<workspace>.cloud.databricks.com`).",
+        ),
+        DeclaredSecret::optional(
+            "DATABRICKS_TOKEN",
+            "A workspace token for the stack's calls to it (e.g. from `databricks auth token`); \
+             it stops working when it expires.",
+        ),
+    ];
+    module
+}
+
+/// `databricks-unity-catalog` — a Databricks workspace's Unity Catalog, serving the
+/// [`UNITY_CATALOG_API`] in place of a server the stack runs.
+fn databricks_unity_catalog() -> Arc<dyn Module> {
+    let mut module = databricks_service(
+        "databricks-unity-catalog",
+        "databricksUnityCatalog",
+        "Unity Catalog (Databricks)",
+        "The Unity Catalog of a Databricks workspace.",
+        "lakehouse",
+        Role::data_catalog(),
+        UNITY_CATALOG_SERVICE,
+        vec![Endpoint::api(
+            "rest",
+            UNITY_CATALOG_PORT,
+            "/api/2.1/unity-catalog",
+            Rewrite::Inherit,
+        )],
+    );
+    module.provides.api = Some(UNITY_CATALOG_API.into());
+    Arc::new(module)
+}
+
+/// `databricks-mlflow` — a Databricks workspace's MLflow tracking server in place of `mlflow`.
+fn databricks_mlflow() -> Arc<dyn Module> {
+    let mut module = databricks_service(
+        "databricks-mlflow",
+        "databricksMlflow",
+        "MLflow (Databricks)",
+        "The MLflow tracking server of a Databricks workspace.",
+        "ml",
+        Role::experiment_tracking(),
+        "mlflow",
+        vec![
+            Endpoint::api("tracking", 5000, "/api/2.0/mlflow", Rewrite::Inherit),
+            Endpoint::api("tracking_v3", 5000, "/api/3.0/mlflow", Rewrite::Inherit),
+        ],
+    );
+    // A client tracks to the workspace it authenticates to (`DATABRICKS_HOST` and a token).
+    for (key, value) in [
+        ("MLFLOW_TRACKING_URI", "databricks"),
+        ("MLFLOW_REGISTRY_URI", "databricks-uc"),
+    ] {
+        module
+            .provides
+            .client_env
+            .insert(key.into(), ClientValue::literal(value));
+    }
+    Arc::new(module)
+}
+
 /// The deployment steps of a hosted provider of `kind`: create what consumers demand, in the
 /// configured vendor's way (see `templates/hosted/`).
 fn hosted_steps(kind: HostedKind) -> Vec<DeployStepSpec> {
@@ -294,6 +435,7 @@ fn hosted_steps(kind: HostedKind) -> Vec<DeployStepSpec> {
                 "{% if hosted.vendor == \"neon\" %}Create the Neon project\
                  {% elif hosted.vendor == \"aws-rds\" %}Create the RDS instance\
                  {% elif hosted.vendor == \"azure-postgres\" %}Create the Azure Postgres server\
+                 {% elif hosted.vendor == \"databricks-lakebase\" %}Create the Lakebase project\
                  {% else %}Provide the Postgres server{% endif %}",
                 include_str!("../../templates/hosted/postgres.server.md.jinja"),
             )
@@ -330,8 +472,8 @@ fn hosted_steps(kind: HostedKind) -> Vec<DeployStepSpec> {
                 "../../templates/hosted/azure.storage.sh.jinja"
             )),
         ],
-        // A function-hosted module brings its own steps (see `plan::function`).
-        HostedKind::Function => vec![],
+        // A module hosted on a site brings its own steps (see `plan::site_hosted`).
+        HostedKind::Function | HostedKind::App | HostedKind::Service => vec![],
     }
 }
 
@@ -353,20 +495,27 @@ fn hosted_module(
         deploy: hosted_steps(kind),
         ..Provides::default()
     };
-    let role = kind.role().expect("a hosted resource kind has a role");
-    provides.resource_kinds.insert(
-        role.into(),
-        kind.default_connection()
-            .template()
-            .expect("a hosted resource kind binds a connection"),
-    );
+    // A resource kind vends its connection; a service keeps its service's role.
+    let role = match kind.role() {
+        Some(role) => {
+            provides.resource_kinds.insert(
+                role.into(),
+                kind.default_connection()
+                    .template()
+                    .expect("a hosted resource kind binds a connection"),
+            );
+            role
+        }
+        None => service.role.as_str(),
+    }
+    .to_string();
     DataModule {
         id: ModuleId::from(id),
         model: Some(model.into()),
         display_name: Some(display_name.into()),
         summary: Some(summary.into()),
         category: Some(category.into()),
-        provider_of: Some(role.into()),
+        provider_of: Some(role),
         requires: vec![],
         conflicts_with: vec![],
         needs: vec![],
@@ -1653,7 +1802,13 @@ impl Module for Mlflow {
                 env.insert(key.into(), ClientValue::literal("false"));
             }
         }
-        if let Some(uc) = uc {
+        if uc.is_some_and(|uc| uc.as_str() == DATABRICKS_UNITY_CATALOG) {
+            // A workspace's Unity Catalog is the client's own `databricks-uc` registry.
+            env.insert(
+                "MLFLOW_REGISTRY_URI".into(),
+                ClientValue::literal("databricks-uc"),
+            );
+        } else if let Some(uc) = uc {
             // The MLflow client's OSS Unity Catalog registry: `uc:` + the origin it appends
             // `/api/2.1/unity-catalog` to (UC's REST mount sits at the gateway root). The server's
             // UC store already serves clients that only set the tracking URI, but just for
@@ -1691,6 +1846,8 @@ impl Module for Mlflow {
 /// The API every Unity Catalog server serves (see [`Provides::api`]). Consumers find the
 /// stack's UC by it, whichever implementation runs.
 const UNITY_CATALOG_API: &str = "unity-catalog";
+/// The workspace Unity Catalog's module id (see [`databricks_unity_catalog`]).
+const DATABRICKS_UNITY_CATALOG: &str = "databricks-unity-catalog";
 /// Unity Catalog's compose service, and the port its REST API listens on in the container: the
 /// same for every implementation of [`UNITY_CATALOG_API`].
 /// Shared with consumers that call UC directly on the compose network (see [`puppygraph`]).
@@ -2414,7 +2571,7 @@ impl Headwaters {
             // rewrite, so clients never see it.
             provides: Provides {
                 helpers: vec![HelperService::init("headwaters-migrate")],
-                // It can also run as a Neon Function (see `plan::function`).
+                // It can also run as a Neon Function (see `plan::site_hosted`).
                 function: Some("headwaters".into()),
                 client_env: [
                     (
@@ -3602,9 +3759,12 @@ mod tests {
             ("aws-s3", "amazonS3"),
             ("azure-storage", "azureBlobStorage"),
             ("neon-storage", "neonObjectStorage"),
+            ("lakebase", "lakebase"),
             ("mlflow", "mlflow"),
+            ("databricks-mlflow", "databricksMlflow"),
             ("unity-catalog-oss", "unityCatalogServer"),
             ("unity-catalog-rs", "mangrove"),
+            ("databricks-unity-catalog", "databricksUnityCatalog"),
             ("jaeger", "jaeger"),
             ("headwaters", "headwaters"),
             ("omnigent", "omnigent"),

@@ -1,0 +1,37 @@
+# The Databricks Apps manifest of `factory-server` (module `factory-server`), rendered by
+# trestle: re-render to update.
+command:
+  - "sh"
+  - "-c"
+  - "gunzip -c factory-server.gz > /tmp/factory-server && chmod +x /tmp/factory-server && exec /tmp/factory-server --static control-room/"
+env:
+  - name: FACTORY_APPS_PROXY
+    value: "1"
+  - name: FACTORY_DB
+    value: "postgres"
+  - name: FACTORY_DB_CREDENTIALS
+    value: "lakebase"
+  - name: FACTORY_DB_SCHEMA
+    value: "factory"
+  - name: FACTORY_GITHUB
+    value: "app"
+  - name: FACTORY_GIT_CREDENTIAL_REFRESH
+    value: "1"
+  - name: FACTORY_MCP_PRINCIPALS
+    value: "group:factory-operators=operator"
+  - name: FACTORY_MCP_ROLES
+    value: "operator=*;planner=@read,add_item,update_item,add_edge,annotate,submit"
+  - name: FACTORY_MIGRATE
+    value: "1"
+  - name: FACTORY_OMNIGENT_URL
+    value: "https://$DATABRICKS_HOST/api/2.0/omnigent"
+  - name: FACTORY_ROLE_ACTIONS
+    value: "operator=*;planner=read,draft,submit,operate"
+  - name: FACTORY_OMNIGENT_CLIENT_ID
+    valueFrom: "factory-omnigent-client-id"
+  - name: FACTORY_OMNIGENT_CLIENT_SECRET
+    valueFrom: "factory-omnigent-client-secret"
+  - name: FACTORY_GITHUB_APP_ID
+    valueFrom: "factory-github-app-id"
+  - name: FACTORY_GITHUB_APP_KEY
+    valueFrom: "factory-github-app-key"

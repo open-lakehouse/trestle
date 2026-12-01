@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use olai_stack_topology::{
-    EnvManifest, ModuleId, PlanCtx, RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets, Selection,
-    baseline_catalog,
+    Catalog, EnvManifest, ModuleId, PlanCtx, RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets,
+    Selection, baseline_catalog,
 };
 use walkdir::WalkDir;
 
@@ -28,9 +28,11 @@ fn write_env(selection: &Selection, ctx: &PlanCtx, dir: &Path) {
 
 /// Render from a persisted manifest (what `trestle env render` does).
 fn render_manifest(manifest: &EnvManifest, dir: &Path) {
-    let plan = manifest
-        .plan(&baseline_catalog())
-        .expect("plan should succeed");
+    render_manifest_with(manifest, dir, baseline_catalog());
+}
+
+fn render_manifest_with(manifest: &EnvManifest, dir: &Path, catalog: Catalog) {
+    let plan = manifest.plan(&catalog).expect("plan should succeed");
     plan.materialize().unwrap().write_to(dir).expect("write_to");
 }
 
@@ -142,7 +144,16 @@ fn render_scenario(name: &str, dir: &Path) {
         dir.join("env.toml"),
     )
     .expect("copy env.toml");
-    render_manifest(&manifest, dir);
+    // The baseline, with the module manifests `[catalog] manifests` lists (beside env.toml, as
+    // `trestle env render` reads them), which the environment keeps.
+    let mut catalog = baseline_catalog();
+    for rel in &manifest.catalog.manifests {
+        let src = scenarios_dir().join(name).join(rel);
+        let text = fs::read_to_string(&src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+        catalog = catalog.merge(Catalog::from_manifests([text.as_str()]).expect("module manifest"));
+        fs::copy(&src, dir.join(rel)).expect("copy module manifest");
+    }
+    render_manifest_with(&manifest, dir, catalog);
 }
 
 #[test]

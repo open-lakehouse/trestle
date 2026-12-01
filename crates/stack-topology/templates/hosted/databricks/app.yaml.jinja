@@ -1,0 +1,21 @@
+# The Databricks Apps manifest of `{{ app.spec.name }}` (module `{{ app.module }}`), rendered by
+# trestle: re-render to update.
+command:
+{%- for arg in app.spec.command %}
+  - {{ arg | yaml }}
+{%- endfor %}
+{%- if app.spec.env or app.spec.secrets or volume_envs %}
+env:
+{%- for name, value in app.spec.env | items %}
+  - name: {{ name }}
+    value: {{ value | yaml }}
+{%- endfor %}
+{%- for secret in app.spec.secrets %}
+  - name: {{ secret.env }}
+    valueFrom: {{ secret.key | yaml }}
+{%- endfor %}
+{%- for volume in volume_envs %}
+  - name: {{ volume.env }}
+    valueFrom: {{ volume.resource | yaml }}
+{%- endfor %}
+{%- endif %}
