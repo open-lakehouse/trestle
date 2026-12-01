@@ -170,7 +170,9 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         puppygraph(),
         rivers(),
         opa(),
-    ] as [Arc<dyn Module>; 21])
+        // After `opa`, so `policy = true` keeps picking the gateway's engine.
+        olai_pdp(),
+    ] as [Arc<dyn Module>; 22])
     .with_default_provider(Role::OBJECT_STORE, "rustfs")
     .with_default_provider(Role::RELATIONAL_DB, "postgres")
     // Selecting the `data_catalog` capability picks the OSS server.
@@ -2132,6 +2134,9 @@ const UNITY_CATALOG_RS_LOCAL_KEK: &str =
 /// The variable mangrove's server reads its key-encryption key from as a function, and the one
 /// a container's keyring is imported from.
 const UNITY_CATALOG_RS_KEK: &str = "UC_SERVER_KEK";
+/// The variable a Unity Catalog function's deployment reads its policy decision point's URL
+/// from, when its policy integration is on.
+const UNITY_CATALOG_RS_PDP_URL: &str = "AUTHZ_URL";
 /// The key the container seals under through the key service.
 const UNITY_CATALOG_RS_KEY: &str = "server-kek";
 /// The id the server sealed under with [`UNITY_CATALOG_RS_KEK`], kept as an alias of the
@@ -2172,12 +2177,17 @@ fn unity_catalog_rs() -> Arc<dyn Module> {
         .into(),
         api: Some(UNITY_CATALOG_API.into()),
         // Its authorizer asks a policy decision point over olai-auth's API, for callers it
-        // authenticated itself.
+        // authenticated itself. As a function, the deployment gets the decision point's URL in
+        // `AUTHZ_URL` and the token it presents in `AUTHZ_TOKEN_UNITYCATALOG` (the names a
+        // `policy: { url: { env: AUTHZ_URL }, token: { env: AUTHZ_TOKEN_UNITYCATALOG } }`
+        // block reads); the decision point must then run as a function on the same branch.
         integrations: vec![
-            IntegrationSpec::new(PlatformFeature::Policy, &[protocol::OLAI_AUTHORIZE]).noting(
-                "its authorizer also needs callers to present olai-auth tokens, which the \
-                     gateway's sign-in doesn't issue",
-            ),
+            IntegrationSpec::new(PlatformFeature::Policy, &[protocol::OLAI_AUTHORIZE])
+                .noting(
+                    "`olai-pdp` serves it; its authorizer also needs callers to present \
+                     olai-auth tokens, which the gateway's sign-in doesn't issue",
+                )
+                .as_function_env(UNITY_CATALOG_RS_PDP_URL, &[OLAI_PDP_UNITY_CATALOG_TOKEN]),
         ],
         // As a function, the function's own step says where the key goes instead.
         deploy: vec![DeployStepSpec::new(
@@ -3466,6 +3476,110 @@ fn opa() -> Arc<dyn Module> {
     })
 }
 
+/// The callers `olai-pdp` answers, as `NAME=Namespace` (breakwater's `PDP_CALLERS`): each
+/// presents the bearer in `AUTHZ_TOKEN_<NAME>` and asks only about its own Cedar namespace.
+const OLAI_PDP_CALLERS: &str = "UNITYCATALOG=UnityCatalog";
+/// The bearer Unity Catalog presents to `olai-pdp`, which both read.
+const OLAI_PDP_UNITY_CATALOG_TOKEN: &str = "AUTHZ_TOKEN_UNITYCATALOG";
+/// The port `olai-pdp` serves on.
+const OLAI_PDP_PORT: u16 = 8080;
+
+/// `olai-pdp` — breakwater's Cedar policy decision point, serving olai-auth's PDP wire API
+/// (`POST /v1/authorize`, [`protocol::OLAI_AUTHORIZE`]) to the services that ask it, such as
+/// `unity-catalog-rs`'s authorizer. Unlike `opa`, the gateway doesn't call it: a service checks
+/// each request itself, for a caller it authenticated.
+///
+/// - **In the stack** it is a container on the network (`http://olai-pdp:8080`). A one-shot
+///   `pdp migrate` applies olai-auth's `authz` schema (grants, service accounts, memberships)
+///   to its own database first. It decides with breakwater's built-in `Lakehouse` policies plus
+///   the operator-owned `policies/olai-pdp.cedar`, written once; a caller's namespace (Unity
+///   Catalog's `UnityCatalog`) needs its schema fragments and policies there.
+/// - **As a Neon Function** (slug `authz`) its deployment brings the policies and the branch's
+///   database. A function calling it must run on the same branch.
+///
+/// Each caller authenticates with its own bearer, `AUTHZ_TOKEN_<NAME>`
+/// ([`OLAI_PDP_CALLERS`]): minted for the container, a named secret of the function.
+fn olai_pdp() -> Arc<dyn Module> {
+    Arc::new(DataModule {
+        id: ModuleId::from("olai-pdp"),
+        model: Some("olaiPdp".into()),
+        display_name: Some("olai policy decision point".into()),
+        summary: Some(
+            "breakwater's Cedar decision point for services that authorize their own callers \
+             (olai-auth's /v1/authorize); in a container or as a Neon Function."
+                .into(),
+        ),
+        category: Some("gateway".into()),
+        provider_of: Some(Role::POLICY.into()),
+        requires: vec![],
+        conflicts_with: vec![],
+        // The database URL is read straight from the resolved connection in the env file.
+        needs: vec![ResourceDemand {
+            resource: Role::RELATIONAL_DB.into(),
+            name: "authz".into(),
+            provider: None,
+            bind: ConnectionBinding::default(),
+        }],
+        service_specs: vec![ServiceSpec {
+            name: "olai-pdp".into(),
+            role: Role::policy(),
+            placement: container("olai-pdp"),
+            // In-network only: services ask it directly, never through the gateway.
+            endpoints: vec![Endpoint::internal(
+                "http",
+                Scheme::Http,
+                OLAI_PDP_PORT,
+                None,
+            )],
+            depends_on: vec![],
+            base_path: String::new(),
+        }],
+        provides: Provides {
+            ready_gate: Some(ReadyGate {
+                service: "olai-pdp".into(),
+                readiness: Readiness::Healthy,
+            }),
+            helpers: vec![HelperService::init("olai-pdp-migrate")],
+            // olai-auth's client appends `/v1/authorize` to the decision point's base URL.
+            protocols: vec![ProtocolOffer::new(protocol::OLAI_AUTHORIZE, "http")],
+            secrets: vec![
+                DeclaredSecret::required(
+                    OLAI_PDP_UNITY_CATALOG_TOKEN,
+                    "The bearer Unity Catalog presents to the policy decision point. Any random \
+                     string, generated once and kept.",
+                )
+                .minted(),
+            ],
+            function: Some("authz".into()),
+            function_env: [("PDP_CALLERS".to_string(), OLAI_PDP_CALLERS.to_string())].into(),
+            function_secrets: vec![OLAI_PDP_UNITY_CATALOG_TOKEN.into()],
+            ..Provides::default()
+        },
+        knobs: vec![string_knob(
+            "image",
+            "Policy decision point image",
+            Some(images::OLAI_PDP),
+            IMAGE_HELP,
+            None,
+        )],
+        renders: template_with_files(
+            include_str!("../../templates/modules/olai-pdp/compose.yaml.jinja"),
+            vec![
+                sensitive_file(
+                    ".env/olai-pdp.env",
+                    include_str!("../../templates/modules/olai-pdp/database.env.jinja"),
+                ),
+                operator_file(
+                    "policies/olai-pdp.cedar",
+                    "olai_pdp_policy",
+                    include_str!("../../templates/modules/olai-pdp/policies.cedar"),
+                ),
+            ],
+        )
+        .for_compose(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3497,6 +3611,7 @@ mod tests {
             ("puppygraph", "puppygraph"),
             ("rivers", "rivers"),
             ("opa", "openPolicyAgent"),
+            ("olai-pdp", "olaiPdp"),
         ];
         let cat = baseline_catalog();
         let actual: BTreeMap<&str, Option<&str>> = cat

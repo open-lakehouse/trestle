@@ -42,6 +42,13 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   module, as [Reachability](#reachability) describes. `FunctionHosted` keeps its
   module's integrations and protocols, and exposes what it would require as
   `remote_requires()`. An edge out of reach is `PlanError::Unreachable`.
+- **A decision point.** `olai-pdp` (breakwater's `pdp` image) serves
+  `olai-authorize`, as a container or as the function `authz`. With
+  `unity-catalog-rs` and `olai-pdp` both functions, the Unity Catalog deployment
+  gets `AUTHZ_URL=${AUTHZ_FUNCTION_URL}` and the `AUTHZ_TOKEN_UNITYCATALOG`
+  secret from the integration (`IntegrationSpec::as_function_env`). Unity
+  Catalog's own configuration stays anonymous: switching on its authorizer
+  needs olai-auth sign-in, which trestle doesn't configure yet.
 - **Rendering.** Compose, the Envoy bootstrap, `LAYOUT.md`, the `README.md`
   deploy steps, and `deploy/*.sh` for hosted Postgres and storage.
 - **Databricks** appears as a cloud group, as MLflow's and Omnigent's model

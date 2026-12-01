@@ -14,7 +14,7 @@ use super::demands::{
 use super::hosted::{
     HostedConnection, HostedProvider, HostedProviders, ResolveHostedError, resolve_hosted,
 };
-use super::integrations::{Integration, resolve_endpoints, resolve_integrations};
+use super::integrations::{Integration, IntegrationState, resolve_endpoints, resolve_integrations};
 use super::knobs::resolve_module_knobs;
 use super::resolve::ResolvedGraph;
 use super::{LocalSecrets, PlanCtx, PlanError, Selection, names};
@@ -260,6 +260,36 @@ pub(super) fn settle(
     }
 
     resolve_endpoints(&mut integrations, &graph, &services, &stack_facts.functions)?;
+    // A function deployment learns where its active integrations reach their providers.
+    let mut stack_facts = stack_facts;
+    for integration in &integrations {
+        let IntegrationState::Active {
+            endpoint: Some(endpoint),
+            ..
+        } = &integration.state
+        else {
+            continue;
+        };
+        let Some(function) = stack_facts.functions.get_mut(integration.module.as_str()) else {
+            continue;
+        };
+        let Some(spec) = graph.module(&integration.module).and_then(|m| {
+            m.integrations_in(&knobs[&integration.module])
+                .iter()
+                .find(|s| s.feature == integration.feature)
+                .cloned()
+        }) else {
+            continue;
+        };
+        if let Some(var) = &spec.function_env {
+            function.env.insert(var.clone(), endpoint.clone());
+        }
+        for secret in spec.function_secrets {
+            if !function.secrets.contains(&secret) {
+                function.secrets.push(secret);
+            }
+        }
+    }
     super::reach::check(&graph, &knobs, &stack_facts, &services)?;
     let provisioned = provisioned_by_provider(&graph, &chosen, selection, catalog, ctx)?;
 

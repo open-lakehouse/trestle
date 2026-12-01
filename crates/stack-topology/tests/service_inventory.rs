@@ -58,7 +58,19 @@ fn selections() -> Vec<Selection> {
         },
         mcp: None,
     }];
-    vec![everything, azure, bare_store, uc_rs, mounts, egress]
+    // The decision point Unity Catalog (Rust) asks, next to the gateway's engine.
+    let mut pdp = Selection::modules(["envoy", "postgres", "unity-catalog-rs"]);
+    pdp.platform.set(
+        olai_stack_topology::PlatformFeature::Identity,
+        Some(olai_stack_topology::FeatureChoice::Default),
+    );
+    pdp.platform.set(
+        olai_stack_topology::PlatformFeature::Policy,
+        Some(olai_stack_topology::FeatureChoice::Provider(
+            "olai-pdp".into(),
+        )),
+    );
+    vec![everything, azure, bare_store, uc_rs, mounts, egress, pdp]
 }
 
 fn rendered_services(fragment: &str) -> BTreeSet<String> {

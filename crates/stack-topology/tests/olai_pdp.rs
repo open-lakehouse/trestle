@@ -1,0 +1,218 @@
+//! `olai-pdp`: breakwater's policy decision point, serving olai-auth's `/v1/authorize` as a
+//! container or as a Neon Function, and Unity Catalog (Rust) integrating with it from either
+//! placement it can reach.
+
+use olai_stack_topology::{
+    FeatureChoice, HostedConnection, HostedResource, HostedVendor, IntegrationState,
+    MaterializedOutput, ModuleId, Plan, PlanCtx, PlanError, PlatformFeature, ReachEdge, Selection,
+    baseline_catalog, protocol,
+};
+
+/// Unity Catalog (Rust) with sign-in and `olai-pdp` deciding its policy.
+fn selection() -> Selection {
+    let mut selection = Selection::modules(["unity-catalog-rs"]);
+    selection
+        .platform
+        .set(PlatformFeature::Identity, Some(FeatureChoice::Default));
+    selection.platform.set(
+        PlatformFeature::Policy,
+        Some(FeatureChoice::Provider(ModuleId::from("olai-pdp"))),
+    );
+    selection
+}
+
+fn as_function(mut selection: Selection, id: &str) -> Selection {
+    selection.hosted.insert(
+        ModuleId::from(id),
+        HostedResource {
+            cloud: None,
+            vendor: Some(HostedVendor::NeonFunction),
+            connection: HostedConnection::Function { url: None },
+        },
+    );
+    selection
+}
+
+fn plan(selection: &Selection) -> Result<Plan, PlanError> {
+    baseline_catalog().plan(selection, &PlanCtx::default())
+}
+
+fn state(plan: &Plan, module: &str, feature: PlatformFeature) -> IntegrationState {
+    plan.integrations
+        .iter()
+        .find(|i| i.module.as_str() == module && i.feature == feature)
+        .unwrap_or_else(|| panic!("no {feature} integration for {module}"))
+        .state
+        .clone()
+}
+
+fn file<'a>(out: &'a MaterializedOutput, path: &str) -> &'a str {
+    out.files
+        .iter()
+        .find(|f| f.path == path)
+        .map(|f| f.contents.as_str())
+        .unwrap_or_else(|| panic!("expected {path}"))
+}
+
+#[test]
+fn both_in_the_stack_reach_each_other_on_the_network() {
+    let plan = plan(&selection()).unwrap();
+    assert_eq!(
+        state(&plan, "unity-catalog-rs", PlatformFeature::Policy),
+        IntegrationState::Active {
+            protocol: protocol::OLAI_AUTHORIZE.into(),
+            endpoint: Some("http://olai-pdp:8080".into()),
+        }
+    );
+    // The gateway speaks Envoy's ext_authz, which the decision point doesn't serve.
+    assert!(matches!(
+        state(&plan, "envoy", PlatformFeature::Policy),
+        IntegrationState::Incompatible { .. }
+    ));
+    // The decision point gets a database of its own, migrated before it serves.
+    assert!(
+        plan.provisioned_for_role("relational_db")
+            .contains(&"authz")
+    );
+
+    let out = plan.materialize().unwrap();
+    let fragment: serde_yaml::Value =
+        serde_yaml::from_str(file(&out, "modules/olai-pdp/compose.yaml")).unwrap();
+    let services = &fragment["services"];
+    assert_eq!(services["olai-pdp-migrate"]["command"][0], "migrate");
+    assert_eq!(
+        services["olai-pdp"]["depends_on"]["olai-pdp-migrate"]["condition"],
+        "service_completed_successfully"
+    );
+    assert_eq!(
+        services["olai-pdp"]["healthcheck"]["test"][1],
+        "/usr/local/bin/pdp"
+    );
+    assert_eq!(
+        services["olai-pdp"]["image"],
+        "ghcr.io/open-lakehouse/pdp:0.0.2"
+    );
+    assert!(file(&out, "modules/olai-pdp/.env/olai-pdp.env").starts_with("PDP_DATABASE_URL="));
+    // Its caller's bearer is a minted secret, never rendered.
+    let token = plan.secrets[&ModuleId::from("olai-pdp")]
+        .iter()
+        .find(|s| s.name == "AUTHZ_TOKEN_UNITYCATALOG")
+        .expect("declares Unity Catalog's bearer");
+    assert!(token.required && token.minted);
+}
+
+#[test]
+fn a_unity_catalog_function_cant_reach_a_decision_point_in_the_stack() {
+    let err = plan(&as_function(selection(), "unity-catalog-rs")).unwrap_err();
+    let message = err.to_string();
+    let PlanError::Unreachable {
+        consumer,
+        provider,
+        edge,
+        hint,
+    } = err
+    else {
+        panic!("expected Unreachable, got {message}");
+    };
+    assert_eq!(consumer.as_str(), "unity-catalog-rs");
+    assert_eq!(provider.as_str(), "olai-pdp");
+    assert_eq!(
+        edge,
+        ReachEdge::Integration {
+            feature: PlatformFeature::Policy,
+            protocol: protocol::OLAI_AUTHORIZE.into(),
+        }
+    );
+    assert!(
+        hint.contains("host `olai-pdp` on the same Neon branch"),
+        "{hint}"
+    );
+    assert!(message.contains("unity-catalog-rs") && message.contains("olai-pdp"));
+}
+
+#[test]
+fn both_as_functions_the_unity_catalog_deployment_gets_the_decision_points_url() {
+    let plan = plan(&as_function(
+        as_function(selection(), "unity-catalog-rs"),
+        "olai-pdp",
+    ))
+    .unwrap();
+    assert_eq!(
+        state(&plan, "unity-catalog-rs", PlatformFeature::Policy),
+        IntegrationState::Active {
+            protocol: protocol::OLAI_AUTHORIZE.into(),
+            endpoint: Some("${AUTHZ_FUNCTION_URL}".into()),
+        }
+    );
+
+    let functions = plan.neon_requirements().functions;
+    let slugs: Vec<&str> = functions.iter().map(|f| f.slug.as_str()).collect();
+    assert_eq!(slugs, ["authz", "unitycatalog"]);
+    let uc = functions.iter().find(|f| f.slug == "unitycatalog").unwrap();
+    assert_eq!(
+        uc.env.get("AUTHZ_URL").map(String::as_str),
+        Some("${AUTHZ_FUNCTION_URL}")
+    );
+    assert!(uc.env.contains_key("UC_SERVER_CONFIG_YAML"));
+    assert_eq!(uc.secrets, ["UC_SERVER_KEK", "AUTHZ_TOKEN_UNITYCATALOG"]);
+    let authz = functions.iter().find(|f| f.slug == "authz").unwrap();
+    assert_eq!(authz.url_var.as_deref(), Some("AUTHZ_FUNCTION_URL"));
+    assert_eq!(
+        authz.env.get("PDP_CALLERS").map(String::as_str),
+        Some("UNITYCATALOG=UnityCatalog")
+    );
+    assert_eq!(authz.secrets, ["AUTHZ_TOKEN_UNITYCATALOG"]);
+    // Nothing of either renders in the stack.
+    let out = plan.materialize().unwrap();
+    assert!(
+        out.files
+            .iter()
+            .all(|f| !f.path.starts_with("modules/olai-pdp/")
+                && !f.path.starts_with("modules/unity-catalog-rs/")),
+    );
+}
+
+#[test]
+fn a_unity_catalog_container_reaches_a_decision_point_function() {
+    let plan = plan(&as_function(selection(), "olai-pdp")).unwrap();
+    assert_eq!(
+        state(&plan, "unity-catalog-rs", PlatformFeature::Policy),
+        IntegrationState::Active {
+            protocol: protocol::OLAI_AUTHORIZE.into(),
+            endpoint: Some("${AUTHZ_FUNCTION_URL}".into()),
+        }
+    );
+}
+
+#[test]
+fn opted_out_of_policy_the_unity_catalog_function_is_as_before() {
+    let mut selection = as_function(as_function(selection(), "unity-catalog-rs"), "olai-pdp");
+    selection
+        .integrations
+        .entry(ModuleId::from("unity-catalog-rs"))
+        .or_default()
+        .insert(PlatformFeature::Policy, false);
+    let plan = plan(&selection).unwrap();
+    let uc = plan
+        .neon_requirements()
+        .functions
+        .into_iter()
+        .find(|f| f.slug == "unitycatalog")
+        .unwrap();
+    assert!(!uc.env.contains_key("AUTHZ_URL"));
+    assert_eq!(uc.secrets, ["UC_SERVER_KEK"]);
+}
+
+#[test]
+fn policy_by_default_is_still_the_gateways_engine() {
+    let selection = Selection::modules(["unity-catalog-rs"])
+        .with_feature(PlatformFeature::Identity)
+        .with_feature(PlatformFeature::Policy);
+    let plan = plan(&selection).unwrap();
+    assert!(plan.graph.module(&ModuleId::from("opa")).is_some());
+    assert!(plan.graph.module(&ModuleId::from("olai-pdp")).is_none());
+    assert!(matches!(
+        state(&plan, "unity-catalog-rs", PlatformFeature::Policy),
+        IntegrationState::Incompatible { .. }
+    ));
+}
