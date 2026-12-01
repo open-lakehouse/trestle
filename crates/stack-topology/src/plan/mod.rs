@@ -59,6 +59,7 @@ pub mod integrations;
 mod knobs;
 mod names;
 mod python_client;
+pub mod reach;
 pub mod resolve;
 mod route;
 pub mod routing;
@@ -100,6 +101,7 @@ pub use integrations::{Integration, IntegrationState};
 pub use names::{is_valid_resource_name, resource_name_rule};
 use python_client::resolve_python_client;
 pub use python_client::{ClientSelection, PYTHON_CLIENT_BASE_DEPENDENCIES, PythonWorkspace};
+pub use reach::ReachEdge;
 
 /// What modules an environment should contain.
 ///
@@ -738,6 +740,20 @@ pub enum PlanError {
         /// What is wrong.
         reason: String,
     },
+    /// A module hosted off the stack (a Neon Function) calls a module the stack runs: from
+    /// outside the stack's network, it can't reach it. See [`reach`].
+    #[error("`{consumer}` runs as a function and can't reach `{provider}` ({edge}): {hint}")]
+    Unreachable {
+        /// The function-hosted module making the call.
+        consumer: ModuleId,
+        /// The module it calls, which runs in the stack.
+        provider: ModuleId,
+        /// What makes it call: an integration, an API it consumes, a module it requires, or a
+        /// variable of its deployment.
+        edge: ReachEdge,
+        /// How to fix it.
+        hint: String,
+    },
     /// A platform-feature provider doesn't declare what its integrations need.
     #[error("platform provider `{module}` is misconfigured: {reason}")]
     PlatformProviderMisconfigured {
@@ -872,16 +888,20 @@ pub(crate) struct GatewayFacts {
 
 impl GatewayFacts {
     /// The shared listener's (scheme, host, port) as reached from `from`.
+    ///
+    /// A [`Remote`](Vantage::Remote) caller can't reach the gateway at all, and the resolver's
+    /// entry points ([`ServiceRef::address`], the client environment's gateway origin) reject it
+    /// before asking; it is grouped with the host here only so the match stays total.
     pub(crate) fn shared_listener(&self, from: Vantage) -> (Scheme, String, u16) {
         match (from, &self.secure) {
             (Vantage::Container, None) => (Scheme::Http, self.service.clone(), self.internal_port),
             (Vantage::Container, Some(s)) => {
                 (Scheme::Http, s.internal_host.clone(), self.internal_port)
             }
-            (Vantage::Host | Vantage::InProcess, None) => {
+            (Vantage::Host | Vantage::InProcess | Vantage::Remote, None) => {
                 (Scheme::Http, "localhost".into(), self.host_port)
             }
-            (Vantage::Host | Vantage::InProcess, Some(s)) => {
+            (Vantage::Host | Vantage::InProcess | Vantage::Remote, Some(s)) => {
                 (Scheme::Https, s.public_host.clone(), self.host_port)
             }
         }
@@ -1130,6 +1150,11 @@ impl Plan {
         match from {
             Vantage::Container => &self.client_env_container,
             Vantage::Host | Vantage::InProcess => &self.client_env_host,
+            // A caller outside the stack reaches none of what the client environment points at.
+            Vantage::Remote => {
+                static EMPTY: std::sync::OnceLock<InjectedEnv> = std::sync::OnceLock::new();
+                EMPTY.get_or_init(InjectedEnv::new)
+            }
         }
     }
 

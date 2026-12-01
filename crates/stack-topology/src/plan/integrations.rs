@@ -12,9 +12,11 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::PlanError;
+use super::reach::{ReachEdge, unreachable};
 use super::resolve::ResolvedGraph;
-use crate::catalog::module::{ModuleId, ResolvedKnobs};
-use crate::model::placement::{HOST_GATEWAY_DNS, Placement};
+use crate::address::{AddressError, protocol_url};
+use crate::catalog::module::{HostedFunction, ModuleId, ResolvedKnobs};
+use crate::model::placement::Vantage;
 use crate::model::platform::{ActiveIntegration, PlatformFeature, protocol};
 use crate::model::role::ServiceSpec;
 
@@ -264,10 +266,15 @@ fn settle_requires(entries: &mut [(Integration, Vec<PlatformFeature>)]) {
 
 /// Fill in where each active integration reaches its provider, now that every module's
 /// services are known.
+///
+/// The endpoint is resolved from where the integrating module runs: inside the stack, or, for a
+/// module hosted as a function (in `functions`), from outside it, which reaches only a provider
+/// hosted too. Anything else is a [`PlanError::Unreachable`].
 pub(super) fn resolve_endpoints(
     integrations: &mut [Integration],
     graph: &ResolvedGraph,
     services: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
+    functions: &BTreeMap<String, HostedFunction>,
 ) -> Result<(), PlanError> {
     for integration in integrations.iter_mut() {
         let IntegrationState::Active { protocol, endpoint } = &mut integration.state else {
@@ -290,7 +297,7 @@ pub(super) fn resolve_endpoints(
                     .cloned()
             })
             .ok_or_else(|| misconfigured(format!("it no longer serves {protocol}")))?;
-        let (service, port) = services
+        let (service, served) = services
             .get(&integration.provider)
             .into_iter()
             .flatten()
@@ -298,7 +305,7 @@ pub(super) fn resolve_endpoints(
                 s.endpoints
                     .iter()
                     .find(|e| e.id == offer.endpoint)
-                    .map(|e| (s, e.internal_port))
+                    .map(|e| (s, e))
             })
             .ok_or_else(|| {
                 misconfigured(format!(
@@ -306,15 +313,24 @@ pub(super) fn resolve_endpoints(
                     offer.endpoint
                 ))
             })?;
-        *endpoint = Some(match &service.placement {
-            Placement::Container { service } => format!("http://{service}:{port}{}", offer.path),
-            Placement::External { origin } => {
-                format!("{}{}", origin.trim_end_matches('/'), offer.path)
-            }
-            Placement::Host | Placement::InProcess => {
-                format!("http://{HOST_GATEWAY_DNS}:{port}{}", offer.path)
-            }
-        });
+        let from = if functions.contains_key(integration.module.as_str()) {
+            Vantage::Remote
+        } else {
+            Vantage::Container
+        };
+        *endpoint = Some(protocol_url(from, service, served, &offer.path).map_err(
+            |e| match e {
+                AddressError::Unreachable { .. } => unreachable(
+                    &integration.module,
+                    &integration.provider,
+                    ReachEdge::Integration {
+                        feature: integration.feature,
+                        protocol: protocol.clone(),
+                    },
+                ),
+                other => misconfigured(other.to_string()),
+            },
+        )?);
     }
     Ok(())
 }

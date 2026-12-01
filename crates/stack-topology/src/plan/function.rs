@@ -11,6 +11,10 @@
 //! storage), and no module it requires. Its services are reached at the function's URL, and the
 //! gateway fronts them there like a local service's (see [`route`](super::route)).
 //!
+//! What it calls is still checked, though: its platform-feature integrations, the APIs it
+//! consumes, the modules it would require ([`Module::remote_requires`]) and its deployment's
+//! variables must all be in reach of where it runs (see [`reach`](super::reach)).
+//!
 //! What it would demand as a container is kept as [`Provides::function_uses`]: the environment
 //! graph draws it as uses edges to the stack's Neon-hosted providers (the branch's Postgres),
 //! which is where the function finds it.
@@ -78,6 +82,10 @@ impl FunctionHosted {
             function_secrets: own.function_secrets.clone(),
             // Still the API's server: consumers reach it at the function's URL.
             api: own.api.clone(),
+            // A platform feature's provider still serves its protocols there, and the module
+            // still integrates with the features it can; the planner checks what it reaches.
+            protocols: own.protocols.clone(),
+            integrations: own.integrations.clone(),
             hosted: Some(HostedKind::Function),
             function_uses: demanded_kinds(inner.needs()),
             deploy: function_steps(),
@@ -128,9 +136,13 @@ impl Module for FunctionHosted {
         self.inner.provider_of()
     }
     // What it would run beside (the gateway it registers with) and the resources it would
-    // demand are the function's own business.
+    // demand are the function's own business: nothing renders or starts for them.
     fn requires(&self) -> &[ModuleId] {
         &[]
+    }
+    // What it calls is still checked: from where it runs, it reaches only what is hosted too.
+    fn remote_requires(&self) -> &[ModuleId] {
+        self.inner.requires()
     }
     fn conflicts_with(&self) -> &[ModuleId] {
         self.inner.conflicts_with()
@@ -176,6 +188,9 @@ impl Module for FunctionHosted {
     }
     fn integrates_with_in(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Vec<ModuleId> {
         self.inner.integrates_with_in(knobs, stack)
+    }
+    fn integrations_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [crate::IntegrationSpec]> {
+        self.inner.integrations_in(knobs)
     }
     fn helpers_in(&self, _knobs: &ResolvedKnobs) -> Cow<'_, [HelperService]> {
         Cow::Borrowed(&[])

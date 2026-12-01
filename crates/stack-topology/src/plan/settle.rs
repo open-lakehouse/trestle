@@ -259,7 +259,8 @@ pub(super) fn settle(
         services.insert(module.id().clone(), module_services);
     }
 
-    resolve_endpoints(&mut integrations, &graph, &services)?;
+    resolve_endpoints(&mut integrations, &graph, &services, &stack_facts.functions)?;
+    super::reach::check(&graph, &knobs, &stack_facts, &services)?;
     let provisioned = provisioned_by_provider(&graph, &chosen, selection, catalog, ctx)?;
 
     Ok(Settled {

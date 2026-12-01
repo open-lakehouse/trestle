@@ -60,4 +60,10 @@ pub enum Vantage {
     Host,
     /// Calling from inside a container on the stack's network.
     Container,
+    /// Calling from a site outside the stack: a module hosted off the orchestrator (a Neon
+    /// Function on a branch). It is outside every network the stack runs, so it reaches only
+    /// [`External`](Placement::External) origins; a container, a host process and the stack's
+    /// gateway are all out of its reach. Which site it is on comes later; today every remote
+    /// caller is treated alike.
+    Remote,
 }

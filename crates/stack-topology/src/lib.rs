@@ -120,8 +120,8 @@ pub use plan::{
     HostedKind, HostedResource, HostedStepView, HostedVendor, Integration, IntegrationState,
     ListenerConfig, LocalSecrets, ModuleBinding, NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD,
     NeonRequirements, PYTHON_CLIENT_BASE_DEPENDENCIES, Plan, PlanCtx, PlanError, PolicyConfig,
-    PythonWorkspace, Secrets, SecureOrigin, Selection, TlsListenerConfig, TlsVirtualHost,
-    TracingConfig, cloud_display_name, function_url_var, is_valid_resource_name,
+    PythonWorkspace, ReachEdge, Secrets, SecureOrigin, Selection, TlsListenerConfig,
+    TlsVirtualHost, TracingConfig, cloud_display_name, function_url_var, is_valid_resource_name,
     resource_name_rule,
 };
 
