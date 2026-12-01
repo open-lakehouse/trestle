@@ -278,3 +278,59 @@ fn the_release_pin_round_trips_through_env_toml() {
     assert_eq!(back.context.neon_release, scenario.context.neon_release);
     assert_eq!(back.context.release_manifest, None);
 }
+
+#[test]
+fn the_bundle_download_carries_the_deploy_repo_and_its_manifest() {
+    use olai_stack_topology::projection::bundle_result_in;
+    use olai_stack_topology::{LocalCredentials, PlanCtx};
+
+    // As an editor's host passes it: the context as JSON, the release's manifest.json inside it.
+    let scenario = scenario(false);
+    let mut context = serde_json::to_value(&scenario.context).unwrap();
+    context["release_manifest"] = serde_json::from_str(
+        &std::fs::read_to_string(scenario_dir().join(RELEASE_MANIFEST_FILE)).unwrap(),
+    )
+    .unwrap();
+    let ctx: PlanCtx = serde_json::from_value(context).unwrap();
+    assert_eq!(ctx.release_manifest, Some(release_manifest()));
+    // Serialized, the context never holds it.
+    assert!(
+        serde_json::to_value(&ctx)
+            .unwrap()
+            .get("release_manifest")
+            .is_none()
+    );
+
+    let mut ctx = ctx;
+    ctx.secrets = None;
+    let bundle = bundle_result_in(&scenario.selection, ctx, &LocalCredentials::new()).unwrap();
+    let file = |path: &str| {
+        bundle
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("no {path} in the bundle"))
+    };
+    for path in [
+        "neon/luminescent.toml",
+        "neon/neon.ts",
+        "neon/package.json",
+        "neon/.gitignore",
+        "neon/.github/workflows/deploy.yml",
+    ] {
+        assert!(!file(path).sensitive, "{path}");
+    }
+    assert!(file("deploy/neon-deploy.sh").executable);
+
+    // Unzipped, env.toml and neon-manifest.json render the same repository again.
+    let env_toml = &file("env.toml").contents;
+    assert!(!env_toml.contains("release_manifest"), "{env_toml}");
+    let mut again = EnvManifest::from_toml(env_toml).unwrap();
+    again.context.release_manifest =
+        Some(ReleaseManifest::from_json(&file(RELEASE_MANIFEST_FILE).contents).unwrap());
+    let rendered = plan(&again).materialize().unwrap();
+    assert_eq!(
+        file("neon/luminescent.toml").contents,
+        self::file(&rendered, "neon/luminescent.toml")
+    );
+}

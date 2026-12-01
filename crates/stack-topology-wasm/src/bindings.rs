@@ -86,7 +86,9 @@ pub fn plan_manifest(manifest_toml: &str) -> Result<JsValue, JsValue> {
 /// `credentials_json` is a JSON object of fresh values for the in-stack credentials, keyed by
 /// the catalog's `local_credentials` keys (`{}` keeps the development defaults);
 /// `context_json` is the environment context as for [`plan`], recorded in the bundle's
-/// `env.toml`. A refused value or a plan error is returned as a rejected `Err` carrying the
+/// `env.toml`. With a `neon_release` and its `release_manifest` (which the host fetches), the
+/// bundle holds the Neon Functions' deploy repository under `neon/`, and `neon-manifest.json`
+/// beside `env.toml`. A refused value or a plan error is returned as a rejected `Err` carrying the
 /// message string.
 #[wasm_bindgen]
 pub fn bundle(

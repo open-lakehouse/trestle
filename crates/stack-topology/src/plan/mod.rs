@@ -364,12 +364,14 @@ pub struct PlanCtx {
     /// [`release_manifest`](Self::release_manifest).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neon_release: Option<NeonRelease>,
-    /// That release's `manifest.json`, supplied at plan time by the consumer (from
-    /// [`RELEASE_MANIFEST_FILE`](crate::RELEASE_MANIFEST_FILE)), never persisted. With one, the
-    /// Neon Functions' env and secrets come from it and the bundle gets a deploy repository
-    /// ([`StackFacts::neon_deploy`](crate::StackFacts::neon_deploy)); without one, each
-    /// function gets a markdown deploy step.
-    #[serde(skip)]
+    /// That release's `manifest.json`, supplied at plan time by the consumer: the CLI reads
+    /// [`RELEASE_MANIFEST_FILE`](crate::RELEASE_MANIFEST_FILE), an editor's host passes it in the
+    /// JSON context. It is read but never written (an [`EnvManifest`](crate::EnvManifest)'s
+    /// `env.toml` doesn't hold it; a bundle carries it beside `env.toml`). With one, the Neon
+    /// Functions' env and secrets come from it and the rendered environment gets a deploy
+    /// repository ([`StackFacts::neon_deploy`](crate::StackFacts::neon_deploy)); without one,
+    /// each function gets a markdown deploy step.
+    #[serde(default, skip_serializing)]
     pub release_manifest: Option<ReleaseManifest>,
 }
 

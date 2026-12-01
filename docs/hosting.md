@@ -31,13 +31,17 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   `Plan::neon_requirements()` lists what the branch must supply. With a release
   pin (`[context.neon_release]`) and that luminescent-lakehouse release's
   `manifest.json` (`PlanCtx::release_manifest`, which the CLI reads from
-  `neon-manifest.json` beside `env.toml`), the functions' env and secrets come
-  from the manifest, and the bundle gets a deploy repository under `neon/`:
+  `neon-manifest.json` beside `env.toml` and an editor's host passes in the
+  JSON context), the functions' env and secrets come from the manifest, and the
+  rendered environment and its download bundle get a deploy repository under
+  `neon/` (the bundle also carries `neon-manifest.json`):
   `luminescent.toml` (schema 1), `neon.ts`, `package.json`, `.gitignore` and the
   deploy workflow, as `luminescent init` writes them (`neon_deploy`,
   `render/neon_repo.rs`). One step deploys every function, with `git push` or
   `luminescent deploy <branch>`. Without a manifest, each function's deploy step
-  is markdown that tells the user to run `neon functions deploy`.
+  is markdown that tells the user to run `neon functions deploy`. Trestle only
+  renders these files and bundles them; fetching the release, running the deploy
+  and testing it end to end belong to the host (luminescent-lakehouse).
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
   `Container`, `Remote`) and a callee's `Placement` to an address
   (`address/mod.rs`, `direct_target`). `Remote` is a caller outside the stack (a
