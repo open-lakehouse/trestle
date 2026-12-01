@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.15](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.14...env-editor-v0.0.15) - 2026-12-01
+
+### Added
+
+- the Databricks site and asset bundles (#501)
+- sites in the plan (#500)
+
 ## [0.0.14](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.13...env-editor-v0.0.14) - 2026-11-22
 
 ### Added

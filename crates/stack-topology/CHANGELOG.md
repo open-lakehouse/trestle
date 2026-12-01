@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.30](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.29...olai-stack-topology-v0.0.30) - 2026-12-01
+
+### Added
+
+- the Databricks site and asset bundles (#501)
+- sites in the plan (#500)
+- render a Neon deploy repo for Neon-hosted modules (#494)
+- add the olai-pdp policy module (#488)
+- reject unreachable edges from function-hosted modules (#487)
+
+### Documentation
+
+- fix broken intra-doc links (#490)
+
 ## [0.0.29](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.28...olai-stack-topology-v0.0.29) - 2026-11-25
 
 ### Added

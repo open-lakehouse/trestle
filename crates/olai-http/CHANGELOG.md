@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.15](https://github.com/open-lakehouse/trestle/compare/olai-http-v0.0.14...olai-http-v0.0.15) - 2026-12-01
+
+### Documentation
+
+- fix broken intra-doc links across the workspace (#492)
+
 ## [0.0.14](https://github.com/open-lakehouse/trestle/compare/olai-http-v0.0.13...olai-http-v0.0.14) - 2026-11-22
 
 ### Added
