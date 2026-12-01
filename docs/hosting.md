@@ -1,7 +1,7 @@
 # Hosting: targets, sites and reachability
 
-Status: design, with step 1 of the [order of work](#order-of-work) (reachability)
-implemented. Nothing else in this document is implemented beyond what
+Status: design, with steps 1 (reachability) and 3 (the Neon renderer, for the
+functions) of the [order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
 [Today](#today) lists. It decides where Kubernetes, Databricks and rendered
 infrastructure code fit in the planner before any of them is built, and the
 check that keeps a plan from wiring a remote service to a local one.
@@ -28,8 +28,20 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   (`unity-catalog-rs`, `headwaters`) can be hosted as a Neon Function.
   `FunctionHosted` renders nothing locally, and its `requires()` and `needs()`
   are empty ([multi-env.md](multi-env.md#where-services-run-hybrid-environments)).
-  `Plan::neon_requirements()` lists what the branch must supply. The function's
-  deploy step is markdown that tells the user to run `neon functions deploy`.
+  `Plan::neon_requirements()` lists what the branch must supply. With a release
+  pin (`[context.neon_release]`) and that luminescent-lakehouse release's
+  `manifest.json` (`PlanCtx::release_manifest`, which the CLI reads from
+  `neon-manifest.json` beside `env.toml` and an editor's host passes in the
+  JSON context), the functions' env and secrets come from the manifest, and the
+  rendered environment and its download bundle get a deploy repository under
+  `neon/` (the bundle also carries `neon-manifest.json`):
+  `luminescent.toml` (schema 1), `neon.ts`, `package.json`, `.gitignore` and the
+  deploy workflow, as `luminescent init` writes them (`neon_deploy`,
+  `render/neon_repo.rs`). One step deploys every function, with `git push` or
+  `luminescent deploy <branch>`. Without a manifest, each function's deploy step
+  is markdown that tells the user to run `neon functions deploy`. Trestle only
+  renders these files and bundles them; fetching the release, running the deploy
+  and testing it end to end belong to the host (luminescent-lakehouse).
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
   `Container`, `Remote`) and a callee's `Placement` to an address
   (`address/mod.rs`, `direct_target`). `Remote` is a caller outside the stack (a
@@ -165,7 +177,7 @@ instructions always match the files next to them.
 |---|---|---|
 | Compose (exists) | `compose.yaml`, `modules/*`, `.env`, Envoy | `trestle up` |
 | Kubernetes | Helm values for one umbrella chart per environment (one subchart per module), or plain manifests; the Envoy bootstrap as a ConfigMap | `trestle up` with a kube context; `helm upgrade --install` by hand |
-| Neon branch | the functions' deployment (function set, env, named secrets, databases, buckets), as the `neon.ts` a downstream deploy repo applies (#364), with release assets from its manifest | `neon deploy`; a downstream CLI |
+| Neon branch | the functions' deploy repository (exists, for a pinned release): `luminescent.toml`, `neon.ts`, `package.json`, the workflow, with env and secrets from the release's manifest (#364) | `luminescent deploy <branch>`, or a push to the repository |
 | Databricks workspace | an asset bundle: `databricks.yml` with one `apps` resource per app-placed module, its `app.yaml`, and the Lakebase/volume resources it binds | `databricks bundle deploy` |
 | Cloud | Terraform modules for the hosted resources, in place of `deploy/*.sh` | `terraform apply` |
 
@@ -183,7 +195,9 @@ The modules own their per-place specs, the way they own a per-target
    `Plan::site_requirements`, graph groups per site. Behavior doesn't change
    for existing environments.
 3. **Neon renderer** (#364). This makes Neon the first site whose deployment is
-   fully rendered, and gives downstream deploy repos their input.
+   fully rendered, and gives downstream deploy repos their input. Done for the
+   functions: the deploy repository above. Deploying it through the action waits
+   on luminescent-lakehouse#112.
 4. **Databricks site.** `Provides::app`, the bundle renderer, and the
    Databricks-provided modules (Unity Catalog, MLflow, Lakebase). Its first
    consumer is a single app (a factory server) with a Lakebase database.

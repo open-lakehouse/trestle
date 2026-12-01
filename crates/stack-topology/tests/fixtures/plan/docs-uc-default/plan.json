@@ -12,7 +12,7 @@
     "digest": "sha256:ddd32d5955acaac4eed467d91e5dd6c6bb46aa77ac8b03ad5c34bae10a387da0"
   },
   "recipe": {
-    "digest": "sha256:ab58474edf04375829f5f268a5ba9bff33557e8c6d1815656593dc2e3f80d245"
+    "digest": "sha256:6bcb05ed09eef9bbabd6da1729c181dab0823d1f01a80a54e7888c4824c0cf9b"
   },
   "context": {
     "env_name": "uc-docs",

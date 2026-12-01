@@ -579,6 +579,43 @@ export interface PlanContext {
   /** A network shared across environments, which only the gateway joins. */
   mesh_network?: string;
   data_root?: string;
+  /** The luminescent-lakehouse release the Neon Functions deploy from
+   *  (`[context.neon_release]`). The planner only reads it together with
+   *  `release_manifest`. */
+  neon_release?: NeonRelease;
+  /** That release's `manifest.json`, which the host fetches (the CLI reads
+   *  `neon-manifest.json` beside env.toml). With both, the plan's files and the
+   *  bundle hold the Neon Functions' deploy repository under `neon/`, and the
+   *  bundle also carries `neon-manifest.json`. Read, never persisted. */
+  release_manifest?: ReleaseManifest;
+}
+
+/** A luminescent-lakehouse release's `manifest.json`, schema 1, as far as the
+ *  planner reads it (mirrors `ReleaseManifest`; other fields are ignored). */
+export interface ReleaseManifest {
+  schema: 1;
+  version: string;
+  commit?: string;
+  functions: Record<
+    string,
+    {
+      name?: string;
+      env?: Record<string, string>;
+      secrets?: string[];
+      database?: string;
+      oauthResource?: string;
+    }
+  >;
+}
+
+/** A release the Neon Functions deploy from (mirrors `NeonRelease`). */
+export interface NeonRelease {
+  /** Its version (`0.0.6`; a leading `v` is fine). */
+  version: string;
+  /** Whose GitHub releases (`open-lakehouse/luminescent-lakehouse` by default). */
+  repository?: string;
+  /** The Neon Auth pages' origin (the shared deployment's by default). */
+  web_origin?: string;
 }
 
 /** The full plan result (mirrors `PlanResultDto`). */

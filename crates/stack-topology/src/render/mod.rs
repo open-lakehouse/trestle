@@ -31,6 +31,7 @@ pub mod compose;
 pub mod deploy;
 pub mod envoy;
 pub mod launch_env;
+pub mod neon_repo;
 pub mod output;
 pub mod python_client;
 

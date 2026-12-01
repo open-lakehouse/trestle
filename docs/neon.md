@@ -180,7 +180,9 @@ The planner (#281) reads every Neon coordinate from a variable:
 slug) one plan needs, plus these variables, so binding a branch can check it
 before anything starts. `unity-catalog-rs` deploys as `unitycatalog`, `headwaters`
 as `headwaters`. A function's entry also carries the environment it is deployed
-with and the names of the secrets its deployment must set.
+with and the names of the secrets its deployment must set: the release manifest's,
+when the environment pins a luminescent-lakehouse release and has its manifest
+([hosting.md](hosting.md#today)), else the module's own.
 `ai_gateway` is set when a module requires `NEON_AI_GATEWAY_TOKEN` (MLflow's
 `neon` upstream).
 

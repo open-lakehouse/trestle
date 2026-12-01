@@ -1,0 +1,21 @@
+# The luminescent lakehouse this repository deploys (docs: https://github.com/open-lakehouse/luminescent-lakehouse/blob/main/docs/deployment.md).
+# `luminescent deploy <branch>` deploys it; bump `release.version` to upgrade.
+# Rendered by `trestle env render` from env.toml's `[context.neon_release]`.
+
+schema = 1
+functions = ["headwaters", "unitycatalog"]
+
+[release]
+version = "0.0.6"
+
+[web]
+origin = "https://luminescent-lakehouse.vercel.app"
+
+[[branches]]
+match = "@default"
+protected = true
+
+[[branches]]
+match = "preview/*"
+ttl = "7d"
+authz_reset = "legacy"

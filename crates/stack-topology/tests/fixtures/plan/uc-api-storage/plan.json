@@ -12,7 +12,7 @@
     "digest": "sha256:ddd32d5955acaac4eed467d91e5dd6c6bb46aa77ac8b03ad5c34bae10a387da0"
   },
   "recipe": {
-    "digest": "sha256:17ec72b2f14915b9f0a4e746084f81b355315444d075e7d10534a193260bcbc2"
+    "digest": "sha256:08704544cee179df8994fa1200594caf87798c8dc98fe7c6393afdc824c13830"
   },
   "context": {
     "env_name": "lakehouse",

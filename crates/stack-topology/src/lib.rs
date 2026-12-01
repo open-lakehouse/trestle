@@ -72,6 +72,7 @@ pub mod address;
 pub mod catalog;
 pub mod manifest;
 pub mod model;
+pub mod neon_deploy;
 pub mod plan;
 pub mod projection;
 pub mod render;
@@ -135,6 +136,7 @@ pub use render::deploy::{
 };
 pub use render::envoy::render_envoy;
 pub use render::launch_env::{LaunchEnv, LaunchEnvError};
+pub use render::neon_repo::{LUMINESCENT_COMMIT, neon_repo_files};
 pub use render::output::{
     CLIENT_CONTAINER_ENV_PATH, CLIENT_HOST_ENV_PATH, MaterializedOutput, OutputFile,
 };
@@ -153,6 +155,11 @@ pub use manifest::{
 pub use workspace::{
     MAX_SLOT, PortConflict, RuntimePlacement, SLOT_PORT_STRIDE, WORKSPACE_FILE, WorkspaceEnv,
     WorkspaceError, WorkspaceManifest, port_conflicts,
+};
+
+pub use neon_deploy::{
+    LuminescentConfig, LuminescentFunction, ManifestFunction, NEON_DEPLOY_DIR, NeonDeploy,
+    NeonRelease, RELEASE_MANIFEST_FILE, ReleaseManifest,
 };
 
 pub use report::layout_report;

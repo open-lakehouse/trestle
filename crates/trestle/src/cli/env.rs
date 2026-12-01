@@ -32,9 +32,10 @@ use olai_stack_topology::projection::graph_dto;
 use olai_stack_topology::{
     Catalog, DEPLOY_README_PATH, DEPLOY_SCRIPTS_DIR, DeployPhase, EnvManifest, FeatureChoice,
     GatewaySettings, Knob, KnobKind, LocalCredentials, ManifestError, MaterializedOutput, ModuleId,
-    PlanCtx, PlanError, PlatformFeature, RenderError, SECRETS_ENV_PATH, Secrets, Selection,
-    TargetId, WORKSPACE_FILE, WorkspaceEnv, WorkspaceManifest, baseline_catalog,
-    baseline_catalog_with, baseline_selection, builtin_targets, graph_mermaid, layout_report,
+    NeonRelease, PlanCtx, PlanError, PlatformFeature, RELEASE_MANIFEST_FILE, ReleaseManifest,
+    RenderError, SECRETS_ENV_PATH, Secrets, Selection, TargetId, WORKSPACE_FILE, WorkspaceEnv,
+    WorkspaceManifest, baseline_catalog, baseline_catalog_with, baseline_selection,
+    builtin_targets, graph_mermaid, layout_report,
 };
 
 use crate::error::{Error, Result};
@@ -154,6 +155,13 @@ pub struct EnvNewArgs {
     /// Root data directory injected as `${DATA_ROOT}` (default `./.data`).
     #[clap(long)]
     pub data_root: Option<String>,
+
+    /// The luminescent-lakehouse release the environment's Neon Functions deploy from
+    /// (`[context.neon_release]`). With that release's `manifest.json` saved as
+    /// `neon-manifest.json` beside env.toml, rendering writes their deploy repository under
+    /// `neon/`.
+    #[clap(long, value_name = "VERSION")]
+    pub neon_release: Option<String>,
 
     /// Generate a Python client workspace (uv + marimo) under `client/`.
     #[clap(long)]
@@ -376,6 +384,13 @@ pub(super) fn new_env(
     if let Some(root) = &args.data_root {
         ctx.data_root = root.clone();
     }
+    if let Some(version) = &args.neon_release {
+        ctx.neon_release = Some(NeonRelease {
+            version: version.clone(),
+            repository: None,
+            web_origin: None,
+        });
+    }
     for (role, providers) in &args.prefer {
         ctx.provider_preference.insert(
             role.clone(),
@@ -411,6 +426,7 @@ pub(super) fn new_env(
         &selection,
         &PlanCtx {
             secrets: Some(load_secrets(&out_dir)?),
+            release_manifest: load_release_manifest(&out_dir)?,
             ..ctx.clone()
         },
     ) {
@@ -886,6 +902,7 @@ pub(super) fn render_env(
     }
 
     manifest.context.secrets = Some(load_secrets(dir)?);
+    manifest.context.release_manifest = load_release_manifest(dir)?;
     let plan = match manifest.plan(&catalog) {
         // The deployment guide creates the hosted resources (and saves their secrets), so
         // write it from a secret-free preview even though the stack can't render yet.
@@ -1017,6 +1034,19 @@ fn load_secrets(dir: &Path) -> Result<Secrets> {
         secrets.insert(name, value);
     }
     Ok(secrets)
+}
+
+/// The release manifest saved beside the environment's env.toml in `dir`
+/// ([`RELEASE_MANIFEST_FILE`]), if there is one.
+fn load_release_manifest(dir: &Path) -> Result<Option<ReleaseManifest>> {
+    let path = dir.join(RELEASE_MANIFEST_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| Error::io_at(&path, e))?;
+    ReleaseManifest::from_json(&text)
+        .map(Some)
+        .map_err(|e| Error::other(format!("{}: {e}", path.display())))
 }
 
 /// The in-stack services' credentials an environment in `dir` keeps in [`SECRETS_FILE`] (or the

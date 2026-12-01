@@ -17,8 +17,9 @@ use crate::{
     Catalog, ClusterConfig, DeployPhase, DeployStep, EnvManifest, GatewayConfig, GatewayRoute,
     HelperService, HostedKind, HostedResource, Integration, IntegrationSpec, Knob,
     LOCAL_CREDENTIALS, ListenerConfig, LocalCredentialError, LocalCredentials, ManifestError, Plan,
-    PlanCtx, PlanError, ProtocolOffer, RenderError, Role, SECRETS_ENV_PATH, Selection, ServiceSpec,
-    TargetId, baseline_catalog, baseline_catalog_with, baseline_selection, builtin_targets,
+    PlanCtx, PlanError, ProtocolOffer, RELEASE_MANIFEST_FILE, RenderError, Role, SECRETS_ENV_PATH,
+    Selection, ServiceSpec, TargetId, baseline_catalog, baseline_catalog_with, baseline_selection,
+    builtin_targets,
 };
 use serde::Serialize;
 
@@ -578,6 +579,18 @@ pub fn bundle_result_in(
             executable: scripts.contains(&f.path.as_str()),
         })
         .collect();
+    // The release manifest the deploy repository was rendered from, where `trestle env render`
+    // reads it again (env.toml never holds it).
+    if let Some(manifest) = &ctx.release_manifest {
+        files.push(BundleFileDto {
+            path: RELEASE_MANIFEST_FILE.into(),
+            contents: serde_json::to_string_pretty(manifest)
+                .expect("a release manifest serializes")
+                + "\n",
+            sensitive: false,
+            executable: false,
+        });
+    }
     files.push(BundleFileDto {
         path: "env.toml".into(),
         contents: EnvManifest::new(selection.clone(), ctx).to_toml()?,

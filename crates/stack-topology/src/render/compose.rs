@@ -594,6 +594,14 @@ pub fn materialize(plan: &Plan) -> Result<MaterializedOutput, RenderError> {
     // The Python client workspace, when selected, sits beside the client environments.
     files.extend(crate::render::python_client::python_client_files(plan));
 
+    // The Neon Functions' deploy repository, when they deploy from a release.
+    if let Some(deploy) = &plan.stack_facts.neon_deploy {
+        files.extend(crate::render::neon_repo::neon_repo_files(
+            deploy,
+            &plan.env_name,
+        ));
+    }
+
     // The deployment steps' scripts. They read secrets by variable name, never by value.
     files.extend(
         deploy
