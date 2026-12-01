@@ -158,8 +158,8 @@ pub use workspace::{
 };
 
 pub use neon_deploy::{
-    LuminescentConfig, ManifestFunction, NEON_DEPLOY_DIR, NeonDeploy, NeonRelease,
-    RELEASE_MANIFEST_FILE, ReleaseManifest,
+    LuminescentConfig, LuminescentFunction, ManifestFunction, NEON_DEPLOY_DIR, NeonDeploy,
+    NeonRelease, RELEASE_MANIFEST_FILE, ReleaseManifest,
 };
 
 pub use report::layout_report;

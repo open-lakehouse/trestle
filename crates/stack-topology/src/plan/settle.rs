@@ -303,6 +303,14 @@ pub(super) fn settle(
             }
         }
     }
+    // What the plan wires into a function beyond its release (an integration's endpoint): the
+    // deploy repository sets the env, the README names the secrets.
+    if let (Some(deploy), Some(manifest)) = (
+        stack_facts.neon_deploy.as_mut(),
+        ctx.release_manifest.as_ref(),
+    ) {
+        deploy.add_plan_wiring(stack_facts.functions.values(), manifest);
+    }
     super::reach::check(&graph, &knobs, &stack_facts, &services)?;
     let provisioned = provisioned_by_provider(&graph, &chosen, selection, catalog, ctx)?;
 

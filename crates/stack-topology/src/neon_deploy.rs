@@ -133,6 +133,43 @@ pub struct NeonDeploy {
     pub functions: Vec<String>,
     /// Where the deploy repository is written ([`NEON_DEPLOY_DIR`]).
     pub dir: String,
+    /// The env the plan sets on a function beyond (or over) its release's, by slug: where its
+    /// active integrations reach their providers. `luminescent.toml`'s `[function.<slug>] env`.
+    pub env: BTreeMap<String, BTreeMap<String, String>>,
+    /// The secrets the plan needs on a function beyond its release's, by slug. The release's
+    /// `luminescent secrets check` doesn't know them, so the deploy step names them.
+    pub secrets: BTreeMap<String, Vec<String>>,
+}
+
+impl NeonDeploy {
+    /// Record what `functions` (as the plan settled them) hold beyond `manifest`'s.
+    pub(crate) fn add_plan_wiring<'a>(
+        &mut self,
+        functions: impl IntoIterator<Item = &'a crate::HostedFunction>,
+        manifest: &ReleaseManifest,
+    ) {
+        for function in functions {
+            let released = manifest.functions.get(&function.slug);
+            let env: BTreeMap<String, String> = function
+                .env
+                .iter()
+                .filter(|(k, v)| released.and_then(|r| r.env.get(*k)) != Some(*v))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if !env.is_empty() {
+                self.env.insert(function.slug.clone(), env);
+            }
+            let secrets: Vec<String> = function
+                .secrets
+                .iter()
+                .filter(|s| !released.is_some_and(|r| r.secrets.contains(s)))
+                .cloned()
+                .collect();
+            if !secrets.is_empty() {
+                self.secrets.insert(function.slug.clone(), secrets);
+            }
+        }
+    }
 }
 
 /// The [`NeonDeploy`] of an environment running the functions `slugs`, from `release` and
@@ -187,6 +224,8 @@ pub(crate) fn resolve(
         commit: manifest.commit.clone(),
         functions: slugs.to_vec(),
         dir: NEON_DEPLOY_DIR.to_owned(),
+        env: BTreeMap::new(),
+        secrets: BTreeMap::new(),
     }))
 }
 
@@ -212,6 +251,9 @@ pub struct LuminescentConfig {
     pub release: LuminescentRelease,
     /// `[web]`.
     pub web: LuminescentWeb,
+    /// `[function.<slug>]`, per function.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub function: BTreeMap<String, LuminescentFunction>,
     /// `[[branches]]`, first match wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<LuminescentBranch>,
@@ -234,6 +276,15 @@ pub struct LuminescentRelease {
 pub struct LuminescentWeb {
     /// The auth pages' origin.
     pub origin: String,
+}
+
+/// A `[function.<slug>]` of a [`LuminescentConfig`]: what trestle sets of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LuminescentFunction {
+    /// Non-secret env, over the release's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 /// A `[[branches]]` rule of a [`LuminescentConfig`].
@@ -269,6 +320,11 @@ impl LuminescentConfig {
             web: LuminescentWeb {
                 origin: deploy.web_origin.clone(),
             },
+            function: deploy
+                .env
+                .iter()
+                .map(|(slug, env)| (slug.clone(), LuminescentFunction { env: env.clone() }))
+                .collect(),
             branches: vec![
                 LuminescentBranch {
                     pattern: "@default".into(),
@@ -352,6 +408,64 @@ mod tests {
             err.contains("no function `headwaters`") && err.contains("`authz`, `unitycatalog`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn the_plans_own_wiring_is_what_the_release_lacks() {
+        let mut released = manifest();
+        let uc = released.functions.get_mut("unitycatalog").unwrap();
+        uc.env
+            .insert("UC_SERVER_CONFIG_YAML".into(), "from the release".into());
+        uc.secrets.push("UC_SERVER_KEK".into());
+        let planned = crate::HostedFunction {
+            slug: "unitycatalog".into(),
+            url: String::new(),
+            env: [
+                ("UC_SERVER_CONFIG_YAML", "from the release"),
+                ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://otel.example.com"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+            secrets: vec!["UC_SERVER_KEK".into(), "OTEL_TOKEN".into()],
+        };
+        let mut deploy = resolve(
+            Some(&release("0.0.6")),
+            Some(&released),
+            &["unitycatalog".to_owned()],
+        )
+        .unwrap()
+        .unwrap();
+        deploy.add_plan_wiring([&planned], &released);
+        assert_eq!(
+            deploy.env["unitycatalog"],
+            BTreeMap::from([(
+                "OTEL_EXPORTER_OTLP_ENDPOINT".to_owned(),
+                "https://otel.example.com".to_owned()
+            )])
+        );
+        assert_eq!(deploy.secrets["unitycatalog"], ["OTEL_TOKEN"]);
+        let toml = LuminescentConfig::for_deploy(&deploy).to_file();
+        assert!(
+            toml.contains("[function.unitycatalog.env]")
+                && toml.contains("OTEL_EXPORTER_OTLP_ENDPOINT = \"https://otel.example.com\""),
+            "{toml}"
+        );
+        // Nothing beyond the release: nothing recorded.
+        let mut plain = resolve(
+            Some(&release("0.0.6")),
+            Some(&released),
+            &["unitycatalog".to_owned()],
+        )
+        .unwrap()
+        .unwrap();
+        let same = crate::HostedFunction {
+            env: released.functions["unitycatalog"].env.clone(),
+            secrets: released.functions["unitycatalog"].secrets.clone(),
+            ..planned
+        };
+        plain.add_plan_wiring([&same], &released);
+        assert!(plain.env.is_empty() && plain.secrets.is_empty());
     }
 
     #[test]

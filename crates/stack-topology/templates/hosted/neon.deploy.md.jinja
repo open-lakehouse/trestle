@@ -13,5 +13,7 @@ health. A branch created later from a deployed one gets its functions.
 
 The functions' secrets are set once per branch, never written by trestle:
 `luminescent secrets check <branch>` lists the missing ones with the command that sets each.
+{%- if d.secrets %} This environment also needs {% for slug, names in d.secrets | items %}{% for name in names %}`{{ name }}`{% if not loop.last %}, {% endif %}{% endfor %} on `{{ slug }}`{% if not loop.last %}; {% endif %}{% endfor %}, which the release doesn't list: set {% if d.secrets | length == 1 and (d.secrets | items | first)[1] | length == 1 %}it{% else %}them{% endif %} the same way.
+{%- endif %}
 `trestle up --neon-branch <branch>` reads the functions' URLs from the branch and fails when
 one is missing.

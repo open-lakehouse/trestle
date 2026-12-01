@@ -2,8 +2,10 @@
 //! `luminescent init` writes, for the plan's release and functions.
 //!
 //! `neon.ts`, `package.json`, `.gitignore` and the workflow are luminescent-lakehouse's
-//! `crates/migrate/templates/` at commit [`LUMINESCENT_COMMIT`], with `init`'s substitutions;
-//! `luminescent.toml` is [`LuminescentConfig::for_deploy`]. Pure, like the rest of rendering.
+//! `crates/migrate/templates/` at commit [`LUMINESCENT_COMMIT`], with `init`'s substitutions,
+//! except that the workflow's checkout doesn't persist its token (`persist-credentials: false`:
+//! the job never pushes, and `npm install` runs package scripts); `luminescent.toml` is
+//! [`LuminescentConfig::for_deploy`]. Pure, like the rest of rendering.
 
 use crate::neon_deploy::{DEFAULT_RELEASE_REPOSITORY, LuminescentConfig, NeonDeploy};
 use crate::render::output::OutputFile;

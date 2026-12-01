@@ -121,6 +121,24 @@ fn the_rendered_luminescent_toml_has_only_schema_1_keys() {
 }
 
 #[test]
+fn a_function_section_has_only_schema_1_keys_too() {
+    let mut deploy = plan(&scenario(true)).stack_facts.neon_deploy.unwrap();
+    deploy.env.insert(
+        "unitycatalog".into(),
+        [("UC_URL".to_owned(), "https://uc.example.com".to_owned())].into(),
+    );
+    let rendered = LuminescentConfig::for_deploy(&deploy).to_file();
+    let schema = keys_of(include_str!("fixtures/luminescent/luminescent.toml"));
+    let keys = keys_of(&rendered);
+    assert!(keys.contains("function.*.env"), "{rendered}");
+    let unknown: Vec<_> = keys.difference(&schema).collect();
+    assert!(
+        unknown.is_empty(),
+        "not in schema 1: {unknown:?}\n{rendered}"
+    );
+}
+
+#[test]
 fn the_deploy_repo_is_what_luminescent_init_writes() {
     let out = plan(&scenario(true)).materialize().unwrap();
     let repo: BTreeSet<&str> = out
@@ -148,7 +166,10 @@ fn the_deploy_repo_is_what_luminescent_init_writes() {
             .filter(|f| f.path.starts_with("neon/"))
             .all(|f| !f.sensitive)
     );
-    assert!(!file(&out, "neon/.github/workflows/deploy.yml").contains("{{repository}}"));
+    let workflow = file(&out, "neon/.github/workflows/deploy.yml");
+    assert!(!workflow.contains("{{repository}}"));
+    // The job never pushes: its checkout keeps no token for `npm install`'s scripts to find.
+    assert!(workflow.contains("persist-credentials: false"));
 
     // One step deploys every function, with `git push` or `luminescent deploy`; the
     // per-function markdown steps are gone.
