@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.21](https://github.com/open-lakehouse/trestle/compare/olai-stack-runtime-v0.0.20...olai-stack-runtime-v0.0.21) - 2026-12-01
+
+### Added
+
+- deploy, function env and Neon Auth on NeonControl (#493)
+
+### Documentation
+
+- fix broken intra-doc links across the workspace (#492)
+
 ## [0.0.20](https://github.com/open-lakehouse/trestle/compare/olai-stack-runtime-v0.0.19...olai-stack-runtime-v0.0.20) - 2026-11-25
 
 ### Added

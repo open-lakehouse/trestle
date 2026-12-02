@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.44](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.43...olai-trestle-v0.0.44) - 2026-12-01
+
+### Added
+
+- the Databricks site and asset bundles (#501)
+- render a Neon deploy repo for Neon-hosted modules (#494)
+- deploy, function env and Neon Auth on NeonControl (#493)
+
+### Documentation
+
+- fix broken intra-doc links across the workspace (#492)
+
 ## [0.0.43](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.42...olai-trestle-v0.0.43) - 2026-11-25
 
 ### Added

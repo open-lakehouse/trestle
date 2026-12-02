@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.11](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.10...stack-wasm-v0.0.11) - 2026-12-01
+
+### Added
+
+- the Databricks site and asset bundles (#501)
+- sites in the plan (#500)
+- render a Neon deploy repo for Neon-hosted modules (#494)
+- add the olai-pdp policy module (#488)
+
 ## [0.0.10](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.9...stack-wasm-v0.0.10) - 2026-11-22
 
 ### Added

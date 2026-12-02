@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.0...trestle-diagram-v0.16.1) - 2026-12-01
+
+### Added
+
+- the Databricks site and asset bundles (#501)
+- sites in the plan (#500)
+- render a Neon deploy repo for Neon-hosted modules (#494)
+- add the olai-pdp policy module (#488)
+
 ## [0.16.0](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.15.1...trestle-diagram-v0.16.0) - 2026-11-22
 
 ### Added

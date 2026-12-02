@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.20](https://github.com/open-lakehouse/trestle/compare/olai-codegen-v0.0.19...olai-codegen-v0.0.20) - 2026-12-01
+
+### Documentation
+
+- fix broken intra-doc links across the workspace (#492)
+
 ## [0.0.19](https://github.com/open-lakehouse/trestle/compare/olai-codegen-v0.0.18...olai-codegen-v0.0.19) - 2026-11-21
 
 ### Fixed
