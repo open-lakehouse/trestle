@@ -1,0 +1,324 @@
+[
+  {
+    "id": "cold-pine-31940897",
+    "platform_id": "aws",
+    "region_id": "aws-eu-central-1",
+    "name": "scratch-eu",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": false,
+      "maintenance_window": {
+        "weekdays": [
+          7
+        ],
+        "start_time": "00:00",
+        "end_time": "01:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-9.eu-central-1.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 103700,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-12-01T12:24:26Z",
+    "updated_at": "2026-12-03T15:41:45Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-12-03T15:41:38Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  },
+  {
+    "id": "small-tooth-78727404",
+    "platform_id": "aws",
+    "region_id": "aws-us-east-1",
+    "name": "openlakehouse-io",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": true,
+      "maintenance_window": {
+        "weekdays": [
+          3
+        ],
+        "start_time": "07:00",
+        "end_time": "08:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-15.us-east-1.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 0,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-11-24T21:09:55Z",
+    "updated_at": "2026-11-27T05:40:31Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-11-27T05:40:28Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  },
+  {
+    "id": "cool-poetry-28343550",
+    "platform_id": "aws",
+    "region_id": "aws-eu-central-1",
+    "name": "luminescent-eu",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": false,
+      "maintenance_window": {
+        "weekdays": [
+          4
+        ],
+        "start_time": "00:00",
+        "end_time": "01:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-7.eu-central-1.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 492668,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-10-27T20:10:54Z",
+    "updated_at": "2026-12-03T15:40:16Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-12-03T15:40:13Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  },
+  {
+    "id": "crimson-lab-68291095",
+    "platform_id": "aws",
+    "region_id": "aws-us-west-2",
+    "name": "oss-uc-stage",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": false,
+      "maintenance_window": {
+        "weekdays": [
+          5
+        ],
+        "start_time": "11:00",
+        "end_time": "12:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-3.us-west-2.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 224712,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-09-15T20:03:38Z",
+    "updated_at": "2026-12-03T15:46:17Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-12-03T15:46:13Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  },
+  {
+    "id": "quiet-sunset-34617309",
+    "platform_id": "aws",
+    "region_id": "aws-us-east-2",
+    "name": "oss-uc-prod",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": false,
+      "maintenance_window": {
+        "weekdays": [
+          3
+        ],
+        "start_time": "05:00",
+        "end_time": "06:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-5.us-east-2.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 0,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-09-10T16:42:57Z",
+    "updated_at": "2026-09-24T16:46:55Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-09-10T16:43:01Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  },
+  {
+    "id": "dark-dust-06527514",
+    "platform_id": "aws",
+    "region_id": "aws-us-east-2",
+    "name": "docs-factory",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": false,
+      "maintenance_window": {
+        "weekdays": [
+          7
+        ],
+        "start_time": "05:00",
+        "end_time": "06:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-4.us-east-2.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 18736,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-07-28T11:09:02Z",
+    "updated_at": "2026-12-03T13:32:30Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-12-03T13:32:28Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  },
+  {
+    "id": "lively-night-92214129",
+    "platform_id": "aws",
+    "region_id": "aws-us-west-2",
+    "name": "olai-open-lineage",
+    "provisioner": "k8s-neonvm",
+    "default_endpoint_settings": {
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "suspend_timeout_seconds": 0
+    },
+    "settings": {
+      "allowed_ips": {
+        "ips": [],
+        "protected_branches_only": false
+      },
+      "enable_logical_replication": false,
+      "maintenance_window": {
+        "weekdays": [
+          2
+        ],
+        "start_time": "07:00",
+        "end_time": "08:00"
+      },
+      "block_public_connections": false,
+      "block_vpc_connections": false,
+      "hipaa": false
+    },
+    "pg_version": 18,
+    "proxy_host": "c-2.us-west-2.aws.neon.tech",
+    "branch_logical_size_limit": 16777216,
+    "branch_logical_size_limit_bytes": 17592186044416,
+    "store_passwords": true,
+    "active_time": 0,
+    "cpu_used_sec": 0,
+    "creation_source": "console",
+    "created_at": "2026-07-23T05:38:38Z",
+    "updated_at": "2026-09-01T00:06:51Z",
+    "synthetic_storage_size": 0,
+    "quota_reset_at": "2027-01-01T00:00:00Z",
+    "owner_id": "org-aged-pond-53188553",
+    "compute_last_active_at": "2026-07-23T05:38:41Z",
+    "org_id": "org-aged-pond-53188553",
+    "history_retention_seconds": 86400,
+    "effective_project_permission": "ADMIN"
+  }
+]

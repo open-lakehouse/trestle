@@ -1,0 +1,111 @@
+{
+  "sign_up": {
+    "status": 200,
+    "user_keys": [
+      "banExpires",
+      "banReason",
+      "banned",
+      "createdAt",
+      "email",
+      "emailVerified",
+      "id",
+      "image",
+      "name",
+      "role",
+      "updatedAt"
+    ],
+    "emailVerified": false
+  },
+  "user_id": "76a22d2d-3dc3-4678-87d8-c2fbbbcd723d",
+  "authorize": {
+    "status": 302,
+    "redirect": "https://spike.localhost:8443/oauth2/callback",
+    "params": [
+      "code",
+      "iss",
+      "state"
+    ],
+    "iss": "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth"
+  },
+  "token": {
+    "status": 200,
+    "keys": [
+      "access_token",
+      "expires_at",
+      "expires_in",
+      "id_token",
+      "refresh_token",
+      "scope",
+      "token_type"
+    ],
+    "token_type": "Bearer",
+    "expires_in": 3600,
+    "scope": "openid profile email offline_access"
+  },
+  "access_token": {
+    "header": {
+      "typ": "at+jwt",
+      "alg": "EdDSA",
+      "kid": "942f90d4-8afa-4d15-8400-43c7558e7ba6"
+    },
+    "claims": {
+      "sub": "76a22d2d-3dc3-4678-87d8-c2fbbbcd723d",
+      "aud": [
+        "https://spike.example.com",
+        "https://spike-2.example.com",
+        "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth/oauth2/userinfo"
+      ],
+      "client_id": "BBeMFcEgVXLIOsVfOxMcuJIGDxZdPGCJ",
+      "azp": "BBeMFcEgVXLIOsVfOxMcuJIGDxZdPGCJ",
+      "scope": "openid profile email offline_access",
+      "sid": "dd92b753-6919-4c33-a256-88d4b553f43a",
+      "iss": "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth",
+      "iat": 1796313013,
+      "exp": 1796316613,
+      "jti": "I7VCqxirSyJiFtLY-wv0rFq0RwmwUxRU"
+    }
+  },
+  "id_token": {
+    "header": {
+      "alg": "EdDSA",
+      "kid": "942f90d4-8afa-4d15-8400-43c7558e7ba6"
+    },
+    "claims": {
+      "auth_time": 1796313013,
+      "acr": "0",
+      "at_hash": "ECtI3mYOm22rG8P6KMH79NlOw6bgWI3yEdGgEyAPlkw",
+      "iss": "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth",
+      "sub": "76a22d2d-3dc3-4678-87d8-c2fbbbcd723d",
+      "aud": "BBeMFcEgVXLIOsVfOxMcuJIGDxZdPGCJ",
+      "iat": 1796313013,
+      "exp": 1796349013
+    }
+  },
+  "refresh_post": {
+    "status": 400,
+    "error": {
+      "error_description": "client registered for client_secret_basic cannot use client_secret_post",
+      "error": "invalid_client"
+    }
+  },
+  "refresh": {
+    "status": 200,
+    "keys": [
+      "access_token",
+      "expires_at",
+      "expires_in",
+      "id_token",
+      "refresh_token",
+      "scope",
+      "token_type"
+    ],
+    "token_type": "Bearer",
+    "expires_in": 3600,
+    "scope": "openid profile email offline_access",
+    "aud": [
+      "https://spike.example.com",
+      "https://spike-2.example.com",
+      "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth/oauth2/userinfo"
+    ]
+  }
+}

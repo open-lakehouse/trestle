@@ -4,11 +4,16 @@ Status: spike for WP2 (open-lakehouse/trestle#272), run on 2026-11-02 against
 `neon` 8.16.0 (Homebrew), in a throwaway project in the open-lakehouse org. It was
 re-captured on 2026-12-01 against `neon` 9.9.2 for #486, which added `neon deploy`, a
 function's env and Neon Auth. The captured output is in
-`crates/stack-runtime/tests/fixtures/neon/9.9.2/`. On 2026-12-03 the function-env
-steps were captured again against `neon` 9.11.2 for #498, into `…/neon/9.11.2/`
-(those files only: the full run stopped later, at `neon-auth domain add`).
+`crates/stack-runtime/tests/fixtures/neon/9.9.2/`. On 2026-12-03 the whole run was
+captured again against `neon` 9.11.2 (#498, then #509), into `…/neon/9.11.2/`, which
+the tests replay. The first 9.11.2 run stopped at `neon-auth domain add`: the
+project still trusted the domain from the 9.9.2 run (see [Neon Auth](#neon-auth)).
+#509 added a stack gateway's OAuth client and a user's authorization code flow
+(`oauth_flow.py`, which records the token responses' fields and the decoded claims,
+never the tokens).
 `scripts/neon-capture/capture.sh <project-id> <org-id>` re-captures it on the
-project's default branch, and puts the branch back as it found it. `scrub.py` strips
+project's default branch. It first removes what an earlier, failed run left behind,
+and at the end puts the branch back as it found it. `scrub.py` strips
 secrets and personal data. The `NeonControl` trait (#274) and its `FakeNeon` are built
 on these fixtures. The tests replay them through a stub `neon`
 (`crates/stack-runtime/tests/neon.rs`).
@@ -169,8 +174,21 @@ status when off, and the lines around a function deploy) as text.
 - **The OAuth server's pages must be on a trusted domain.** `oauth-server update
   --enabled --login-page <url>` fails with `OAUTH_PROVIDER_PAGE_NOT_TRUSTED_ORIGIN`
   until `domain add <origin>` has run.
-- **The OAuth server's settings outlive `neon-auth disable`.** Re-enabled, the
-  branch had the resources set before the disable.
+- **The OAuth server's settings, its trusted domains and its clients outlive
+  `neon-auth disable`.** Re-enabled, the branch had all of them back.
+- **Adding a domain the branch already trusts fails** with a bare `ERROR: request
+  failed`, which doesn't say why. List the domains first and add only the missing
+  ones (as luminescent-lakehouse's `auth-setup` does).
+- **An enabled server whose pages' origin is no longer trusted refuses every
+  change**: `oauth-client list` fails with `OAUTH_PROVIDER_NOT_ENABLED` and
+  `oauth-server update` with `OAUTH_PROVIDER_PAGE_NOT_TRUSTED_ORIGIN`. Switch it off
+  (`update --no-enabled`) before removing the pages' domain.
+- **A stack gateway's origin is a trusted domain like any other**:
+  `https://<env>.localhost:<port>` is accepted, and so is a redirect URI on it
+  (`…/oauth2/callback`). `domain allow-localhost` was on in the project; it covers
+  `http` loopback redirects.
+- **A child branch gets its parent's trusted domains and OAuth clients** (the same
+  client ids), so an environment's per-revision branch needs no setup of its own.
 - `oauth-client create` requires `--redirect-uris` and `--resources` ("Missing
   required argument: resources"), and a list flag with no values is a usage error
   that prints the verb's help. `update`'s lists replace the stored ones and need at
@@ -179,6 +197,25 @@ status when off, and the lines around a function deploy) as text.
   `OAuthClientUpdate` leaves out a field that is `None`.
 - A new branch lists `google` as a sign-in provider of type `shared` (Neon's own
   OAuth app).
+
+### Tokens (#509)
+
+A user signed up by e-mail (not verified) authorized a confidential client with two
+`resource`s through `/oauth2/authorize` (PKCE), and the code was exchanged at
+`/oauth2/token`:
+
+- **A confidential client authenticates with HTTP Basic only.** The `client_secret`
+  in the form body (`client_secret_post`, Envoy's `oauth2` filter's default) is
+  refused: "client registered for client_secret_basic cannot use client_secret_post".
+- `--skip-consent` sends the browser straight back to the redirect URI with the code
+  (and `iss`), without the consent page.
+- **The access token is a JWT for every requested resource**: `typ: at+jwt`, `alg:
+  EdDSA`, a `kid` from the branch's JWKS, `iss` equal to the branch's `base_url`, and
+  `aud` an array of each `resource` plus the issuer's `/oauth2/userinfo`. It lasts an
+  hour (`expires_in: 3600`), and a refresh keeps the audiences.
+- **Its claims identify the user by `sub` only**: `sub`, `aud`, `client_id`, `azp`,
+  `scope`, `sid`, `iss`, `iat`, `exp`, `jti`. No `email` or `name`, even with the
+  `email` and `profile` scopes; the ID token has none either.
 
 ## What a branch supplies to an environment
 
@@ -192,6 +229,7 @@ The planner (#281) reads every Neon coordinate from a variable:
 | `<SLUG>_FUNCTION_URL` | `functions list` on the branch (`invocation_url` of the function with that slug) |
 | `NEON_AI_GATEWAY_BASE_URL` | `neon api /projects/<p>/branches/<b>/ai_gateway` (`base_url`, when `enabled`) |
 | `NEON_AI_GATEWAY_TOKEN` | a credential minted on the branch with scope `ai_gateway:invoke` (its `api_token`, `nt_live_…`, which doesn't expire) |
+| `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL` | `neon-auth status` on the branch (`base_url`, the tokens' issuer, and `jwks_url`), when the plan signs users in with Neon Auth |
 
 `Plan::neon_requirements()` lists the databases, buckets and functions (by
 slug) one plan needs, plus these variables, so binding a branch can check it
@@ -205,6 +243,9 @@ own. A store-backed environment keeps the manifest with each revision
 list as `env render`.
 `ai_gateway` is set when a module requires `NEON_AI_GATEWAY_TOKEN` (MLflow's
 `neon` upstream).
+When the plan reads `NEON_AUTH_BASE_URL` or `NEON_AUTH_JWKS_URL`, binding checks
+that Neon Auth is on and fails with `NeonError::NoNeonAuth` otherwise. It never
+enables or configures Neon Auth: the branch's release deploy does.
 
 The AI Gateway variables come from the branch, not from `neon env pull`, which
 pulls them only for a `neon.ts` that declares `aiGateway`. Enabling the gateway is

@@ -18,8 +18,12 @@ fn non_empty(what: &str, values: &[String]) -> Result<(), NeonError> {
 /// A branch's Neon Auth, as `neon neon-auth status` prints it once it is enabled.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NeonAuth {
-    /// The Auth URL clients sign in at (`https://ep-….neonauth.<region>.aws.neon.tech/neondb/auth`).
+    /// The Auth URL clients sign in at (`https://ep-….neonauth.<region>.aws.neon.tech/neondb/auth`),
+    /// which is also the `iss` of the tokens it issues.
     pub base_url: String,
+    /// The JWKS its tokens verify against (`<base_url>/.well-known/jwks.json`).
+    #[serde(default)]
+    pub jwks_url: String,
 }
 
 /// A branch's Neon Auth OAuth server (`neon-auth config oauth-server get`).

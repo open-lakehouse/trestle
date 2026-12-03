@@ -26,7 +26,7 @@ impl Home {
     /// it, so the real Neon CLI is never called.
     fn write_neon_stub(&self) {
         let fx = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../stack-runtime/tests/fixtures/neon/9.9.2");
+            .join("../stack-runtime/tests/fixtures/neon/9.11.2");
         let branch = |id: &str, name: &str, default: bool| {
             format!(
                 r#"{{"id":"{id}","name":"{name}","parent_id":null,"default":{default},"expires_at":null}}"#

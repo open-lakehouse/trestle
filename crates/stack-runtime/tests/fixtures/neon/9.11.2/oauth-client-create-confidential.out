@@ -1,0 +1,16 @@
+{
+  "client_id": "BBeMFcEgVXLIOsVfOxMcuJIGDxZdPGCJ",
+  "name": "spike-gateway",
+  "type": "confidential",
+  "redirect_uris": [
+    "https://spike.localhost:8443/oauth2/callback"
+  ],
+  "resources": [
+    "https://spike.example.com",
+    "https://spike-2.example.com"
+  ],
+  "skip_consent": true,
+  "disabled": false,
+  "created_at": "2026-12-03T15:50:13Z",
+  "client_secret": "<client-secret-1>"
+}

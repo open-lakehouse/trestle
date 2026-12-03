@@ -17,7 +17,7 @@
         "slug": "spikefn",
         "source": "./spikefn",
         "runtime": "nodejs24",
-        "deploymentId": 6,
+        "deploymentId": 4,
         "envSet": [
           "SPIKE_E"
         ],

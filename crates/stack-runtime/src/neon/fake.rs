@@ -215,6 +215,18 @@ impl FakeNeon {
         }
     }
 
+    /// Disable Neon Auth on the branch `name_or_id`, as `neon neon-auth disable` would.
+    pub fn disable_neon_auth(&self, name_or_id: &str) {
+        if let Some(b) = self
+            .lock()
+            .branches
+            .iter_mut()
+            .find(|b| b.branch.is(name_or_id))
+        {
+            b.auth = None;
+        }
+    }
+
     /// Sign the CLI out (or back in).
     pub fn set_signed_in(&self, signed_in: bool) {
         self.lock().signed_in = signed_in;
@@ -621,6 +633,7 @@ impl NeonControl for FakeNeon {
         self.with_branch(project, branch, |b, _| {
             b.auth.as_ref().map(|a| NeonAuth {
                 base_url: a.base_url.clone(),
+                jwks_url: format!("{}/.well-known/jwks.json", a.base_url),
             })
         })
     }

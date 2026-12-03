@@ -1,0 +1,10 @@
+{
+  "auth_provider": "better_auth",
+  "auth_provider_project_id": "c3c6a0f3-3d55-4b79-822a-252f5709806a",
+  "pub_client_key": "",
+  "secret_server_key": "",
+  "jwks_url": "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth/.well-known/jwks.json",
+  "schema_name": "neon_auth",
+  "table_name": "users_sync",
+  "base_url": "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth"
+}

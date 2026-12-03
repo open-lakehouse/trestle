@@ -1,0 +1,76 @@
+[
+  {
+    "id": "deployfn",
+    "slug": "deployfn",
+    "name": "deploy spike",
+    "invocation_url": "https://br-sweet-heart-bgz9mqr5-deployfn.compute.c-9.eu-central-1.aws.neon.tech/",
+    "current_deployment": {
+      "id": 1,
+      "status": "completed",
+      "memory_mib": 2048,
+      "runtime": "nodejs24",
+      "created_at": "2026-12-03T15:49:26.124994Z",
+      "environment": [
+        "SPIKE_MODE"
+      ],
+      "secrets": [
+        "SPIKE_MODE"
+      ]
+    },
+    "active_deployment": {
+      "id": 1,
+      "status": "completed",
+      "memory_mib": 2048,
+      "runtime": "nodejs24",
+      "created_at": "2026-12-03T15:49:26.124994Z",
+      "environment": [
+        "SPIKE_MODE"
+      ],
+      "secrets": [
+        "SPIKE_MODE"
+      ]
+    },
+    "created_at": "2026-12-03T15:49:26.056936Z"
+  },
+  {
+    "id": "spikefn",
+    "slug": "spikefn",
+    "name": "spikefn",
+    "invocation_url": "https://br-sweet-heart-bgz9mqr5-spikefn.compute.c-9.eu-central-1.aws.neon.tech/",
+    "current_deployment": {
+      "id": 4,
+      "status": "completed",
+      "memory_mib": 2048,
+      "runtime": "nodejs24",
+      "created_at": "2026-12-03T15:49:20.580435Z",
+      "environment": [
+        "SPIKE_A",
+        "SPIKE_B",
+        "SPIKE_E"
+      ],
+      "secrets": [
+        "SPIKE_A",
+        "SPIKE_B",
+        "SPIKE_E"
+      ]
+    },
+    "active_deployment": {
+      "id": 4,
+      "status": "completed",
+      "memory_mib": 2048,
+      "runtime": "nodejs24",
+      "created_at": "2026-12-03T15:49:20.580435Z",
+      "environment": [
+        "SPIKE_A",
+        "SPIKE_B",
+        "SPIKE_E"
+      ],
+      "secrets": [
+        "SPIKE_A",
+        "SPIKE_B",
+        "SPIKE_E"
+      ]
+    },
+    "created_at": "2026-12-03T15:48:48.006550Z"
+  }
+]
