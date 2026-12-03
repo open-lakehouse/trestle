@@ -3348,6 +3348,8 @@ dependencies = [
 name = "olai-stack-topology"
 version = "0.0.30"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
  "jsonschema",
  "minijinja",
  "serde",

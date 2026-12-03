@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:c49f57569e2bd4b491ce66aef9a2d9064e607209dd89dc11bd8c781e6534c13c"
+    "digest": "sha256:073b9e7bc10f782a7e97364957d73035ff3f94f5405cc719160b0dea2f9e73d8"
   },
   "modules": [
     {
@@ -75,7 +75,8 @@
         {
           "feature": "identity",
           "protocols": [
-            "forward-auth"
+            "forward-auth",
+            "oidc-jwt"
           ]
         },
         {
@@ -166,6 +167,27 @@
         {
           "protocol": "forward-auth",
           "endpoint": "http"
+        }
+      ]
+    },
+    {
+      "id": "neon-auth",
+      "model": "neonAuth",
+      "display_name": "Neon Auth",
+      "summary": "Sign-in with a Neon branch's Neon Auth, the identity its functions check; the gateway verifies and forwards its tokens.",
+      "category": "gateway",
+      "provider_of": "auth",
+      "requires": [],
+      "conflicts_with": [],
+      "resource_kinds": [],
+      "resource_nouns": [],
+      "knobs": [],
+      "helpers": [],
+      "hosted": null,
+      "protocols": [
+        {
+          "protocol": "oidc-jwt",
+          "endpoint": ""
         }
       ]
     },

@@ -1109,6 +1109,34 @@ pub struct StackFacts {
     /// How the [`apps`](Self::apps) are deployed: from the asset bundle the environment carries
     /// (see [`databricks_bundle`](crate::databricks_bundle)). `None` without apps.
     pub databricks_bundle: Option<crate::DatabricksBundle>,
+    /// The gateway's OpenID Connect sign-in, when its identity provider speaks
+    /// [`OIDC_JWT`](crate::protocol::OIDC_JWT) (set once the gateway is routed). The gateway
+    /// then forwards each caller's verified token, so a service can pass it on.
+    pub gateway_oidc: Option<GatewayOidc>,
+}
+
+/// The gateway's OpenID Connect sign-in (see [`StackFacts::gateway_oidc`]): what registering the
+/// gateway with its identity provider takes, and what the gateway reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GatewayOidc {
+    /// The identity provider.
+    pub provider: ModuleId,
+    /// The origin browsers reach the gateway at (`https://<env>.localhost:<port>`), which the
+    /// provider must trust.
+    pub origin: String,
+    /// Where the provider sends the browser back to, on the gateway.
+    pub redirect_uri: String,
+    /// The name the gateway's client is registered under: one client per environment.
+    pub client_name: String,
+    /// The audiences tokens carry, which the gateway asks for and checks.
+    pub audiences: Vec<String>,
+    /// The variable the client id is read from, when it is one `${VAR}`.
+    pub client_id_var: Option<String>,
+    /// The variable holding the client's secret, passed to the gateway by name.
+    pub client_secret_var: String,
+    /// The variable holding the key the gateway signs its session cookies with, passed to it by
+    /// name.
+    pub hmac_secret_var: String,
 }
 
 /// A module hosted as a Databricks App (see [`StackFacts::apps`]).
@@ -1377,6 +1405,13 @@ pub trait Module: Send + Sync {
     fn hosted(&self) -> Option<HostedKind> {
         self.provides().hosted
     }
+    /// Whether the module runs nothing on any deploy target: it declares no service and no
+    /// rendering, and only contributes what it [`provides`](Module::provides) (an identity
+    /// provider served from outside the stack, such as an OpenID Connect issuer). Like a hosted
+    /// provider, it needs no [`render_for`](Module::render_for).
+    fn runs_nothing(&self) -> bool {
+        false
+    }
     /// How this module renders on the deploy target `target` (its fragment and mountable
     /// files in that target's format), or `None` if the module can't run on it — the planner
     /// then rejects it with [`PlanError::UnsupportedOnTarget`](crate::PlanError::UnsupportedOnTarget).
@@ -1573,6 +1608,9 @@ impl Module for DataModule {
     }
     fn services(&self, _knobs: &ResolvedKnobs) -> Vec<ServiceSpec> {
         self.service_specs.clone()
+    }
+    fn runs_nothing(&self) -> bool {
+        self.service_specs.is_empty() && self.renders.is_empty() && self.provides.hosted.is_none()
     }
 }
 

@@ -23,6 +23,8 @@ catalog = ["dep:serde_yaml"]
 # Write a `MaterializedOutput` to disk (`MaterializedOutput::write_to`). Off by default so the
 # pure core stays WASM-clean — disk I/O is the only step that isn't.
 std-io = []
+# Tests that run the rendered gateway in Docker (Envoy against an echo upstream).
+emulator-it = []
 
 [dependencies]
 # workspace dependencies (in alphabetical order)
@@ -51,6 +53,9 @@ jsonschema = { version = "0.58.6", default-features = false }
 # Used by the golden-artifact tests to assert the rendered Envoy/compose output is
 # valid YAML and to compare it semantically against the captured trestle fixtures.
 serde_yaml = { workspace = true }
+# Signs the tokens the rendered gateway is checked against (`emulator-it`).
+base64 = { workspace = true }
+ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
 
 # Writes the materialized output to disk, so it needs the `std-io` feature.
 [[example]]

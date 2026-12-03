@@ -1,4 +1,4 @@
-# Environment `neon-hybrid` — gateway http://localhost:9080
+# Environment `neon-hybrid` — gateway https://neon-hybrid.localhost:9080
 
 ## Gateway routes
 
@@ -26,7 +26,6 @@
 | `neon-storage` | `s3` | `object_store` | external `https://br-example-123456.storage.eu-central-1.aws.neon.tech` | s3:443 |
 | `olai-pdp` | `olai-pdp` | `policy` | external `https://br-example-123456-authz.compute.eu-central-1.aws.neon.tech` | http:8080 |
 | `omnigent` | `omnigent` | `agent_platform` | container `omnigent` | ui:8000 |
-| `omnigent` | `omnigent-host` | `agent_platform` | container `omnigent-host` | — |
 | `unity-catalog-rs` | `unitycatalog` | `data_catalog` | external `https://br-example-123456-unitycatalog.compute.eu-central-1.aws.neon.tech` | rest:8080 |
 
 ## Hosted resources

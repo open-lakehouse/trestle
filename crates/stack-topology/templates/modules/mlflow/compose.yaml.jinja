@@ -84,6 +84,11 @@ services:
       # Registering a model version copies its files into UC's storage; the UC store downloads
       # them first through this tracking URI, i.e. from the server itself.
       MLFLOW_TRACKING_URI: http://127.0.0.1:5000{{ env.BASE_PATH }}
+{%- if stack.gateway_oidc and uc in stack.hosted_urls %}
+      # The gateway forwards each caller's verified token, whose audiences include Unity
+      # Catalog's: the registry passes it on, so the function authorizes the caller.
+      TRESTLE_UC_FORWARD_CALLER_TOKEN: "1"
+{%- endif %}
     configs:
       - source: mlflow_uc_registry_module
         target: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry.py

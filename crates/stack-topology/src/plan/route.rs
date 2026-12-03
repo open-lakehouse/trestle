@@ -259,7 +259,45 @@ pub(super) fn route(
     // provider is wired correctly. The routing loop above skips it because the auth endpoint
     // is `Internal` (no route).
     if let Some(provider) = &wired.auth {
-        wire_auth(provider, services_of, catalog, &mut gateway)?;
+        if super::gateway::signs_in_with_oidc(provider, catalog) {
+            super::gateway::wire_jwt(
+                provider,
+                catalog,
+                ctx.secrets.as_ref(),
+                function_audiences(ctx, stack_facts),
+                &mut gateway,
+            )?;
+            let jwt = gateway.jwt.as_ref().expect("wire_jwt sets it");
+            let (origin, _) = facts.origin(&crate::model::placement::Vantage::Host);
+            let origin = origin.trim_end_matches('/').to_string();
+            // The branch's Neon Auth must trust the gateway; the release deploy adds it.
+            if provider.as_str() == super::NEON_AUTH_MODULE
+                && let Some(deploy) = stack_facts.neon_deploy.as_mut()
+                && !deploy.trusted_domains.contains(&origin)
+            {
+                deploy.trusted_domains.push(origin.clone());
+            }
+            stack_facts.gateway_oidc = Some(crate::GatewayOidc {
+                provider: provider.clone(),
+                redirect_uri: format!("{origin}{}", super::gateway::OIDC_CALLBACK_PATH),
+                origin,
+                client_name: format!("trestle-{}", ctx.env_name),
+                audiences: jwt.audiences.clone(),
+                client_id_var: catalog
+                    .get(provider)
+                    .and_then(|m| {
+                        m.provides()
+                            .extras
+                            .get(super::gateway::OIDC_CLIENT_ID_EXTRA)
+                    })
+                    .and_then(|v| crate::address::whole_ref(v))
+                    .map(str::to_string),
+                client_secret_var: jwt.client_secret_var.clone(),
+                hmac_secret_var: jwt.hmac_secret_var.clone(),
+            });
+        } else {
+            wire_auth(provider, services_of, catalog, &mut gateway)?;
+        }
     }
     // Authorization: the policy engine checks every request on the shared listener after
     // forward-auth (the gateway's policy integration requires its identity one).
@@ -435,4 +473,18 @@ fn publish_direct(
         });
         endpoint.host_port = Some(host);
     }
+}
+
+/// The OAuth resources of the functions the environment runs, from its release's manifest
+/// (`oauthResource`): the audiences the gateway's tokens carry, so a service that forwards the
+/// caller's token reaches each function as that caller.
+fn function_audiences(ctx: &PlanCtx, stack_facts: &crate::StackFacts) -> Vec<String> {
+    let Some(manifest) = ctx.release_manifest.as_ref() else {
+        return Vec::new();
+    };
+    stack_facts
+        .functions
+        .values()
+        .filter_map(|f| manifest.functions.get(&f.slug)?.oauth_resource.clone())
+        .collect()
 }

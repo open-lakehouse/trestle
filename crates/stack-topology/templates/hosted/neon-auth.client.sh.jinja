@@ -1,0 +1,62 @@
+{%- set o = stack.gateway_oidc -%}
+{%- if o -%}
+# Needs `jq` and the Neon CLI signed in (`npx neon login`, or NEON_API_KEY), after the release
+# deploy configured the branch's Neon Auth. NEON_PROJECT_ID names the project.
+: "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the Neon project}"
+branch="${NEON_BRANCH:-main}"
+auth() { neonctl neon-auth "$@" --project-id "$NEON_PROJECT_ID" --branch "$branch" --output json; }
+
+# The branch's issuer and JWKS, which the gateway is rendered with. Binding a branch
+# (`trestle up --neon-branch`) supplies that branch's own instead.
+status="$(auth status)"
+if ! jq -e '.base_url' >/dev/null 2>&1 <<<"$status"; then
+  echo "Neon Auth is not enabled on $branch: deploy the release to it first" >&2
+  exit 1
+fi
+save_secret NEON_AUTH_BASE_URL "$(jq -r '.base_url' <<<"$status")"
+save_secret NEON_AUTH_JWKS_URL "$(jq -r '.jwks_url' <<<"$status")"
+
+# The gateway's origin, trusted. Adding a domain the branch already trusts fails.
+origin={{ o.origin | shell }}
+if auth domain list | jq -e --arg d "$origin" 'any(.[]; .domain == $d)' >/dev/null; then
+  echo "Neon Auth trusts $origin"
+else
+  auth domain add "$origin" >/dev/null
+  echo "Neon Auth now trusts $origin"
+fi
+
+# The environment's client, found by name. Its secret is shown only when it is created.
+name={{ o.client_name | shell }}
+redirect={{ o.redirect_uri | shell }}
+resources=({% for a in o.audiences %}{{ a | shell }}{% if not loop.last %} {% endif %}{% endfor %})
+client_id="$(auth oauth-client list \
+  | jq -r --arg n "$name" '[.[] | select(.name == $n)] | first | .client_id // empty')"
+if [ -z "$client_id" ]; then
+  created="$(auth oauth-client create --name "$name" --type confidential --skip-consent \
+    --redirect-uris "$redirect" --resources "${resources[@]}" 2>/dev/null)"
+  client_id="$(jq -r '.client_id' <<<"$created")"
+  echo "created the OAuth client $name ($client_id)"
+{%- if o.client_id_var %}
+  save_secret {{ o.client_id_var | shell }} "$client_id"
+{%- endif %}
+  save_secret {{ o.client_secret_var | shell }} "$(jq -r '.client_secret' <<<"$created")"
+else
+  auth oauth-client update "$client_id" --redirect-uris "$redirect" \
+    --resources "${resources[@]}" >/dev/null
+  echo "the OAuth client $name exists ($client_id): updated its redirect and resources"
+{%- if o.client_id_var %}
+  save_secret {{ o.client_id_var | shell }} "$client_id"
+{%- endif %}
+  secret_var={{ o.client_secret_var | shell }}
+  if [ -z "${!secret_var:-}" ]; then
+    echo "$secret_var is not set, and Neon shows a client's secret only when it is created: delete the client (neonctl neon-auth oauth-client delete $client_id --project-id \"$NEON_PROJECT_ID\" --branch \"$branch\") and run this again" >&2
+    exit 1
+  fi
+fi
+
+# The key the gateway signs its sign-in cookies with: any random string, kept.
+cookie_var={{ o.hmac_secret_var | shell }}
+if [ -z "${!cookie_var:-}" ]; then
+  save_secret "$cookie_var" "$(openssl rand -hex 32)"
+fi
+{%- endif %}

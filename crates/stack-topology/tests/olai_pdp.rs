@@ -11,9 +11,12 @@ use olai_stack_topology::{
 /// Unity Catalog (Rust) with sign-in and `olai-pdp` deciding its policy.
 fn selection() -> Selection {
     let mut selection = Selection::modules(["unity-catalog-rs"]);
-    selection
-        .platform
-        .set(PlatformFeature::Identity, Some(FeatureChoice::Default));
+    // Authelia, not the Neon default (`neon-auth`, which needs the release's audiences): these
+    // are about the decision point's wiring, whoever signs users in.
+    selection.platform.set(
+        PlatformFeature::Identity,
+        Some(FeatureChoice::Provider(ModuleId::from("authelia"))),
+    );
     selection.platform.set(
         PlatformFeature::Policy,
         Some(FeatureChoice::Provider(ModuleId::from("olai-pdp"))),

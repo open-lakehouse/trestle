@@ -152,6 +152,7 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         envoy(),
         egress_gateway(),
         authelia(credentials),
+        neon_auth(),
         postgres(credentials),
         rustfs(credentials),
         azurite(),
@@ -175,7 +176,7 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         opa(),
         // After `opa`, so `policy = true` keeps picking the gateway's engine.
         olai_pdp(),
-    ] as [Arc<dyn Module>; 25])
+    ] as [Arc<dyn Module>; 26])
     .with_default_provider(Role::OBJECT_STORE, "rustfs")
     .with_default_provider(Role::RELATIONAL_DB, "postgres")
     .with_default_provider(Role::EXPERIMENT_TRACKING, "mlflow")
@@ -671,7 +672,10 @@ fn envoy() -> Arc<dyn Module> {
         // The gateway enforces sign-in and policy for everything behind it, and traces every
         // request it forwards.
         integrations: vec![
-            IntegrationSpec::new(PlatformFeature::Identity, &[protocol::FORWARD_AUTH]),
+            IntegrationSpec::new(
+                PlatformFeature::Identity,
+                &[protocol::FORWARD_AUTH, protocol::OIDC_JWT],
+            ),
             IntegrationSpec::new(PlatformFeature::Policy, &[protocol::ENVOY_EXT_AUTHZ_GRPC])
                 .requiring(&[PlatformFeature::Identity]),
             IntegrationSpec::new(PlatformFeature::Observability, &[protocol::OTLP_GRPC]),
@@ -935,6 +939,110 @@ fn authelia(credentials: &LocalCredentials) -> Arc<dyn Module> {
             ],
         )
         .for_compose(),
+    })
+}
+
+/// The variables `neon-auth` reads, which binding a Neon branch supplies (its Neon Auth's URL,
+/// the tokens' issuer, and their JWKS) or the deploy step saves (the gateway's client).
+const NEON_AUTH_BASE_URL_VAR: &str = "NEON_AUTH_BASE_URL";
+const NEON_AUTH_JWKS_URL_VAR: &str = "NEON_AUTH_JWKS_URL";
+const NEON_AUTH_CLIENT_ID_VAR: &str = "NEON_AUTH_CLIENT_ID";
+const NEON_AUTH_CLIENT_SECRET_VAR: &str = "NEON_AUTH_CLIENT_SECRET";
+/// The key the gateway signs its session cookies with.
+const NEON_AUTH_COOKIE_KEY_VAR: &str = "NEON_AUTH_COOKIE_KEY";
+
+/// `neon-auth` — sign-in with a Neon branch's Neon Auth (Managed Better Auth), the identity the
+/// branch's Neon Functions authenticate callers with. It runs nothing in the stack: the gateway
+/// signs browsers in through the branch's OAuth server (authorization code flow, one client per
+/// environment, its redirect on the gateway), verifies every request's JWT against the branch's
+/// JWKS, and forwards the token, so a service behind it calls a function as the same user.
+///
+/// The OAuth server, its sign-in and consent pages and the functions' resources come with the
+/// branch's release deploy (`luminescent deploy`); the module's deploy step registers the
+/// gateway's client. Binding the branch (`trestle up --neon-branch`) supplies its Neon Auth's
+/// URLs. The identity provider of an environment that runs partly on Neon unless another is
+/// chosen.
+fn neon_auth() -> Arc<dyn Module> {
+    use crate::plan::{
+        OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA,
+        OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA,
+        OIDC_TOKEN_ENDPOINT_EXTRA,
+    };
+    let base = format!("${{{NEON_AUTH_BASE_URL_VAR}}}");
+    let mut provides = Provides {
+        // Served by the branch, at the addresses below: no endpoint in the stack.
+        protocols: vec![ProtocolOffer::new(protocol::OIDC_JWT, "")],
+        secrets: vec![
+            DeclaredSecret::required(
+                NEON_AUTH_CLIENT_SECRET_VAR,
+                "The secret of the gateway's Neon Auth OAuth client, which the deploy step \
+                 creates and saves.",
+            ),
+            DeclaredSecret::required(
+                NEON_AUTH_COOKIE_KEY_VAR,
+                "The key the gateway signs its sign-in cookies with. Any random string, \
+                 generated once and kept.",
+            )
+            .minted(),
+        ],
+        deploy: vec![
+            DeployStepSpec::new(
+                "client",
+                DeployPhase::Configure,
+                "Register the gateway with Neon Auth",
+                include_str!("../../templates/hosted/neon-auth.client.md.jinja"),
+            )
+            .with_script(include_str!(
+                "../../templates/hosted/neon-auth.client.sh.jinja"
+            )),
+        ],
+        ..Provides::default()
+    };
+    provides.extras.extend(
+        [
+            (OIDC_ISSUER_EXTRA, base.clone()),
+            (
+                OIDC_JWKS_URI_EXTRA,
+                format!("${{{NEON_AUTH_JWKS_URL_VAR}}}"),
+            ),
+            (
+                OIDC_AUTHORIZATION_ENDPOINT_EXTRA,
+                format!("{base}/oauth2/authorize"),
+            ),
+            (OIDC_TOKEN_ENDPOINT_EXTRA, format!("{base}/oauth2/token")),
+            (
+                OIDC_CLIENT_ID_EXTRA,
+                format!("${{{NEON_AUTH_CLIENT_ID_VAR}}}"),
+            ),
+            (
+                OIDC_CLIENT_SECRET_VAR_EXTRA,
+                NEON_AUTH_CLIENT_SECRET_VAR.to_string(),
+            ),
+            (
+                OIDC_HMAC_SECRET_VAR_EXTRA,
+                NEON_AUTH_COOKIE_KEY_VAR.to_string(),
+            ),
+        ]
+        .map(|(k, v)| (k.to_string(), v)),
+    );
+    Arc::new(DataModule {
+        id: ModuleId::from(crate::plan::NEON_AUTH_MODULE),
+        model: Some("neonAuth".into()),
+        display_name: Some("Neon Auth".into()),
+        summary: Some(
+            "Sign-in with a Neon branch's Neon Auth, the identity its functions check; the \
+             gateway verifies and forwards its tokens."
+                .into(),
+        ),
+        category: Some("gateway".into()),
+        provider_of: Some(Role::AUTH.into()),
+        requires: vec![],
+        conflicts_with: vec![],
+        needs: vec![],
+        service_specs: vec![],
+        provides,
+        knobs: vec![],
+        renders: BTreeMap::new(),
     })
 }
 
@@ -3774,6 +3882,7 @@ mod tests {
             ("rivers", "rivers"),
             ("opa", "openPolicyAgent"),
             ("olai-pdp", "olaiPdp"),
+            ("neon-auth", "neonAuth"),
         ];
         let cat = baseline_catalog();
         let actual: BTreeMap<&str, Option<&str>> = cat

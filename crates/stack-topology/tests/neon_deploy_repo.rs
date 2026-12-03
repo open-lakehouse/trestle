@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use olai_stack_topology::{
     EnvManifest, LuminescentConfig, MaterializedOutput, NEON_DEPLOY_DIR, Plan, PlanError,
-    RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets, baseline_catalog,
+    PlatformFeature, RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets, baseline_catalog,
 };
 
 fn scenario_dir() -> PathBuf {
@@ -30,6 +30,17 @@ fn scenario(with_manifest: bool) -> EnvManifest {
     manifest.context.secrets = Some(secrets);
     if with_manifest {
         manifest.context.release_manifest = Some(release_manifest());
+    } else {
+        // Neon Auth checks the release's audiences: without its manifest, the scenario as it
+        // was before it signed users in (no identity, no policy).
+        manifest
+            .selection
+            .platform
+            .set(PlatformFeature::Identity, None);
+        manifest
+            .selection
+            .platform
+            .set(PlatformFeature::Policy, None);
     }
     manifest
 }

@@ -7,11 +7,19 @@ services:
       - source: envoy_config
         target: /etc/envoy/envoy.yaml
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
-{%- if unresolved_upstreams %}
+{%- if unresolved_upstreams or stack.gateway_oidc %}
     environment:
+{%- endif %}
+{%- if stack.gateway_oidc %}
+      # Its OpenID Connect client's secret and its session cookies' key, passed through by name
+      # from whoever starts the stack (envoy.yaml reads them from the environment).
+      {{ stack.gateway_oidc.client_secret_var }}:
+      {{ stack.gateway_oidc.hmac_secret_var }}:
+{%- endif %}
+{%- if unresolved_upstreams %}
       # Rendered without {{ unresolved_upstreams | join(", ") }}: envoy.yaml names them, and
       # Envoy can't read a variable. Compose stops here until a render with them resolves it.
-      TRESTLE_GATEWAY_RENDERED: "${TRESTLE_GATEWAY_RENDERED:?the gateway was rendered without {{ unresolved_upstreams | join(" and ") }}: set the function URLs in secrets.env, then run trestle env render}"
+      TRESTLE_GATEWAY_RENDERED: "${TRESTLE_GATEWAY_RENDERED:?the gateway was rendered without {{ unresolved_upstreams | join(" and ") }}: set them in secrets.env, then run trestle env render}"
 {%- endif %}
 {%- if admin_port %}
     healthcheck:

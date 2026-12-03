@@ -168,6 +168,10 @@ pub mod protocol {
     /// An HTTP forward-auth check: the gateway asks the provider about each request and
     /// forwards the identity it asserts.
     pub const FORWARD_AUTH: &str = "forward-auth";
+    /// OpenID Connect sign-in with JWT access tokens: the gateway runs the authorization code
+    /// flow against the provider's issuer, verifies each request's bearer against its JWKS,
+    /// and forwards the token, so a service behind it sees the same caller.
+    pub const OIDC_JWT: &str = "oidc-jwt";
     /// Envoy's gRPC external-authorization API (`envoy.service.auth.v3.Authorization`).
     pub const ENVOY_EXT_AUTHZ_GRPC: &str = "envoy-ext-authz-grpc";
     /// olai-auth's policy-decision API (`POST /v1/authorize`).

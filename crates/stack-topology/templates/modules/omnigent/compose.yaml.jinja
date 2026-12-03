@@ -24,7 +24,13 @@ services:
       # Sessions run on this workspace's sandbox host.
       DATABRICKS_HOST:
 {%- endif %}
-{%- if integrations.identity %}
+{%- if integrations.identity and stack.gateway_oidc %}
+      # The gateway verifies every request's token and strips client-supplied identity
+      # headers, so the user id it asserts from the token (`Remote-User`, its `sub`: the
+      # token carries no e-mail) is trusted as the Omnigent user.
+      OMNIGENT_AUTH_PROVIDER: header
+      OMNIGENT_AUTH_HEADER: Remote-User
+{%- elif integrations.identity %}
       # The gateway authenticates every request and strips client-supplied identity headers,
       # so the email it asserts is trusted as the Omnigent user.
       OMNIGENT_AUTH_PROVIDER: header

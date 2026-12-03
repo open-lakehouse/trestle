@@ -143,6 +143,9 @@ pub struct NeonDeploy {
     /// The secrets the plan needs on a function beyond its release's, by slug. The release's
     /// `luminescent secrets check` doesn't know them, so the deploy step names them.
     pub secrets: BTreeMap<String, Vec<String>>,
+    /// Origins each branch's Neon Auth must trust besides the web origin: the stack gateway's,
+    /// when it signs users in with Neon Auth. `luminescent.toml`'s `[auth] trusted_domains`.
+    pub trusted_domains: Vec<String>,
 }
 
 impl NeonDeploy {
@@ -251,6 +254,7 @@ pub(crate) fn resolve(
         dir: NEON_DEPLOY_DIR.to_owned(),
         env: BTreeMap::new(),
         secrets: BTreeMap::new(),
+        trusted_domains: Vec::new(),
     }))
 }
 
@@ -279,6 +283,9 @@ pub struct LuminescentConfig {
     /// `[function.<slug>]`, per function.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub function: BTreeMap<String, LuminescentFunction>,
+    /// `[auth]`.
+    #[serde(default, skip_serializing_if = "LuminescentAuth::is_empty")]
+    pub auth: LuminescentAuth,
     /// `[[branches]]`, first match wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<LuminescentBranch>,
@@ -310,6 +317,22 @@ pub struct LuminescentFunction {
     /// Non-secret env, over the release's.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+}
+
+/// `[auth]` of a [`LuminescentConfig`]: what trestle sets of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LuminescentAuth {
+    /// Trusted domains besides the web origin, which `luminescent auth-setup` adds to each
+    /// branch's Neon Auth.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted_domains: Vec<String>,
+}
+
+impl LuminescentAuth {
+    fn is_empty(&self) -> bool {
+        self.trusted_domains.is_empty()
+    }
 }
 
 /// A `[[branches]]` rule of a [`LuminescentConfig`].
@@ -350,6 +373,9 @@ impl LuminescentConfig {
                 .iter()
                 .map(|(slug, env)| (slug.clone(), LuminescentFunction { env: env.clone() }))
                 .collect(),
+            auth: LuminescentAuth {
+                trusted_domains: deploy.trusted_domains.clone(),
+            },
             branches: vec![
                 LuminescentBranch {
                     pattern: "@default".into(),

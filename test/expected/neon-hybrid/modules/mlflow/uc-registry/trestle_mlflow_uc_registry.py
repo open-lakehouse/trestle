@@ -2,12 +2,43 @@
 
 The server passes its request defaults (an empty filter, an empty ordering) where the store
 expects them unset, and rejects them as unsupported; normalize them back to unset.
+
+With `TRESTLE_UC_FORWARD_CALLER_TOKEN=1` (the gateway verifies each caller's token and forwards
+it), a registry call made while serving a request carries that request's bearer to Unity
+Catalog, so the catalog authorizes the caller, not the server.
 """
 
+import os
+
 from mlflow.store._unity_catalog.registry.uc_oss_rest_store import UnityCatalogOssStore
+from mlflow.utils.rest_utils import MlflowHostCreds
+
+
+def caller_bearer():
+    """The bearer token of the request being served, if any."""
+    try:
+        from flask import has_request_context, request
+    except ImportError:
+        return None
+    if not has_request_context():
+        return None
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
 class UcRegistryStore(UnityCatalogOssStore):
+    def __init__(self, store_uri):
+        super().__init__(store_uri)
+        if os.environ.get("TRESTLE_UC_FORWARD_CALLER_TOKEN") == "1":
+            own = self.get_host_creds
+
+            def get_host_creds():
+                creds = own()
+                token = caller_bearer()
+                return MlflowHostCreds(host=creds.host, token=token) if token else creds
+
+            self.get_host_creds = get_host_creds
+
     def search_registered_models(
         self, filter_string=None, max_results=None, order_by=None, page_token=None
     ):

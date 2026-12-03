@@ -55,6 +55,7 @@ case "$*" in
   "databases create"*) echo '{{}}' ;;
   "credentials create"*) cat "{fx}/credentials-create.json" ;;
   "credentials revoke"*) echo '{{}}' ;;
+  "neon-auth status"*) cat "{fx}/neon-auth-status.json" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 "#,
@@ -96,6 +97,11 @@ esac
             .env("NEON_DATABASE_WAIT", "0")
             // MLflow's key passphrase, which its module requires.
             .env("MLFLOW_CRYPTO_KEK_PASSPHRASE", "state-cli-passphrase")
+            // The Neon Auth client the hybrid environment's gateway signs users in with, and
+            // its cookie key, which `neon-auth` requires.
+            .env("NEON_AUTH_CLIENT_ID", "state-cli-client")
+            .env("NEON_AUTH_CLIENT_SECRET", "state-cli-client-secret")
+            .env("NEON_AUTH_COOKIE_KEY", "state-cli-cookie-key")
             .env_remove("TRESTLE_LOG");
         cmd
     }
@@ -705,6 +711,18 @@ fn a_hybrid_environment_runs_on_a_bound_neon_branch() {
         "https://br-main-unitycatalog.compute.example.neon.tech/api/2.1/unity-catalog"
     );
     assert_eq!(vars["PGHOST"]["provenance"]["name"], "neon");
+    // The gateway signs users in with the branch's Neon Auth, whose issuer the branch supplies.
+    assert_eq!(vars["NEON_AUTH_BASE_URL"]["provenance"]["name"], "neon");
+    assert_eq!(
+        vars["NEON_AUTH_BASE_URL"]["value"],
+        "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth"
+    );
+    assert!(
+        home.neon_calls()
+            .iter()
+            .any(|c| c.starts_with("neon-auth status")),
+        "binding checks the branch's Neon Auth"
+    );
     assert_eq!(vars["NEON_S3_SECRET_ACCESS_KEY"]["secret"], true);
     assert!(!effective.to_string().contains("<s3-secret-access-key-2>"));
     assert!(!effective.to_string().contains("<password-1>"));
