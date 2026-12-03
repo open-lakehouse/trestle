@@ -37,7 +37,7 @@ impl Home {
             branch("br-main", "main", true),
             branch("br-new-1", "demo-dev-r1", false)
         );
-        let functions = r#"[{"slug":"unitycatalog","invocation_url":"https://br-main-unitycatalog.compute.example.neon.tech/"},{"slug":"headwaters","invocation_url":"https://br-main-headwaters.compute.example.neon.tech/"}]"#;
+        let functions = r#"[{"slug":"unitycatalog","invocation_url":"https://br-main-unitycatalog.compute.example.neon.tech/"},{"slug":"headwaters","invocation_url":"https://br-main-headwaters.compute.example.neon.tech/"},{"slug":"authz","invocation_url":"https://br-main-authz.compute.example.neon.tech/"}]"#;
         let script = format!(
             r#"#!/bin/sh
 echo "$*" >> "{log}"
