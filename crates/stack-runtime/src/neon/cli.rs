@@ -773,27 +773,53 @@ impl NeonControl for NeonCli {
         src: &Path,
         env: &[(String, SecretValue)],
     ) -> Result<(), NeonError> {
-        let src = src.to_string_lossy();
-        let pairs: Vec<String> = env
-            .iter()
-            .map(|(k, v)| format!("{k}={}", v.expose()))
-            .collect();
-        let mut args = vec![
+        // Redeployed under the name it has: `neon.ts` must give one.
+        let args = [
             "functions",
-            "deploy",
+            "get",
             slug,
-            "--src",
-            &src,
-            "--no-bundle",
             "--project-id",
             project,
             "--branch",
             branch,
         ];
-        for pair in &pairs {
-            args.extend(["--env", pair]);
-        }
-        self.run(&args).await.map(drop)
+        let function: FunctionDetails = self.json(&args).await?;
+        let name = function.name.unwrap_or_else(|| slug.to_owned());
+        let src = std::path::absolute(src).map_err(|source| NeonError::Io {
+            command: format!("resolving {}", src.display()),
+            source,
+        })?;
+        let dir = tempfile::tempdir().map_err(|source| NeonError::Io {
+            command: "creating a directory for neon.ts".into(),
+            source,
+        })?;
+        let (neon_ts, values) = function_env_config(slug, &name, &src, env);
+        std::fs::write(dir.path().join("neon.ts"), neon_ts).map_err(|source| NeonError::Io {
+            command: "writing neon.ts".into(),
+            source,
+        })?;
+        // The values reach the CLI only through its environment, which other users' processes
+        // can't read (argv they can). `functions deploy` doesn't check a branch's protection
+        // either.
+        let args = [
+            "deploy",
+            "--project-id",
+            project,
+            "--branch",
+            branch,
+            "--no-env-pull",
+            "--update-existing",
+            "--allow-protected",
+        ];
+        self.exec(
+            &args,
+            Exec {
+                dir: Some(dir.path()),
+                env: Some(&values),
+            },
+        )
+        .await
+        .map(drop)
     }
 
     async fn neon_auth(&self, project: &str, branch: &str) -> Result<Option<NeonAuth>, NeonError> {
@@ -940,8 +966,48 @@ fn list_flag<'a>(args: &mut Vec<&'a str>, flag: &'a str, values: &'a [String]) {
 
 /// `functions get <slug> --list-env-variables`: the function itself, with the env names of its
 /// deployments.
+/// The variable of the CLI's process the `n`th value of a function's env is passed in:
+/// one of trestle's, so a value named like one the CLI reads (`NEON_API_KEY`) doesn't change
+/// what the CLI does.
+const FUNCTION_ENV_VAR_PREFIX: &str = "TRESTLE_FUNCTION_ENV_";
+
+/// The `neon.ts` that deploys the function `slug` (named `name`) from the built directory `src`
+/// as it is, with `env`, and the process environment it reads the values from. The file holds
+/// names only: each value is `process.env[…]` of a variable of [`FUNCTION_ENV_VAR_PREFIX`].
+fn function_env_config(
+    slug: &str,
+    name: &str,
+    src: &Path,
+    env: &[(String, SecretValue)],
+) -> (String, BTreeMap<String, String>) {
+    let quote = |s: &str| serde_json::Value::from(s).to_string();
+    let mut values = BTreeMap::new();
+    let mut entries = String::new();
+    for (i, (key, value)) in env.iter().enumerate() {
+        let var = format!("{FUNCTION_ENV_VAR_PREFIX}{i}");
+        entries.push_str(&format!(
+            "        {}: process.env[{}]!,\n",
+            quote(key),
+            quote(&var)
+        ));
+        values.insert(var, value.expose().to_owned());
+    }
+    let ts = format!(
+        "// Written by trestle to set the function's env; it holds no values.\n\
+         export default {{\n  functions: {{\n    {slug}: {{\n      name: {name},\n      \
+         source: {source},\n      bundler: \"none\",\n      env: {{\n{entries}      }},\n    \
+         }},\n  }},\n}};\n",
+        slug = quote(slug),
+        name = quote(name),
+        source = quote(&src.to_string_lossy()),
+    );
+    (ts, values)
+}
+
 #[derive(Deserialize)]
 struct FunctionDetails {
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default)]
     active_deployment: Option<DeploymentEnv>,
     #[serde(default)]

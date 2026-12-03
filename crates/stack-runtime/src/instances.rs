@@ -465,7 +465,9 @@ impl<E: ComposeEngine> Instances<E> {
                 })?;
             catalog = catalog.merge(custom);
         }
-        let mut ctx = revision.manifest().context.clone();
+        // With the release manifest the revision carries, so the functions' env and secrets
+        // are the release's, as `env render` plans them.
+        let mut ctx = revision.plan_ctx();
         ctx.env_name = env_name.to_owned();
         placement.apply(&mut ctx);
         // Credentials go to Compose as process env, never inline in a file.

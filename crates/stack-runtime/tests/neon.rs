@@ -62,7 +62,6 @@ fn stub_neon(dir: &Path, fail_auth: bool) -> (NeonCli, PathBuf) {
   "deploy "*) if [ -f broken ]; then cat "{fx}/deploy-broken.err" >&2; exit 1; fi; printf 'NEON_DEPLOY_VAR=%s\n' "$NEON_DEPLOY_VAR" >> "{log}"; cat "{fx}/deploy.out"; cat "{fx}/deploy.err" >&2 ;;
   "functions get spikefn"*) cat "{fx}/functions-get-env-2.json" ;;
   "functions get"*) cat "{fx}/functions-get-missing.err" >&2; exit 1 ;;
-  "functions deploy"*) cat "{fx}/functions-deploy-env.out" ;;
   "neon-auth status"*--branch\ off*) cat "{fx}/neon-auth-status-off.out" ;;
   "neon-auth status"*) cat "{fx}/neon-auth-status.json" ;;
   "neon-auth enable"*) cat "{fx}/neon-auth-enable.out" ;;
@@ -228,6 +227,122 @@ async fn the_cli_output_parses_for_every_verb() {
         calls.lines().all(|l| l.ends_with("--output json")),
         "{calls}"
     );
+}
+
+/// `set_function_env` (#498): no value reaches the CLI's arguments. A throwaway `neon.ts`
+/// declares the function and reads each value from the CLI's environment, under trestle's own
+/// names; the stub replays CLI 9.11.2's `neon deploy` of such a file.
+#[cfg(unix)]
+#[tokio::test]
+async fn function_env_values_never_reach_the_clis_arguments() {
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/neon/9.11.2");
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("calls.log");
+    let script = dir.path().join("neon");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+echo "argv: $*" >> "{log}"
+env | grep '^TRESTLE_FUNCTION_ENV_' | sort | sed 's/^/env: /' >> "{log}"
+case "$*" in
+  "functions get spikefn"*) cat "{fx}/functions-get-before-env-deploy.json" ;;
+  "functions get"*) echo 'ERROR: function not found' >&2; exit 1 ;;
+  "deploy "*) cp neon.ts "{dir}/neon.ts"; cat "{fx}/deploy-function-env.out"; cat "{fx}/deploy-function-env.err" >&2 ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#,
+            log = log.display(),
+            fx = fx.display(),
+            dir = dir.path().display(),
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let neon = NeonCli::with_program(&script);
+    // `NEON_API_KEY` is also a variable the CLI itself reads.
+    let values = [
+        ("UC_SERVER_KEK", "kek-secret-value"),
+        ("NEON_API_KEY", "napi_secret_value"),
+        ("NOTE", r#"it's "quoted" $HOME"#),
+    ];
+    let env: Vec<(String, SecretValue)> = values
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), SecretValue::new(*v)))
+        .collect();
+    let built = dir.path().join("built");
+    neon.set_function_env("proj", "main", "spikefn", &built, &env)
+        .await
+        .unwrap();
+
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let argv: Vec<&str> = calls
+        .lines()
+        .filter_map(|l| l.strip_prefix("argv: "))
+        .collect();
+    assert_eq!(
+        argv,
+        [
+            "functions get spikefn --project-id proj --branch main --output json",
+            "deploy --project-id proj --branch main --no-env-pull --update-existing \
+             --allow-protected --output json",
+        ]
+    );
+    for (_, value) in values {
+        assert!(
+            argv.iter().all(|a| !a.contains(value)),
+            "{value} in {argv:?}"
+        );
+    }
+    // The values reached the CLI through its environment, under trestle's names only.
+    assert!(
+        calls.contains("env: TRESTLE_FUNCTION_ENV_0=kek-secret-value\n")
+            && calls.contains("env: TRESTLE_FUNCTION_ENV_1=napi_secret_value\n")
+            && calls.contains(r#"env: TRESTLE_FUNCTION_ENV_2=it's "quoted" $HOME"#),
+        "{calls}"
+    );
+    // neon.ts names them and holds no value; it keeps the function's name and its built source.
+    let ts = std::fs::read_to_string(dir.path().join("neon.ts")).unwrap();
+    for (_, value) in values {
+        assert!(!ts.contains(value), "{ts}");
+    }
+    for line in [
+        r#""spikefn": {"#,
+        r#"name: "spikefn","#,
+        r#"bundler: "none","#,
+        r#""UC_SERVER_KEK": process.env["TRESTLE_FUNCTION_ENV_0"]!,"#,
+        r#""NEON_API_KEY": process.env["TRESTLE_FUNCTION_ENV_1"]!,"#,
+    ] {
+        assert!(ts.contains(line), "{line} in {ts}");
+    }
+    assert!(
+        ts.contains(&format!(
+            "source: {},",
+            serde_json::Value::from(built.to_str().unwrap())
+        )),
+        "{ts}"
+    );
+
+    // A function the branch doesn't have: an error, and nothing deployed.
+    let err = neon
+        .set_function_env("proj", "main", "nosuchfn", &built, &env)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, NeonError::Failed { .. }), "{err}");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.starts_with("argv: deploy"))
+            .count(),
+        1
+    );
+    for (_, value) in values {
+        assert!(!err.to_string().contains(value));
+    }
 }
 
 #[cfg(unix)]
@@ -400,8 +515,10 @@ async fn deploy_function_env_and_neon_auth_parse() {
         assert!(deploy.contains(arg), "{arg} in {deploy}");
     }
     assert!(calls.contains("NEON_DEPLOY_VAR=preview/x"), "{calls}");
-    assert!(line("functions deploy").contains("--src /srv/spikefn --no-bundle"));
-    assert!(line("functions deploy").contains("--env SPIKE_A=one"));
+    // The function's env goes through `neon deploy`, never `functions deploy --env`, and its
+    // value is on no command line.
+    assert!(!calls.contains("functions deploy"), "{calls}");
+    assert!(!calls.contains("SPIKE_A=one"), "{calls}");
     assert!(line("neon-auth enable").contains("--database-name neondb"));
     // The pages' origin was trusted first (the CLI refuses it otherwise).
     assert!(line("neon-auth config oauth-server update --enabled").contains(
@@ -887,7 +1004,11 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     let ws = store.create_workspace("demo", false).unwrap();
     let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/neon-hybrid");
     let mut draft: Draft = read_env_dir(&scenario).unwrap();
+    // The release pin stays: the revision carries the release manifest beside it.
+    assert!(draft.release_manifest.is_some());
+    let release = draft.manifest.context.neon_release.take();
     draft.manifest.context = Default::default();
+    draft.manifest.context.neon_release = release;
     // MLflow's AI Gateway calls the branch's.
     draft
         .manifest
@@ -896,9 +1017,9 @@ async fn a_hybrid_instance_runs_on_its_branch() {
         .entry(ModuleId::from("mlflow"))
         .or_default()
         .insert("upstream".into(), "neon".into());
-    let env = store.create_environment(&ws.id, "dev", draft).unwrap();
-    store.commit_draft(&env.id).unwrap();
-    let instance = store.create_instance(&env.id, 1).unwrap().id;
+    let environment = store.create_environment(&ws.id, "dev", draft).unwrap();
+    store.commit_draft(&environment.id).unwrap();
+    let instance = store.create_instance(&environment.id, 1).unwrap().id;
 
     let neon = FakeNeon::new("proj");
     neon.deploy_function("main", "unitycatalog");
@@ -972,6 +1093,14 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     // Nothing of the functions runs locally, and no credential lands in the tree.
     let compose = std::fs::read_to_string(started.dir.join("compose.yaml")).unwrap();
     assert!(!compose.contains("unity-catalog-rs") && !compose.contains("headwaters"));
+    // Planned with the revision's release manifest, as `env render` plans it: the deploy
+    // repository pins the release and runs its functions.
+    let luminescent = std::fs::read_to_string(started.dir.join("neon/luminescent.toml")).unwrap();
+    assert!(
+        luminescent.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#)
+            && luminescent.contains("version = \"0.0.7\""),
+        "{luminescent}"
+    );
     let stored = keychain.0.lock().unwrap().clone();
     let secret = stored
         .iter()
@@ -997,6 +1126,33 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     neon.set_signed_in(false);
     instances.stop(&instance, false).await.unwrap();
     assert!(engine.projects().is_empty());
+    neon.set_signed_in(true);
+
+    // A revision whose release manifest doesn't fit its pin doesn't plan, as `env render`
+    // refuses it.
+    let mut other = store.environment(&environment.id).unwrap().draft;
+    other
+        .manifest
+        .context
+        .neon_release
+        .as_mut()
+        .unwrap()
+        .version = "0.0.8".into();
+    store.update_draft(&environment.id, &other).unwrap();
+    store.commit_draft(&environment.id).unwrap();
+    let mismatched = store.create_instance(&environment.id, 2).unwrap().id;
+    store.set_overrides(&mismatched, &overrides).unwrap();
+    store
+        .set_sources(
+            &mismatched,
+            &[
+                SourceBinding::new(NEON_SOURCE)
+                    .with_config(serde_json::to_value(&binding).unwrap()),
+            ],
+        )
+        .unwrap();
+    let err = instances.effective_env(&mismatched).await.unwrap_err();
+    assert!(err.to_string().contains("pins v0.0.8"), "{err}");
 }
 
 fn walkdir(dir: &Path) -> Vec<PathBuf> {

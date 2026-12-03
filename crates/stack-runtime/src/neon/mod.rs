@@ -440,11 +440,14 @@ pub trait NeonControl: Send + Sync {
         slug: &str,
     ) -> Result<Option<Vec<String>>, NeonError>;
 
-    /// Set env vars (and secrets) on the function `slug` by deploying it again from `src` (a
-    /// built directory, zipped as it is: `functions deploy --no-bundle --env K=V …`). The CLI
-    /// has no verb that sets a function's env alone, and takes the values only as arguments: while
-    /// it runs, they are visible to other processes of the machine (`ps`). Error messages
-    /// redact them.
+    /// Set env vars (and secrets) on the function `slug`, adding to its env, by deploying it
+    /// again from `src` (a built directory, uploaded as it is) under the name it has. The CLI
+    /// has no verb that sets a function's env alone: `functions deploy --env K=V` takes the
+    /// values as arguments, which other processes of the machine can read (`ps`), and the API's
+    /// `POST …/functions/{slug}/deployments` takes only multipart, which `neon api` can't send.
+    /// So `NeonCli` applies a throwaway `neon.ts` declaring just the function (`neon deploy`),
+    /// which reads each value from the CLI's process environment: no value is ever on argv or
+    /// in a file.
     async fn set_function_env(
         &self,
         project: &str,
