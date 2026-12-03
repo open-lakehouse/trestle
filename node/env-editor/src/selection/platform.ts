@@ -56,6 +56,42 @@ export function providersOf(
   return catalog.modules.filter((m) => m.provider_of === FEATURE_ROLE[feature]);
 }
 
+/** The module that signs users in with a Neon branch's Neon Auth. */
+const NEON_AUTH = "neon-auth";
+
+/** Whether a module `selection` lists is hosted by a Neon vendor: configured so
+ *  (`hosted`), or by its own default (`neon-storage`). */
+function onNeon(catalog: CatalogDto, selection: Selection): boolean {
+  const neon = (vendor: string | null | undefined) =>
+    vendor === "neon" || vendor === "neon-function";
+  return (
+    Object.values(selection.hosted ?? {}).some((h) => neon(h.vendor)) ||
+    selection.modules.some((id) =>
+      neon(catalog.modules.find((m) => m.id === id)?.hosted?.default.vendor),
+    )
+  );
+}
+
+/** The provider `feature` gets when it is on by default (`true`) in
+ *  `selection`: the catalog's first, except identity in an environment that
+ *  runs partly on Neon, which gets `neon-auth`. Mirrors `default_provider` in
+ *  crates/stack-topology/src/plan/augment.rs. */
+export function defaultProvider(
+  catalog: CatalogDto,
+  selection: Selection,
+  feature: PlatformFeature,
+): string | undefined {
+  const providers = providersOf(catalog, feature);
+  if (
+    feature === "identity" &&
+    onNeon(catalog, selection) &&
+    providers.some((p) => p.id === NEON_AUTH)
+  ) {
+    return NEON_AUTH;
+  }
+  return providers[0]?.id;
+}
+
 /** The module id filling `feature` in `selection`, if it is on. */
 export function featureProvider(
   catalog: CatalogDto,
@@ -64,7 +100,9 @@ export function featureProvider(
 ): string | undefined {
   const choice = selection.platform?.[feature];
   if (choice === undefined) return undefined;
-  return choice === true ? providersOf(catalog, feature)[0]?.id : choice;
+  return choice === true
+    ? defaultProvider(catalog, selection, feature)
+    : choice;
 }
 
 /** Whether `feature` can be turned on in `selection`: identity and policy need
