@@ -106,11 +106,17 @@ fn the_rendered_luminescent_toml_has_only_schema_1_keys() {
     // And exactly these values: the release, the plan's functions, `init`'s branch policy.
     let config: LuminescentConfig = toml::from_str(rendered).unwrap();
     assert_eq!(config.schema, 1);
-    assert_eq!(config.release.version, "0.0.6");
+    assert_eq!(config.release.version, "0.0.7");
     assert_eq!(config.release.repository, None);
     assert_eq!(
         config.functions.as_deref(),
-        Some(&["headwaters".to_owned(), "unitycatalog".to_owned()][..])
+        Some(
+            &[
+                "headwaters".to_owned(),
+                "authz".to_owned(),
+                "unitycatalog".to_owned()
+            ][..]
+        )
     );
     assert_eq!(
         config.web.origin,
@@ -197,18 +203,29 @@ fn the_functions_env_and_secrets_come_from_the_manifest() {
         ["UC_SERVER_KEK", "AUTHZ_TOKEN_UNITYCATALOG", "NEON_API_KEY"]
     );
     let released = &release_manifest().functions["unitycatalog"];
+    // The policy integration's `AUTHZ_URL` is the release's own `${AUTHZ_FUNCTION_URL}`, so the
+    // plan adds nothing to it.
     assert_eq!(uc.env, released.env);
+    assert_eq!(uc.env["AUTHZ_URL"], "${AUTHZ_FUNCTION_URL}");
     assert!(uc.env["UC_SERVER_CONFIG_YAML"].contains("AUTHZ_URL"));
+    // The decision point too: the release's env replaces trestle's (`PDP_CALLERS`), as for
+    // every released function.
+    let authz = req.functions.iter().find(|f| f.slug == "authz").unwrap();
+    assert_eq!(authz.env, release_manifest().functions["authz"].env);
+    assert_eq!(authz.secrets, ["AUTHZ_TOKEN_UNITYCATALOG"]);
 
-    // Without one, trestle's own configuration, as before.
+    // Without one, trestle's own configuration, with the policy integration's wiring.
     let req = plan(&scenario(false)).neon_requirements();
     let uc = req
         .functions
         .iter()
         .find(|f| f.slug == "unitycatalog")
         .unwrap();
-    assert_eq!(uc.secrets, ["UC_SERVER_KEK"]);
-    assert!(!uc.env["UC_SERVER_CONFIG_YAML"].contains("AUTHZ_URL"));
+    assert_eq!(uc.secrets, ["UC_SERVER_KEK", "AUTHZ_TOKEN_UNITYCATALOG"]);
+    assert_eq!(uc.env["AUTHZ_URL"], "${AUTHZ_FUNCTION_URL}");
+    assert_ne!(uc.env, released.env);
+    let authz = req.functions.iter().find(|f| f.slug == "authz").unwrap();
+    assert_eq!(authz.env["PDP_CALLERS"], "UNITYCATALOG=UnityCatalog");
 }
 
 #[test]
@@ -254,8 +271,8 @@ fn a_manifest_that_doesnt_fit_is_refused() {
 
     // Another release's manifest.
     let mut other = scenario(true);
-    other.context.neon_release.as_mut().unwrap().version = "0.0.7".into();
-    assert!(refused(&other).contains("pins v0.0.7"));
+    other.context.neon_release.as_mut().unwrap().version = "0.0.8".into();
+    assert!(refused(&other).contains("pins v0.0.8"));
 
     // No pin for it.
     let mut unpinned = scenario(true);
@@ -283,6 +300,50 @@ fn a_manifest_that_doesnt_fit_is_refused() {
             .unwrap_err()
             .contains("schema = 2")
     );
+}
+
+#[test]
+fn the_deploy_repo_runs_the_decision_point_unity_catalog_calls() {
+    let out = plan(&scenario(true)).materialize().unwrap();
+    let toml = file(&out, &format!("{NEON_DEPLOY_DIR}/luminescent.toml"));
+    assert!(
+        toml.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#),
+        "{toml}"
+    );
+    // The release's env already reaches `authz`: no `[function.*]` wiring of the plan's own.
+    assert!(!toml.contains("[function."), "{toml}");
+}
+
+#[test]
+fn a_function_the_release_requires_must_run_too() {
+    // A release saying `unitycatalog` needs `authz` (luminescent-lakehouse#304) refuses an
+    // environment without the decision point.
+    let mut manifest = scenario(true);
+    manifest
+        .context
+        .release_manifest
+        .as_mut()
+        .unwrap()
+        .functions
+        .get_mut("unitycatalog")
+        .unwrap()
+        .requires = vec!["authz".into()];
+    assert!(manifest.plan(&baseline_catalog()).is_ok());
+    manifest
+        .selection
+        .hosted
+        .remove(&olai_stack_topology::ModuleId::from("olai-pdp"));
+    manifest
+        .selection
+        .modules
+        .retain(|m| m.as_str() != "olai-pdp");
+    manifest.selection.platform = Default::default();
+    match manifest.plan(&baseline_catalog()) {
+        Err(PlanError::NeonRelease(reason)) => {
+            assert!(reason.contains("`unitycatalog` needs `authz`"), "{reason}")
+        }
+        other => panic!("expected a NeonRelease error, got {:?}", other.map(|_| ())),
+    }
 }
 
 #[test]

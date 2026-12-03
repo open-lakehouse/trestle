@@ -35,7 +35,7 @@ services:
       # starts the stack, never written here; see the README's key passphrase step. Unset,
       # the entrypoint refuses to start (MLflow would fall back to a public default).
       MLFLOW_CRYPTO_KEK_PASSPHRASE:
-      MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*,envoy:10000,mlflow:5000"
+      MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*,neon-hybrid.internal:10000,mlflow:5000,neon-hybrid.localhost,neon-hybrid.localhost:*"
       # Makes the mounted package visible: its entry point registers MLflow's OSS Unity Catalog
       # store for the `uc:` scheme, which the server otherwise doesn't accept.
       PYTHONPATH: /opt/trestle/mlflow-plugins

@@ -668,6 +668,7 @@ fn requirements() -> NeonRequirements {
         buckets: vec!["mlflow".into()],
         functions: vec![
             function("headwaters", "headwaters"),
+            function("olai-pdp", "authz"),
             function("unity-catalog-rs", "unitycatalog"),
         ],
         vars: vec!["NEON_S3_ENDPOINT".into(), "PGHOST".into()],
@@ -700,18 +701,19 @@ async fn bind_to(neon: &FakeNeon, branch: &str, keychain: &Keychain) -> NeonBind
 #[tokio::test]
 async fn binding_checks_functions_and_mints_a_credential_on_the_child() {
     let neon = FakeNeon::new("proj");
-    // Nothing deployed yet: binding fails up front, naming both functions.
+    // Nothing deployed yet: binding fails up front, naming every function.
     let err = bind(&neon, "proj", "main", &requirements(), "c")
         .await
         .unwrap_err();
     let NeonError::MissingFunctions { slugs, .. } = &err else {
         panic!("{err:?}");
     };
-    assert_eq!(slugs, &["headwaters", "unitycatalog"]);
+    assert_eq!(slugs, &["headwaters", "authz", "unitycatalog"]);
     assert!(err.to_string().contains("deploy it on the branch"), "{err}");
 
     neon.deploy_function("main", "unitycatalog");
     neon.deploy_function("main", "headwaters");
+    neon.deploy_function("main", "authz");
     let parent_credential = neon
         .create_credential("proj", "main", "parent")
         .await
@@ -781,6 +783,7 @@ async fn the_overlay_has_postgres_storage_and_function_urls() {
     let neon = FakeNeon::new("proj");
     neon.deploy_function("main", "unitycatalog");
     neon.deploy_function("main", "headwaters");
+    neon.deploy_function("main", "authz");
     let keychain = Keychain::default();
     let binding = bind_to(&neon, "main", &keychain).await;
     let source = NeonBranchSource::new(
@@ -900,6 +903,7 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     let neon = FakeNeon::new("proj");
     neon.deploy_function("main", "unitycatalog");
     neon.deploy_function("main", "headwaters");
+    neon.deploy_function("main", "authz");
     neon.set_ai_gateway("main", true);
     let keychain = Keychain::default();
     let mut binding = bind_to(&neon, "main", &keychain).await;
@@ -1013,6 +1017,7 @@ async fn the_ai_gateway_binds_only_where_enabled_and_is_revoked_with_the_rest() 
     let neon = FakeNeon::new("proj");
     neon.deploy_function("main", "unitycatalog");
     neon.deploy_function("main", "headwaters");
+    neon.deploy_function("main", "authz");
     let keychain = Keychain::default();
     let mut binding = bind_to(&neon, "main", &keychain).await;
     // Trestle never enables it (it needs a paid plan): a disabled gateway is an error.

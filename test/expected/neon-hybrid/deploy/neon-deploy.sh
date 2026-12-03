@@ -23,7 +23,7 @@ save_secret() {
   export "$1=$2"
 }
 
-# Needs `npm`, the `luminescent` CLI of v0.0.6 on PATH, and the Neon CLI signed in
+# Needs `npm`, the `luminescent` CLI of v0.0.7 on PATH, and the Neon CLI signed in
 # (`npx neon login`, or NEON_API_KEY). NEON_PROJECT_ID names the project.
 : "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the Neon project}"
 cd 'neon'

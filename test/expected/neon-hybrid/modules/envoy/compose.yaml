@@ -22,6 +22,37 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
+    depends_on:
+      authelia:
+        condition: service_healthy
+      gateway-certs:
+        condition: service_completed_successfully
     ports:
       - "9080:10000"
       - "9901:9901"
+    volumes:
+      - gateway-certs:/certs:ro
+    networks:
+      default:
+        # In-network clients resolve these hostnames to the gateway: emulated public hosts,
+        # whose TLS it terminates with a local CA, and under forward-auth the dotted alias
+        # in-network callers address the shared listener by. Compose DNS has no wildcards:
+        # each host is listed.
+        aliases:
+          - neon-hybrid.internal
+
+  # One-shot: mints the local CA and the gateway's certificate for its TLS hostnames.
+  gateway-certs:
+    image: eclipse-temurin:25-jdk-noble
+    entrypoint: ["bash", "/certs.sh"]
+    environment:
+      CERT_DIR: /certs
+      CERT_HOSTS: "neon-hybrid.localhost"
+    configs:
+      - source: gateway_certs_script
+        target: /certs.sh
+    volumes:
+      - gateway-certs:/certs
+
+volumes:
+  gateway-certs:

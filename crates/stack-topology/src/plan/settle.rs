@@ -12,7 +12,8 @@ use super::demands::{
     resolve_with_demands,
 };
 use super::hosted::{
-    HostedConnection, HostedProvider, HostedProviders, ResolveHostedError, resolve_hosted,
+    HostedConnection, HostedProvider, HostedProviders, HostedResource, ResolveHostedError,
+    resolve_hosted,
 };
 use super::integrations::{Integration, IntegrationState, resolve_endpoints, resolve_integrations};
 use super::knobs::resolve_module_knobs;
@@ -340,7 +341,17 @@ pub(super) fn settle(
             continue;
         };
         if let Some(var) = &spec.function_env {
-            function.env.insert(var.clone(), endpoint.clone());
+            // A function on the branch is reached at the URL the branch binds
+            // (`${AUTHZ_FUNCTION_URL}`), as the release writes it, not at this plan's resolved
+            // one: the deploy repository serves every branch.
+            let endpoint = match hosted.resources.get(&integration.provider) {
+                Some(HostedResource {
+                    connection: HostedConnection::Function { url: Some(url) },
+                    ..
+                }) => url.clone(),
+                _ => endpoint.clone(),
+            };
+            function.env.insert(var.clone(), endpoint);
         }
         for secret in spec.function_secrets {
             if !function.secrets.contains(&secret) {

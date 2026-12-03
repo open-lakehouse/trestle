@@ -7,8 +7,24 @@ static_resources:
     - name: gateway
       address:
         socket_address: { address: 0.0.0.0, port_value: 10000 }
+      # Under forward-auth a gated listener speaks both HTTPS (host-side callers, on the
+      # `*.localhost` origin the auth provider issues sessions for) and plain HTTP (in-network
+      # callers, on the dotted network alias). The TLS inspector picks the filter chain.
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
       filter_chains:
-        - filters:
+        - filter_chain_match: { transport_protocol: tls }
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_certificates:
+                  - certificate_chain: { filename: /certs/leaf.pem }
+                    private_key: { filename: /certs/leaf-key.pem }
+          filters: &shared_filters
             - name: envoy.filters.network.http_connection_manager
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
@@ -33,6 +49,16 @@ static_resources:
                     - name: all
                       domains: ["*"]
                       routes:
+                        # The auth provider's own login portal: routed to its cluster with
+                        # ext_authz DISABLED on this route, so the deny-redirect a logged-out
+                        # browser follows can actually reach the login page (gating it would loop).
+                        - match: { prefix: "/authelia" }
+                          route:
+                            cluster: authelia
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
                         - match: { prefix: "/api/2.1/unity-catalog" }
                           route:
                             cluster: unitycatalog
@@ -107,10 +133,78 @@ static_resources:
                           route:
                             cluster: mlflow
                 http_filters:
+                  # Anti-spoofing: strip any client-supplied identity headers on ingress, before
+                  # any check runs, so they can only ever come from the auth provider. (A route's
+                  # `request_headers_to_remove` would run at forward time and strip the
+                  # provider's asserted identity too.)
+                  - name: envoy.filters.http.header_mutation
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                      mutations:
+                        request_mutations:
+                          - remove: "Remote-User"
+                          - remove: "Remote-Email"
+                          - remove: "Remote-Name"
+                          - remove: "Remote-Groups"
+                  # Forward-auth: every request on this (gated) listener is checked with the
+                  # auth provider first. Both browser sessions (cookie) and API clients
+                  # (Authorization / Proxy-Authorization header) are supported — the provider
+                  # decides which applies. On allow it returns the trusted Remote-* identity
+                  # headers, which are forwarded upstream; on deny it returns a redirect
+                  # (browser → login) or 401 (API).
+                  - name: envoy.filters.http.ext_authz
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      http_service:
+                        server_uri:
+                          uri: authelia:9091
+                          cluster: authelia
+                          timeout: 0.25s
+                        path_prefix: "/authelia/api/authz/ext-authz/"
+                        authorization_request:
+                          allowed_headers:
+                            patterns:
+                              - exact: authorization
+                              - exact: proxy-authorization
+                              - exact: cookie
+                              - exact: accept
+                          headers_to_add:
+                            # Always `https`: the provider only authorizes secure origins, and
+                            # in-network callers reach this listener over plain HTTP.
+                            - { key: X-Forwarded-Proto, value: "https" }
+                            - { key: X-Forwarded-Host, value: "%REQ(:AUTHORITY)%" }
+                        authorization_response:
+                          # Envoy lowercases header names, so match case-insensitively.
+                          allowed_upstream_headers:
+                            patterns:
+                              - { exact: "Remote-User", ignore_case: true }
+                              - { exact: "Remote-Email", ignore_case: true }
+                              - { exact: "Remote-Name", ignore_case: true }
+                              - { exact: "Remote-Groups", ignore_case: true }
+                          allowed_client_headers:
+                            patterns:
+                              - exact: set-cookie
+                              - exact: location
+                      failure_mode_allow: false
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        # Plain HTTP from in-network callers: the same filters, without TLS.
+        - filters: *shared_filters
   clusters:
+    - name: authelia
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: authelia
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: authelia
+                      port_value: 9091
     - name: headwaters
       # Outside the stack, over TLS: verified against the system trust store.
       type: LOGICAL_DNS

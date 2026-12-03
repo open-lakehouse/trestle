@@ -94,6 +94,10 @@ pub struct ManifestFunction {
         skip_serializing_if = "Option::is_none"
     )]
     pub oauth_resource: Option<String>,
+    /// The functions (slugs) it doesn't work without, when the release says
+    /// (luminescent-lakehouse#304). A plan running it must run them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
 }
 
 impl ReleaseManifest {
@@ -174,7 +178,8 @@ impl NeonDeploy {
 
 /// The [`NeonDeploy`] of an environment running the functions `slugs`, from `release` and
 /// `manifest`: `None` without a manifest or a function. An error (as text) when the manifest
-/// isn't `release`'s, there is no release to pin, or it lacks one of `slugs`.
+/// isn't `release`'s, there is no release to pin, it lacks one of `slugs`, or one of `slugs`
+/// [requires](ManifestFunction::requires) a function `slugs` leaves out.
 pub(crate) fn resolve(
     release: Option<&NeonRelease>,
     manifest: Option<&ReleaseManifest>,
@@ -212,6 +217,26 @@ pub(crate) fn resolve(
             release.version(),
             quoted(missing.iter().copied()),
             quoted(manifest.functions.keys().map(String::as_str)),
+        ));
+    }
+    let unmet: Vec<String> = slugs
+        .iter()
+        .filter_map(|slug| {
+            let lacking: Vec<&str> = manifest.functions[slug]
+                .requires
+                .iter()
+                .filter(|r| !slugs.contains(r))
+                .map(String::as_str)
+                .collect();
+            (!lacking.is_empty()).then(|| format!("`{slug}` needs {}", quoted(lacking.into_iter())))
+        })
+        .collect();
+    if !unmet.is_empty() {
+        return Err(format!(
+            "in release v{}, {}, which the environment doesn't run as Neon Functions; add the \
+             modules that provide them",
+            release.version(),
+            unmet.join("; "),
         ));
     }
     Ok(Some(NeonDeploy {
@@ -408,6 +433,37 @@ mod tests {
             err.contains("no function `headwaters`") && err.contains("`authz`, `unitycatalog`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_function_the_release_requires_must_be_planned_too() {
+        let mut released = manifest();
+        released
+            .functions
+            .get_mut("unitycatalog")
+            .unwrap()
+            .requires
+            .push("authz".into());
+        let pin = release("0.0.6");
+        let err = resolve(Some(&pin), Some(&released), &["unitycatalog".to_owned()]).unwrap_err();
+        assert!(
+            err.contains("`unitycatalog` needs `authz`") && err.contains("v0.0.6"),
+            "{err}"
+        );
+        let both = ["authz".to_owned(), "unitycatalog".to_owned()];
+        let deploy = resolve(Some(&pin), Some(&released), &both)
+            .unwrap()
+            .unwrap();
+        assert_eq!(deploy.functions, both);
+        // A manifest without `requires` (every release before luminescent-lakehouse#304) parses
+        // as requiring nothing.
+        let json = r#"{"schema": 1, "version": "0.0.6", "functions": {"unitycatalog": {}}}"#;
+        let old = ReleaseManifest::from_json(json).unwrap();
+        assert!(old.functions["unitycatalog"].requires.is_empty());
+        let json = r#"{"schema": 1, "version": "0.0.6",
+            "functions": {"unitycatalog": {"requires": ["authz"]}}}"#;
+        let new = ReleaseManifest::from_json(json).unwrap();
+        assert_eq!(new.functions["unitycatalog"].requires, ["authz"]);
     }
 
     #[test]

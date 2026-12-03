@@ -3,8 +3,14 @@
 name: neon-hybrid
 
 configs:
+  authelia_config:
+    file: ./modules/authelia/configuration.yml
+  authelia_users:
+    file: ./modules/authelia/users.yml
   envoy_config:
     file: ./modules/envoy/envoy.yaml
+  gateway_certs_script:
+    file: ./modules/envoy/certs.sh
   mlflow_seed_gateway:
     file: ./modules/mlflow/seed_gateway.py
   mlflow_uc_registry_entry_points:
@@ -18,7 +24,17 @@ configs:
   omnigent_databricks_token:
     file: ./modules/omnigent/databricks/databricks_token.py
 
+secrets:
+  authelia_jwt_secret:
+    file: ./modules/authelia/secrets/jwt_secret
+  authelia_session_secret:
+    file: ./modules/authelia/secrets/session_secret
+  authelia_storage_encryption_key:
+    file: ./modules/authelia/secrets/storage_encryption_key
+
 include:
+  - path: ./modules/authelia/compose.yaml
+    project_directory: .
   - path: ./modules/envoy/compose.yaml
     project_directory: .
   - path: ./modules/omnigent/compose.yaml
