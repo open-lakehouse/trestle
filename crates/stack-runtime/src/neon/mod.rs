@@ -53,8 +53,8 @@ pub use cli::{
 #[cfg(feature = "testing")]
 pub use fake::{FakeNeon, NeonCall};
 pub use source::{
-    AI_GATEWAY_BASE_URL_VAR, AI_GATEWAY_TOKEN_VAR, CredentialRef, NEON_SOURCE, NeonBinding,
-    NeonBranchSource, StorageCredentialRef,
+    AI_GATEWAY_BASE_URL_VAR, AI_GATEWAY_TOKEN_VAR, CredentialRef, NEON_AUTH_BASE_URL_VAR,
+    NEON_AUTH_JWKS_URL_VAR, NEON_SOURCE, NeonBinding, NeonBranchSource, StorageCredentialRef,
 };
 pub use state::{
     STATE_DATABASE, StateError, attach, init_state, open_attached, prepare_state_database,
@@ -144,6 +144,12 @@ pub enum NeonError {
          plan), or choose another upstream for the environment's models"
     )]
     NoAiGateway(String),
+    /// The plan signs users in with the branch's Neon Auth, which isn't enabled on it.
+    #[error(
+        "branch `{0}` has no Neon Auth enabled; deploy the environment's Neon release to it \
+         (`luminescent deploy`), or enable it with `neon neon-auth enable`"
+    )]
+    NoNeonAuth(String),
 }
 
 /// A branch of a Neon project.
@@ -612,7 +618,10 @@ pub fn expires_in(ttl: std::time::Duration) -> String {
 ///   lists the ones that aren't);
 /// - the databases and buckets it uses are created where missing;
 /// - when it uses object storage, a credential called `credential_name` is minted on the
-///   branch (returned with the binding: the caller stores the secret, the binding only its id).
+///   branch (returned with the binding: the caller stores the secret, the binding only its id);
+/// - when it signs users in with the branch's Neon Auth (it reads `NEON_AUTH_BASE_URL` or
+///   `NEON_AUTH_JWKS_URL`), Neon Auth must be enabled on the branch ([`NeonError::NoNeonAuth`]).
+///   Binding never enables or configures it: the branch's Neon release deploy does.
 ///
 /// The returned [`NeonBinding`] is the instance's source config.
 pub async fn bind(
@@ -663,6 +672,13 @@ pub async fn bind(
                 .await?,
         );
     }
+    let neon_auth = req
+        .vars
+        .iter()
+        .any(|v| v.starts_with(source::NEON_AUTH_VAR_PREFIX));
+    if neon_auth && neon.neon_auth(project, &branch.id).await?.is_none() {
+        return Err(NeonError::NoNeonAuth(branch.name));
+    }
     let binding = NeonBinding {
         project_id: project.to_owned(),
         branch: branch.id,
@@ -674,6 +690,7 @@ pub async fn bind(
             .collect(),
         storage_credential: None,
         ai_gateway_credential: None,
+        neon_auth,
     };
     Ok((binding, credential))
 }

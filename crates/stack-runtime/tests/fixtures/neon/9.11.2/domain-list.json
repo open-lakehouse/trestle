@@ -1,0 +1,10 @@
+[
+  {
+    "domain": "https://web.example.com",
+    "auth_provider": "better_auth"
+  },
+  {
+    "domain": "https://spike.localhost:8443",
+    "auth_provider": "better_auth"
+  }
+]

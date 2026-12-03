@@ -20,6 +20,12 @@ pub(super) const S3_VAR_PREFIX: &str = "NEON_S3_";
 pub const AI_GATEWAY_BASE_URL_VAR: &str = "NEON_AI_GATEWAY_BASE_URL";
 /// The variable holding a token that may call the branch's AI Gateway.
 pub const AI_GATEWAY_TOKEN_VAR: &str = olai_stack_topology::NEON_AI_GATEWAY_TOKEN_VAR;
+/// What the branch's Neon Auth variables start with.
+pub(super) const NEON_AUTH_VAR_PREFIX: &str = "NEON_AUTH_";
+/// The variable holding the branch's Neon Auth URL, the issuer of its tokens.
+pub const NEON_AUTH_BASE_URL_VAR: &str = "NEON_AUTH_BASE_URL";
+/// The variable holding the JWKS the branch's Neon Auth tokens verify against.
+pub const NEON_AUTH_JWKS_URL_VAR: &str = "NEON_AUTH_JWKS_URL";
 
 /// An instance's binding to a Neon branch: its [`SourceBinding`] config for
 /// [`NEON_SOURCE`], written by [`bind`](super::bind). It holds no secret, only where the
@@ -45,6 +51,10 @@ pub struct NeonBinding {
     /// does (see [`bind_ai_gateway`](super::bind_ai_gateway)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_gateway_credential: Option<CredentialRef>,
+    /// Whether the plan signs users in with the branch's Neon Auth, whose URLs the overlay then
+    /// supplies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neon_auth: bool,
 }
 
 /// A credential as a binding refers to it: its id (for a storage credential, the S3 access key
@@ -73,7 +83,10 @@ pub type StorageCredentialRef = CredentialRef;
 ///   gone from the branch since binding is an error;
 /// - the branch's AI Gateway, when the binding has a credential for it:
 ///   `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN`. A gateway disabled since binding is
-///   an error.
+///   an error;
+/// - the branch's Neon Auth, when the plan signs users in with it: `NEON_AUTH_BASE_URL` (the
+///   issuer) and `NEON_AUTH_JWKS_URL`. Each branch has its own, so they are read from the
+///   branch, never from the release. Neon Auth disabled since binding is an error.
 ///
 /// Neon's credentials don't expire, so the overlay never needs a refresh.
 pub struct NeonBranchSource {
@@ -151,6 +164,24 @@ impl NeonBranchSource {
             overlay
                 .credentials
                 .insert(AI_GATEWAY_TOKEN_VAR.to_owned(), token);
+        }
+
+        if binding.neon_auth {
+            let auth = self
+                .neon
+                .neon_auth(project, branch)
+                .await?
+                .ok_or_else(|| NeonError::NoNeonAuth(binding.branch_name.clone()))?;
+            let base_url = auth.base_url.trim_end_matches('/').to_owned();
+            let jwks_url = if auth.jwks_url.is_empty() {
+                format!("{base_url}/.well-known/jwks.json")
+            } else {
+                auth.jwks_url
+            };
+            overlay.endpoints.extend([
+                (NEON_AUTH_BASE_URL_VAR.to_owned(), base_url),
+                (NEON_AUTH_JWKS_URL_VAR.to_owned(), jwks_url),
+            ]);
         }
 
         if !binding.functions.is_empty() {

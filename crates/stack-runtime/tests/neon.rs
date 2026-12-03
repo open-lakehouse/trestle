@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use olai_stack_runtime::neon::{
     AI_GATEWAY_BASE_URL_VAR, AI_GATEWAY_TOKEN_VAR, CredentialRef, DatabaseProbe, DatabaseWait,
-    DeployOptions, FakeNeon, NEON_SOURCE, NeonBinding, NeonBranchSource, NeonCall, NeonCli,
-    NeonControl, NeonError, NewOAuthClient, OAuthClientUpdate, OAuthServerUpdate,
-    StorageCredentialRef, bind, bind_ai_gateway, create_owned_branch, delete_owned_branch,
-    expires_in, reset_owned_branch, unbind,
+    DeployOptions, FakeNeon, NEON_AUTH_BASE_URL_VAR, NEON_AUTH_JWKS_URL_VAR, NEON_SOURCE,
+    NeonBinding, NeonBranchSource, NeonCall, NeonCli, NeonControl, NeonError, NewOAuthClient,
+    OAuthClientUpdate, OAuthServerUpdate, StorageCredentialRef, bind, bind_ai_gateway,
+    create_owned_branch, delete_owned_branch, expires_in, reset_owned_branch, unbind,
 };
 use olai_stack_runtime::{
     FakeCall, FakeEngine, Instances, Layer, SecretError, SecretProvider, SecretProviders,
@@ -28,7 +28,7 @@ use olai_stack_state::{
 use olai_stack_topology::{FunctionRequirement, ModuleId, NeonRequirements};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/neon/9.9.2")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/neon/9.11.2")
 }
 
 /// A `neon` that answers from the fixtures and logs its arguments to `log`.
@@ -144,14 +144,14 @@ async fn the_cli_output_parses_for_every_verb() {
     )
     .await
     .unwrap();
-    assert_eq!(created.id, "br-muddy-lake-bgw1op2i");
+    assert_eq!(created.id, "br-dawn-queen-bg7rxmov");
     assert!(created.is_owned());
 
     // `--extended` is JSON; the password stays out of Debug.
     let conn = neon.connection(p, "spike-a", None, false).await.unwrap();
     assert_eq!(
         conn.host,
-        "ep-young-tree-bg2j0s2n.c-9.eu-central-1.aws.neon.tech"
+        "ep-shiny-moon-bgo1ho8o.c-9.eu-central-1.aws.neon.tech"
     );
     assert_eq!(conn.role, "neondb_owner");
     assert!(!format!("{conn:?}").contains("<password-1>"));
@@ -405,6 +405,10 @@ async fn deploy_function_env_and_neon_auth_parse() {
         auth.base_url,
         "https://ep-square-cloud-bgwjco55.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth"
     );
+    assert_eq!(
+        auth.jwks_url,
+        format!("{}/.well-known/jwks.json", auth.base_url)
+    );
     neon.enable_neon_auth(p, "main", "neondb").await.unwrap();
     let server = neon.oauth_server(p, "main").await.unwrap();
     assert!(server.enabled);
@@ -431,9 +435,10 @@ async fn deploy_function_env_and_neon_auth_parse() {
     )
     .await
     .unwrap();
+    // A stack gateway's `*.localhost` origin is a trusted domain like any other.
     assert_eq!(
         neon.auth_domains(p, "main").await.unwrap(),
-        ["https://web.example.com"]
+        ["https://web.example.com", "https://spike.localhost:8443"]
     );
     neon.add_auth_domain(p, "main", "https://web.example.com")
         .await
@@ -962,6 +967,107 @@ async fn the_overlay_has_postgres_storage_and_function_urls() {
         .await
         .unwrap_err();
     assert!(err.reason.contains("binding"), "{err}");
+}
+
+/// A plan that signs users in with the branch's Neon Auth (#509) reads its URLs.
+fn neon_auth_requirements() -> NeonRequirements {
+    let mut req = requirements();
+    req.vars.extend([
+        "NEON_AUTH_BASE_URL".to_owned(),
+        "NEON_AUTH_JWKS_URL".to_owned(),
+    ]);
+    req
+}
+
+#[tokio::test]
+async fn binding_a_neon_auth_plan_needs_neon_auth_on_the_branch() {
+    let neon = FakeNeon::new("proj");
+    for slug in ["unitycatalog", "headwaters", "authz"] {
+        neon.deploy_function("main", slug);
+    }
+    // Binding never enables it: that is the release deploy's job.
+    let err = bind(&neon, "proj", "main", &neon_auth_requirements(), "c")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, NeonError::NoNeonAuth(b) if b == "main"),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("luminescent deploy"), "{err}");
+    assert!(
+        !neon
+            .calls()
+            .iter()
+            .any(|c| matches!(c, NeonCall::EnableNeonAuth(..))),
+        "binding enabled Neon Auth"
+    );
+
+    // Without the variables, a plan doesn't ask for it.
+    let (binding, _) = bind(&neon, "proj", "main", &requirements(), "c")
+        .await
+        .unwrap();
+    assert!(!binding.neon_auth);
+    assert!(
+        !serde_json::to_string(&binding)
+            .unwrap()
+            .contains("neon_auth"),
+        "an unset flag stays out of the stored binding"
+    );
+
+    neon.enable_neon_auth("proj", "main", "neondb")
+        .await
+        .unwrap();
+    let (binding, _) = bind(&neon, "proj", "main", &neon_auth_requirements(), "c")
+        .await
+        .unwrap();
+    assert!(binding.neon_auth);
+}
+
+#[tokio::test]
+async fn the_overlay_has_the_branchs_neon_auth() {
+    let neon = FakeNeon::new("proj");
+    for slug in ["unitycatalog", "headwaters", "authz"] {
+        neon.deploy_function("main", slug);
+    }
+    neon.enable_neon_auth("proj", "main", "neondb")
+        .await
+        .unwrap();
+    let auth = neon.neon_auth("proj", "main").await.unwrap().unwrap();
+    let (mut binding, _) = bind(&neon, "proj", "main", &neon_auth_requirements(), "c")
+        .await
+        .unwrap();
+    binding.storage_credential = None;
+    let source = NeonBranchSource::new(Arc::new(neon.clone()), SecretProviders::new());
+    let overlay = source.overlay(&ctx(&binding)).await.unwrap();
+    assert_eq!(overlay.endpoints[NEON_AUTH_BASE_URL_VAR], auth.base_url);
+    assert_eq!(
+        overlay.endpoints[NEON_AUTH_JWKS_URL_VAR],
+        format!("{}/.well-known/jwks.json", auth.base_url)
+    );
+
+    // Each branch has its own Neon Auth: a child's URLs are the child's.
+    let child = create_owned_branch(&neon, "proj", "rev-2", Some("main"), None, None)
+        .await
+        .unwrap();
+    neon.enable_neon_auth("proj", &child.id, "neondb")
+        .await
+        .unwrap();
+    let child_binding = NeonBinding {
+        branch: child.id.clone(),
+        branch_name: child.name.clone(),
+        functions: BTreeMap::new(),
+        ..binding.clone()
+    };
+    let child_overlay = source.overlay(&ctx(&child_binding)).await.unwrap();
+    assert_ne!(
+        child_overlay.endpoints[NEON_AUTH_BASE_URL_VAR],
+        overlay.endpoints[NEON_AUTH_BASE_URL_VAR]
+    );
+
+    // Disabled since binding: an error that says so.
+    neon.disable_neon_auth("main");
+    let err = source.overlay(&ctx(&binding)).await.unwrap_err();
+    assert!(err.reason.contains("no Neon Auth"), "{err}");
 }
 
 #[tokio::test]

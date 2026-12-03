@@ -9,7 +9,8 @@ consistent with each other (a credential's token id in `credentials create` matc
 `credentials list`). What is replaced:
 
 - passwords inside connection URIs and `password` fields
-- `api_token`, `s3_secret_access_key` and every `nak_live_…` credential id
+- `api_token`, `s3_secret_access_key`, OAuth `client_secret`s and every `nak_live_…` credential id
+- any JWT (there should be none: `oauth_flow.py` prints claims, not tokens)
 - the account's login, names, e-mail addresses and avatar URLs
 
 Files are kept byte-for-byte otherwise, including the non-JSON text some `--output json` verbs
@@ -63,13 +64,18 @@ def scrub(text: str, personal: list[str]) -> str:
         lambda m: m.group(1) + placeholder("password", m.group(2)) + m.group(3),
         text,
     )
-    for key in ("password", "api_token", "s3_secret_access_key"):
+    for key in ("password", "api_token", "s3_secret_access_key", "client_secret"):
         text = re.sub(
             rf'("{key}"\s*:\s*")([^"]+)(")',
             lambda m, k=key: m.group(1) + placeholder(k.replace("_", "-"), m.group(2)) + m.group(3),
             text,
         )
     text = re.sub(r"nak_live_[0-9a-f]{32}", lambda m: token(m.group(0)), text)
+    text = re.sub(
+        r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+        lambda m: placeholder("jwt", m.group(0)),
+        text,
+    )
     # The short form of a token id is its first 12 hex digits.
     for raw_id, fake in list(placeholders.items()):
         if raw_id.startswith("nak_live_"):

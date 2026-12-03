@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "login_page": "https://web.example.com/login",
+  "consent_page": "https://web.example.com/consent",
+  "mcp": {
+    "dynamic_registration": false,
+    "client_id_metadata_documents": true
+  },
+  "resources": [
+    {
+      "identifier": "https://spike.example.com"
+    }
+  ]
+}

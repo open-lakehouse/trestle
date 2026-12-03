@@ -1,0 +1,31 @@
+[
+  {
+    "client_id": "LbklrDsLLODSvDEyRyJiionRaXlwAzVZ",
+    "name": "spike",
+    "type": "public",
+    "redirect_uris": [
+      "http://127.0.0.1:8766/callback"
+    ],
+    "resources": [
+      "https://spike.example.com"
+    ],
+    "skip_consent": false,
+    "disabled": false,
+    "created_at": "2026-12-03T15:50:05Z"
+  },
+  {
+    "client_id": "BBeMFcEgVXLIOsVfOxMcuJIGDxZdPGCJ",
+    "name": "spike-gateway",
+    "type": "confidential",
+    "redirect_uris": [
+      "https://spike.localhost:8443/oauth2/callback"
+    ],
+    "resources": [
+      "https://spike-2.example.com",
+      "https://spike.example.com"
+    ],
+    "skip_consent": true,
+    "disabled": false,
+    "created_at": "2026-12-03T15:50:13Z"
+  }
+]

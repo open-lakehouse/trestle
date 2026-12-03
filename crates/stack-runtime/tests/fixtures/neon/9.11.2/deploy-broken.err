@@ -1,0 +1,4 @@
+ERROR: Failed to evaluate /private/var/folders/42/xtnph35n5qv9fxlbp4tcbx2c0000gp/T/tmp.x3YavroCXF/neon.ts.
+Underlying error: ParseError: Unexpected token  
+ /private/var/folders/42/xtnph35n5qv9fxlbp4tcbx2c0000gp/T/tmp.x3YavroCXF/neon.ts:2:0
+This is usually a TypeScript syntax error, a missing dependency, or a runtime exception inside the config file. Run the file directly (e.g. `npx tsx neon.ts`) to reproduce.

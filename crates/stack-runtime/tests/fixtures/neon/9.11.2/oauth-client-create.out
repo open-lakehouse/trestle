@@ -1,0 +1,14 @@
+{
+  "client_id": "LbklrDsLLODSvDEyRyJiionRaXlwAzVZ",
+  "name": "spike",
+  "type": "public",
+  "redirect_uris": [
+    "http://127.0.0.1:8765/callback"
+  ],
+  "resources": [
+    "https://spike.example.com"
+  ],
+  "skip_consent": false,
+  "disabled": false,
+  "created_at": "2026-12-03T15:50:05Z"
+}

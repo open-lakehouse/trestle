@@ -1,0 +1,84 @@
+{
+  "branch": {
+    "id": "br-sweet-heart-bgz9mqr5",
+    "project_id": "cold-pine-31940897",
+    "parent_id": "br-plain-mode-bg33vpwk",
+    "parent_lsn": "0/3425298",
+    "name": "spike-b",
+    "pg_version": 18,
+    "slug": "br-sweet-heart-bgz9mqr5",
+    "project_slug": "cold-pine-31940897",
+    "current_state": "init",
+    "pending_state": "ready",
+    "state_changed_at": "2026-12-03T15:50:15Z",
+    "creation_source": "console",
+    "primary": false,
+    "default": false,
+    "protected": false,
+    "cpu_used_sec": 0,
+    "compute_time_seconds": 0,
+    "active_time_seconds": 0,
+    "written_data_bytes": 0,
+    "data_transfer_bytes": 0,
+    "created_at": "2026-12-03T15:50:15Z",
+    "updated_at": "2026-12-03T15:50:15Z",
+    "ttl_interval_seconds": 10799,
+    "expires_at": "2026-12-03T18:50:14Z",
+    "created_by": {
+      "name": "<personal-5>",
+      "image": "<personal-1>"
+    },
+    "init_source": "parent-data"
+  },
+  "endpoints": [
+    {
+      "host": "ep-holy-thunder-bg3dhz9k.c-9.eu-central-1.aws.neon.tech",
+      "hosts": {
+        "read_write_host": "ep-holy-thunder-bg3dhz9k.c-9.eu-central-1.aws.neon.tech",
+        "read_write_pooled_host": "ep-holy-thunder-bg3dhz9k-pooler.c-9.eu-central-1.aws.neon.tech"
+      },
+      "id": "ep-holy-thunder-bg3dhz9k",
+      "slug": "ep-holy-thunder-bg3dhz9k",
+      "branch_slug": "br-sweet-heart-bgz9mqr5",
+      "project_slug": "cold-pine-31940897",
+      "project_id": "cold-pine-31940897",
+      "branch_id": "br-sweet-heart-bgz9mqr5",
+      "autoscaling_limit_min_cu": 0.25,
+      "autoscaling_limit_max_cu": 8,
+      "region_id": "aws-eu-central-1",
+      "type": "read_write",
+      "current_state": "init",
+      "pending_state": "active",
+      "group": {
+        "size": {
+          "min": 1,
+          "max": 1
+        },
+        "allow_readable_secondaries": false,
+        "computes": [
+          {
+            "binding_id": "vn5",
+            "current_state": "init",
+            "pending_state": "active",
+            "role": "read_write",
+            "compute_host": "ep-holy-thunder-bg3dhz9k-vn5.c-9.eu-central-1.aws.neon.tech",
+            "compute_pooled_host": "ep-holy-thunder-bg3dhz9k-vn5-pooler.c-9.eu-central-1.aws.neon.tech",
+            "created_at": "2026-12-03T15:50:15Z",
+            "updated_at": "2026-12-03T15:50:15Z"
+          }
+        ]
+      },
+      "settings": {},
+      "pooler_enabled": false,
+      "pooler_mode": "transaction",
+      "disabled": false,
+      "passwordless_access": true,
+      "creation_source": "console",
+      "created_at": "2026-12-03T15:50:15Z",
+      "updated_at": "2026-12-03T15:50:15Z",
+      "proxy_host": "c-9.eu-central-1.aws.neon.tech",
+      "suspend_timeout_seconds": 0,
+      "provisioner": "k8s-neonvm"
+    }
+  ]
+}
