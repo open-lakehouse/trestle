@@ -6,7 +6,9 @@
 //!
 //! - [`Workspace`]s: sets of environments sharing a host, with their [`VarSet`]s.
 //! - [`Environment`]s: an editable [`Draft`] (the placement-free `env.toml`, the
-//!   `module.yaml` texts it lists, vars) and a head.
+//!   `module.yaml` texts it lists, vars, and the release manifest its Neon Functions deploy
+//!   from) and a head. Every plan of a revision goes through [`Revision::plan_ctx`], so it
+//!   plans with that release manifest.
 //! - [`Revision`]s: numbered, immutable snapshots of a draft with a digest, the time they
 //!   were committed and an optional message. Nothing in the API changes one, and the
 //!   database refuses an update.

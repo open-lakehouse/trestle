@@ -311,6 +311,44 @@ mod on_postgres {
     }
 
     #[test]
+    fn a_version_1_database_upgrades_on_init_and_keeps_its_revisions() {
+        let Some(h) = Harness::postgres() else { return };
+        let store = h.store();
+        let ws = store.create_workspace("team", false).unwrap();
+        let env = store
+            .create_environment(&ws.id, "dev", draft(&["unity-catalog-oss"]))
+            .unwrap();
+        let r1 = store.commit_draft(&env.id).unwrap();
+        let attachment = store.attachment_id().unwrap().clone();
+        drop(store);
+        // Back to version 1: no release manifests.
+        h.raw(
+            "ALTER TABLE environment DROP COLUMN draft_release_manifest;
+             ALTER TABLE revision DROP COLUMN release_manifest;
+             UPDATE state_meta SET value = 1 WHERE key = 'schema_version'",
+        )
+        .unwrap();
+        let url = h.url().unwrap().to_owned();
+        assert!(matches!(
+            Store::open_attached(&h.path(), &attachment, |_| {
+                Ok::<_, std::convert::Infallible>(url.clone())
+            }),
+            Err(Error::Outdated { found: 1, .. })
+        ));
+
+        Store::init_remote(&url).unwrap();
+        let store = h.store();
+        assert_eq!(store.revision(&env.id, 1).unwrap(), r1);
+        assert_eq!(r1.release_manifest_json(), None);
+        let mut pinned = draft(&["unity-catalog-oss"]);
+        pinned.release_manifest =
+            Some(r#"{"schema": 1, "version": "0.0.7", "functions": {}}"#.into());
+        store.update_draft(&env.id, &pinned).unwrap();
+        let r2 = store.commit_draft(&env.id).unwrap();
+        assert_eq!(r2.release_manifest().unwrap().version, "0.0.7");
+    }
+
+    #[test]
     fn initializing_twice_is_harmless() {
         let Some(h) = Harness::postgres() else { return };
         let store = h.store();

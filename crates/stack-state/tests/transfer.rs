@@ -241,3 +241,40 @@ fn export_revision_writes_one_environment_without_an_instance() {
             .is_err()
     );
 }
+
+#[test]
+fn the_release_manifest_beside_env_toml_round_trips() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    workspace_dir(&src);
+    let release = r#"{"schema": 1, "version": "0.0.7", "functions": {}, "web": {}}"#;
+    std::fs::write(src.join("dev/neon-manifest.json"), release).unwrap();
+    let draft = read_env_dir(&src.join("dev")).unwrap();
+    assert_eq!(draft.release_manifest.as_deref(), Some(release));
+    assert_eq!(
+        read_env_dir(&src.join("prod")).unwrap().release_manifest,
+        None
+    );
+
+    let store = Store::open(&tmp.path().join("state.db")).unwrap();
+    let ws = store.import_workspace(&src).unwrap();
+    let dev = &store.environments(&ws.id).unwrap()[0];
+    assert_eq!(
+        store.revision(&dev.id, 1).unwrap().release_manifest_json(),
+        Some(release)
+    );
+    let out = tmp.path().join("dev");
+    store.export_revision(&dev.id, 1, &out).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(out.join("neon-manifest.json")).unwrap(),
+        release
+    );
+
+    // One that isn't a release manifest is refused, naming the file.
+    std::fs::write(src.join("dev/neon-manifest.json"), r#"{"schema": 2}"#).unwrap();
+    let err = read_env_dir(&src.join("dev")).unwrap_err().to_string();
+    assert!(
+        err.contains("neon-manifest.json") && err.contains("schema = 2"),
+        "{err}"
+    );
+}

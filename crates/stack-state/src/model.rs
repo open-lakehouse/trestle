@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::SystemTime;
 
-use olai_stack_topology::EnvManifest;
+use olai_stack_topology::{Catalog, EnvManifest, Plan, PlanCtx, PlanError, ReleaseManifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -225,9 +225,9 @@ pub struct Workspace {
     pub sources: BTreeMap<String, serde_json::Value>,
 }
 
-/// What an environment's next revision will be: its manifest, the module manifests it lists
-/// and the vars a commit freezes. Editable; [`commit`](crate::Store::commit_draft)ting it makes
-/// a [`Revision`].
+/// What an environment's next revision will be: its manifest, the module manifests it lists,
+/// the vars a commit freezes and the release manifest its Neon Functions deploy from.
+/// Editable; [`commit`](crate::Store::commit_draft)ting it makes a [`Revision`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
     /// The environment manifest. Stored without placement, as `env.toml` is.
@@ -237,17 +237,41 @@ pub struct Draft {
     pub modules: BTreeMap<String, String>,
     /// Vars the revision carries.
     pub vars: VarSet,
+    /// The text of the release's `manifest.json` (`neon-manifest.json` beside `env.toml`)
+    /// when `[context.neon_release]` pins one: what [`plan_ctx`](Self::plan_ctx) plans with.
+    /// Kept as the release wrote it, fields the planner doesn't read included.
+    pub release_manifest: Option<String>,
 }
 
 impl Draft {
-    /// A draft of `manifest` with no module manifests or vars.
+    /// A draft of `manifest` with no module manifests, vars or release manifest.
     pub fn new(manifest: EnvManifest) -> Self {
         Draft {
             manifest,
             modules: BTreeMap::new(),
             vars: VarSet::new(),
+            release_manifest: None,
         }
     }
+
+    /// The [`release_manifest`](Self::release_manifest), parsed; an
+    /// [`Error::ReleaseManifest`](crate::Error::ReleaseManifest) when it isn't one.
+    pub fn parsed_release_manifest(&self) -> crate::Result<Option<ReleaseManifest>> {
+        parse_release_manifest(self.release_manifest.as_deref())
+    }
+
+    /// The manifest's context with the release manifest in it: what every plan of the draft
+    /// plans with.
+    pub fn plan_ctx(&self) -> crate::Result<PlanCtx> {
+        let mut ctx = self.manifest.context.clone();
+        ctx.release_manifest = self.parsed_release_manifest()?;
+        Ok(ctx)
+    }
+}
+
+pub(crate) fn parse_release_manifest(text: Option<&str>) -> crate::Result<Option<ReleaseManifest>> {
+    text.map(|t| ReleaseManifest::from_json(t).map_err(crate::Error::ReleaseManifest))
+        .transpose()
 }
 
 /// An environment of a workspace: its editable draft, the vars all its revisions see, and its
@@ -284,6 +308,8 @@ pub struct Revision {
     pub(crate) manifest_toml: String,
     pub(crate) modules: BTreeMap<String, String>,
     pub(crate) vars: VarSet,
+    pub(crate) release_manifest: Option<ReleaseManifest>,
+    pub(crate) release_manifest_json: Option<String>,
     pub(crate) digest: String,
     pub(crate) message: Option<String>,
     pub(crate) created_at: SystemTime,
@@ -320,7 +346,33 @@ impl Revision {
         &self.vars
     }
 
-    /// The SHA-256 (hex) over the manifest text, the module texts and the vars.
+    /// The release manifest its Neon Functions deploy from, if it has one (see
+    /// [`Draft::release_manifest`]).
+    pub fn release_manifest(&self) -> Option<&ReleaseManifest> {
+        self.release_manifest.as_ref()
+    }
+
+    /// The release manifest as stored (the release's `manifest.json` text).
+    pub fn release_manifest_json(&self) -> Option<&str> {
+        self.release_manifest_json.as_deref()
+    }
+
+    /// The manifest's context with the release manifest in it: what every plan of the
+    /// revision plans with, so `env render`, `up`, the secret and key commands and a running
+    /// instance all plan the same functions' env and secrets.
+    pub fn plan_ctx(&self) -> PlanCtx {
+        let mut ctx = self.manifest.context.clone();
+        ctx.release_manifest = self.release_manifest.clone();
+        ctx
+    }
+
+    /// Plan the revision against `catalog`, with [`plan_ctx`](Self::plan_ctx).
+    pub fn plan(&self, catalog: &Catalog) -> Result<Plan, PlanError> {
+        catalog.plan(&self.manifest.selection, &self.plan_ctx())
+    }
+
+    /// The SHA-256 (hex) over the manifest text, the module texts, the vars and, when it has
+    /// one, the release manifest's text.
     pub fn digest(&self) -> &str {
         &self.digest
     }
@@ -338,21 +390,26 @@ impl Revision {
 }
 
 /// The digest of a revision's content (see [`Revision::digest`]).
+/// Without a release manifest, the digest is what it was before revisions carried one.
 pub(crate) fn digest(
     manifest_toml: &str,
     modules: &BTreeMap<String, String>,
     vars: &VarSet,
+    release_manifest: Option<&str>,
 ) -> Result<String, serde_json::Error> {
     #[derive(Serialize)]
     struct Content<'a> {
         manifest: &'a str,
         modules: &'a BTreeMap<String, String>,
         vars: &'a VarSet,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        release_manifest: Option<&'a str>,
     }
     let bytes = serde_json::to_vec(&Content {
         manifest: manifest_toml,
         modules,
         vars,
+        release_manifest,
     })?;
     Ok(hex::encode(Sha256::digest(bytes)))
 }
