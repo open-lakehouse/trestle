@@ -247,8 +247,14 @@ The modules own their per-place specs, the way they own a per-target
    untested.
 5. **Kubernetes target.** A spike on kind first: values rendering, the kube-context
    binding, and a stack-runtime engine over `helm` and `kubectl`. The
-   reachability table above already covers it.
+   reachability table above already covers it. The kube-context binding goes
+   into the environment host ([environment-host.md](environment-host.md)), not
+   into a front end.
 6. **Terraform** for cloud-hosted resources.
+
+Who runs what this document renders (the environment host, `trestle deploy`,
+and the server and MCP over them), and which repository each part lives in, is
+[environment-host.md](environment-host.md).
 
 ## Open questions
 
