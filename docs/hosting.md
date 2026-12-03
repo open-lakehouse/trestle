@@ -45,7 +45,15 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   pin (`[context.neon_release]`) and that luminescent-lakehouse release's
   `manifest.json` (`PlanCtx::release_manifest`, which the CLI reads from
   `neon-manifest.json` beside `env.toml` and an editor's host passes in the
-  JSON context), the functions' env and secrets come from the manifest, and the
+  JSON context), the functions' env and secrets come from the manifest. A plan
+  whose functions leave out one a released function `requires` (the manifest's
+  per-function `requires`, luminescent-lakehouse#304) fails with
+  `PlanError::NeonRelease`. A function on the same branch is reached at its
+  `${<SLUG>_FUNCTION_URL}`, as the release writes it, so the deploy repository
+  holds no branch's URL. A platform-feature provider listed and hosted as a
+  function (`olai-pdp` as `authz`) stays a module: the functions that call it
+  authenticate with the branch's Neon Auth, so it doesn't make the stack's gateway a
+  policy engine or pull in gateway sign-in. The
   rendered environment and its download bundle get a deploy repository under
   `neon/` (the bundle also carries `neon-manifest.json`):
   `luminescent.toml` (schema 1), `neon.ts`, `package.json`, `.gitignore` and the

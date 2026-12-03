@@ -3,10 +3,10 @@
 # Rendered by `trestle env render` from env.toml's `[context.neon_release]`.
 
 schema = 1
-functions = ["headwaters", "unitycatalog"]
+functions = ["headwaters", "authz", "unitycatalog"]
 
 [release]
-version = "0.0.6"
+version = "0.0.7"
 
 [web]
 origin = "https://luminescent-lakehouse.vercel.app"

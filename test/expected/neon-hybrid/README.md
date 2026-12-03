@@ -16,20 +16,22 @@ flowchart LR
         n2["<b>Headwaters</b><br/>lineage"]:::external
         n3["<b>Hosted Postgres</b><br/>relational db"]:::external
         n5["<b>Neon Object Storage</b><br/>object store"]:::external
-        n7["<b>Unity Catalog (Rust)</b><br/>data catalog"]:::external
+        n7["<b>olai policy decision point</b><br/>policy"]:::external
+        n8["<b>Unity Catalog (Rust)</b><br/>data catalog"]:::external
     end
     n0 -->|":9080"| n1
     n1 -->|"/lineage, /api/v1/lineage"| n2
     n1 -->|"/omnigent"| n4
     n1 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow"| n6
-    n1 -->|"/api/2.1/unity-catalog"| n7
+    n1 -->|"/api/2.1/unity-catalog"| n8
     n4 -->|"PostgreSQL: omnigent · token"| n3
     n6 -->|"PostgreSQL: mlflow · token"| n3
     n6 -->|"S3: mlflow · token"| n5
     n4 -->|"HTTP"| n6
-    n6 -->|"HTTP · token"| n7
+    n6 -->|"HTTP · token"| n8
     n2 -->|"PostgreSQL · native"| n3
     n7 -->|"PostgreSQL · native"| n3
+    n8 -->|"PostgreSQL · native"| n3
     classDef clients fill:#f1f5f9,stroke:#64748b
     classDef gateway fill:#ede9fe,stroke:#7c3aed
     classDef component fill:#eff6ff,stroke:#2563eb
@@ -71,13 +73,13 @@ bash deploy/neon-storage-buckets.sh
 
 ### 4. Deploy the Neon Functions
 
-The environment's Neon Functions (`headwaters`, `unitycatalog`) come from
-luminescent-lakehouse v0.0.6, deployed from the repository in [`neon/`](neon/):
+The environment's Neon Functions (`headwaters`, `authz`, `unitycatalog`) come from
+luminescent-lakehouse v0.0.7, deployed from the repository in [`neon/`](neon/):
 `luminescent.toml` pins the release, `neon.ts` applies it, and
 `.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
 workflow deploys `main` on every push, and any branch by hand; it needs the `NEON_API_KEY`
 secret and the `NEON_PROJECT_ID` variable), or deploy from here with the
-[`luminescent` CLI](https://github.com/open-lakehouse/luminescent-lakehouse/releases/tag/v0.0.6):
+[`luminescent` CLI](https://github.com/open-lakehouse/luminescent-lakehouse/releases/tag/v0.0.7):
 `luminescent deploy <branch>` in `neon/`, which the script runs for `NEON_BRANCH`
 (default `main`). It creates the branch when missing, enables Neon Auth, migrates the
 functions' databases, applies `neon.ts`, configures Neon Auth and checks each function's
@@ -116,7 +118,7 @@ UI and let the next start store them again.
 
 ### 6. Supply the hosted resources' secrets
 
-The hosted resources read `HEADWATERS_FUNCTION_URL`, `NEON_S3_ACCESS_KEY_ID`, `NEON_S3_ENDPOINT`, `NEON_S3_REGION`, `NEON_S3_SECRET_ACCESS_KEY`, `PGHOST`, `PGPASSWORD`, `PGUSER`, `UNITYCATALOG_FUNCTION_URL`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:
+The hosted resources read `AUTHZ_FUNCTION_URL`, `HEADWATERS_FUNCTION_URL`, `NEON_S3_ACCESS_KEY_ID`, `NEON_S3_ENDPOINT`, `NEON_S3_REGION`, `NEON_S3_SECRET_ACCESS_KEY`, `PGHOST`, `PGPASSWORD`, `PGUSER`, `UNITYCATALOG_FUNCTION_URL`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:
 
 ```bash
 trestle env render .

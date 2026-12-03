@@ -638,6 +638,8 @@ export interface ReleaseManifest {
       secrets?: string[];
       database?: string;
       oauthResource?: string;
+      /** Slugs of the functions it doesn't work without. */
+      requires?: string[];
     }
   >;
 }
