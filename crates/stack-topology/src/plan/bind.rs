@@ -385,11 +385,28 @@ pub(super) fn bind(
 /// The variables `gateway`'s clusters stand for, sorted and deduplicated (see
 /// [`ModuleBinding::unresolved_upstreams`]).
 fn unresolved_vars(gateway: &GatewayConfig) -> Vec<String> {
-    let vars: BTreeSet<String> = gateway
+    let mut vars: BTreeSet<String> = gateway
         .clusters
         .iter()
         .filter_map(|c| crate::address::placeholder_var(&c.host))
         .collect();
+    // OpenID Connect sign-in names its issuer, endpoints, client and audiences.
+    if let Some(jwt) = &gateway.jwt {
+        let fields = [
+            &jwt.issuer,
+            &jwt.jwks_uri,
+            &jwt.authorization_endpoint,
+            &jwt.token_endpoint,
+            &jwt.client_id,
+        ];
+        for value in fields.into_iter().chain(&jwt.audiences) {
+            vars.extend(
+                super::hosted::env_refs(value)
+                    .into_iter()
+                    .map(|(_, name)| name.to_string()),
+            );
+        }
+    }
     vars.into_iter().collect()
 }
 

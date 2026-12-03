@@ -31,6 +31,9 @@ struct EnvoyCtx<'a> {
     /// Forward-auth config, present only when gateway sign-in is on. When set,
     /// the listener(s) flagged `ext_authz` (the shared one only) gate every route behind it.
     auth: Option<AuthCtx<'a>>,
+    /// OpenID Connect sign-in, present only when the gateway's identity provider speaks it.
+    /// When set, the listener(s) flagged `jwt` gate every route behind it.
+    jwt: Option<JwtCtx<'a>>,
     /// The TLS listener for emulated public hostnames, when any module declares them.
     tls: Option<TlsCtx<'a>>,
     /// The shared listener's certificate, when forward-auth serves it over HTTPS.
@@ -90,6 +93,31 @@ struct AuthCtx<'a> {
     identity_headers: &'a [String],
 }
 
+/// The OpenID Connect template context (see [`JwtAuthConfig`](crate::JwtAuthConfig)).
+#[derive(Serialize)]
+struct JwtCtx<'a> {
+    issuer: &'a str,
+    jwks_uri: &'a str,
+    jwks_cluster: &'a str,
+    authorization_endpoint: &'a str,
+    token_endpoint: &'a str,
+    token_cluster: &'a str,
+    client_id: &'a str,
+    client_secret_var: &'a str,
+    hmac_secret_var: &'a str,
+    audiences: &'a [String],
+    strip_headers: &'a [String],
+    claim_headers: Vec<ClaimHeaderCtx<'a>>,
+    callback_path: &'static str,
+    signout_path: &'static str,
+}
+
+#[derive(Serialize)]
+struct ClaimHeaderCtx<'a> {
+    header: &'a str,
+    claim: &'a str,
+}
+
 /// One Envoy listener: the port it binds and its route table.
 #[derive(Serialize)]
 struct ListenerCtx<'a> {
@@ -101,6 +129,9 @@ struct ListenerCtx<'a> {
     /// API/UI routes — is gated; dedicated listeners (gatewayed object stores, fixed-path UIs)
     /// are deliberately left open, so resource backends are never behind auth.
     ext_authz: bool,
+    /// Whether this listener gates its routes behind OpenID Connect sign-in (`oauth2` and
+    /// `jwt_authn`), on the same listeners forward-auth would gate.
+    jwt: bool,
 }
 
 #[derive(Serialize)]
@@ -210,6 +241,7 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
             // front resource backends (gatewayed object stores) or UIs with their own login, and
             // stay open unless their endpoint asks for the sign-in.
             ext_authz: (i == 0 || l.gated) && gateway.auth.is_some(),
+            jwt: (i == 0 || l.gated) && gateway.jwt.is_some(),
         })
         .collect();
     if listeners.is_empty() && gateway.tls.is_none() {
@@ -221,6 +253,7 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
             internal_port: 10000,
             routes: Vec::new(),
             ext_authz: gateway.auth.is_some(),
+            jwt: gateway.jwt.is_some(),
         });
     }
 
@@ -246,6 +279,26 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
             path_prefix: &a.path_prefix,
             portal_prefix: &a.portal_prefix,
             identity_headers: &a.identity_headers,
+        }),
+        jwt: gateway.jwt.as_ref().map(|j| JwtCtx {
+            issuer: &j.issuer,
+            jwks_uri: &j.jwks_uri,
+            jwks_cluster: &j.jwks_cluster,
+            authorization_endpoint: &j.authorization_endpoint,
+            token_endpoint: &j.token_endpoint,
+            token_cluster: &j.token_cluster,
+            client_id: &j.client_id,
+            client_secret_var: &j.client_secret_var,
+            hmac_secret_var: &j.hmac_secret_var,
+            audiences: &j.audiences,
+            strip_headers: &j.strip_headers,
+            claim_headers: j
+                .claim_headers
+                .iter()
+                .map(|(header, claim)| ClaimHeaderCtx { header, claim })
+                .collect(),
+            callback_path: crate::OIDC_CALLBACK_PATH,
+            signout_path: crate::OIDC_SIGNOUT_PATH,
         }),
         policy: gateway.policy.as_ref().map(|p| PolicyCtx {
             cluster: &p.cluster,

@@ -32,6 +32,7 @@ flowchart LR
     n2 -->|"PostgreSQL · native"| n3
     n7 -->|"PostgreSQL · native"| n3
     n8 -->|"PostgreSQL · native"| n3
+    n8 -.->|"policy"| n7
     classDef clients fill:#f1f5f9,stroke:#64748b
     classDef gateway fill:#ede9fe,stroke:#7c3aed
     classDef component fill:#eff6ff,stroke:#2563eb
@@ -96,7 +97,46 @@ bash deploy/neon-deploy.sh
 
 ## Configure
 
-### 5. Set the AI Gateway's key passphrase (`mlflow`)
+### 5. Register the gateway with Neon Auth (`neon-auth`)
+
+The gateway signs users in with the Neon branch's Neon Auth, the identity the
+environment's functions check. Its OAuth server, with its sign-in and consent pages and
+the functions' resources, comes with the branch's release deploy. This step registers
+the gateway with it, on `NEON_BRANCH` (default `main`) of `NEON_PROJECT_ID`:
+
+- it trusts the gateway's origin, `https://neon-hybrid.localhost:9080`;
+- it creates the environment's confidential OAuth client, `trestle-neon-hybrid`, which
+  returns browsers to `https://neon-hybrid.localhost:9080/oauth2/callback` and asks for tokens for
+  `https://headwaters.luminescent-lakehouse.dev`, `https://unitycatalog.luminescent-lakehouse.dev`, without a
+  consent page. A second run updates its redirect and resources.
+
+It saves to `secrets.env` the branch's issuer and JWKS (`NEON_AUTH_BASE_URL`,
+`NEON_AUTH_JWKS_URL`), the client's id (`NEON_AUTH_CLIENT_ID`) and secret
+(`NEON_AUTH_CLIENT_SECRET`), and a random key the gateway signs its sign-in cookies with
+(`NEON_AUTH_COOKIE_KEY`). The secret is shown only when the client is created: if it is
+lost, delete the client (`neonctl neon-auth oauth-client delete <id>`) and run the step again.
+The gateway reads the secret and the key from the environment of the process that starts the
+stack, never from a rendered file: export them first (`set -a && . ./secrets.env && set +a`).
+An environment in trestle's state keeps them in its variables instead:
+`trestle var set <target> NEON_AUTH_CLIENT_ID=<id>`, then
+`trestle var set <target> --secret NEON_AUTH_CLIENT_SECRET`, and any random string as
+`NEON_AUTH_COOKIE_KEY` (`openssl rand -hex 32 | trestle var set <target> --secret
+NEON_AUTH_COOKIE_KEY`).
+
+A branch created later from this one gets the same client and trusted domain, so
+`trestle up --neon-branch` needs nothing more: binding the branch supplies its own issuer and
+JWKS (each branch has its own).
+
+The gateway sends a browser without a session to sign in, and refuses an API call without a
+valid token (`401`). An API client sends a Neon Auth access token for one of the audiences
+above as `Authorization: Bearer <token>`; the gateway forwards it, so a service passing it on
+calls a function as the same user.
+
+```bash
+bash deploy/neon-auth-client.sh
+```
+
+### 6. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -116,7 +156,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 6. Supply the hosted resources' secrets
+### 7. Supply the hosted resources' secrets
 
 The hosted resources read `AUTHZ_FUNCTION_URL`, `HEADWATERS_FUNCTION_URL`, `NEON_S3_ACCESS_KEY_ID`, `NEON_S3_ENDPOINT`, `NEON_S3_REGION`, `NEON_S3_SECRET_ACCESS_KEY`, `PGHOST`, `PGPASSWORD`, `PGUSER`, `UNITYCATALOG_FUNCTION_URL`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:
 
@@ -126,7 +166,7 @@ trestle env render .
 
 ## Start
 
-### 7. Start the stack
+### 8. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -134,11 +174,11 @@ Start every service and wait until each one is healthy:
 docker compose up -d --wait
 ```
 
-The gateway then serves the stack at <http://localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.
+The gateway then serves the stack at <https://neon-hybrid.localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.
 
 ## Verify
 
-### 8. Find the AI Gateway's traces (`mlflow`)
+### 9. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named
@@ -149,3 +189,11 @@ tracing on, and turns it back on at each start if it was switched off.
 The server logs `Failed to send trace to MLflow backend: When an mlflow-artifacts URI was
 supplied, …` for each call. That warning is harmless: MLflow has already stored the trace's
 spans in its database and only fails to write an extra copy to artifact storage.
+
+### 10. Trust the gateway's local certificate authority
+
+The gateway serves HTTPS with a certificate from a CA minted for this environment. Copy it out, then add it to your browser or pass it to `curl --cacert`:
+
+```bash
+docker compose cp gateway-certs:/certs/ca.pem .
+```

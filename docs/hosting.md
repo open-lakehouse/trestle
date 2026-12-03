@@ -53,7 +53,9 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   holds no branch's URL. A platform-feature provider listed and hosted as a
   function (`olai-pdp` as `authz`) stays a module: the functions that call it
   authenticate with the branch's Neon Auth, so it doesn't make the stack's gateway a
-  policy engine or pull in gateway sign-in. The
+  policy engine or pull in gateway sign-in. Selecting it as the policy provider
+  (`[selection.platform] policy = "olai-pdp"`) wires the functions to it; the
+  gateway's sign-in is then [Neon Auth](#identity-on-neon). The
   rendered environment and its download bundle get a deploy repository under
   `neon/` (the bundle also carries `neon-manifest.json`):
   `luminescent.toml` (schema 1), `neon.ts`, `package.json`, `.gitignore` and the
@@ -82,9 +84,12 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   `olai-authorize`, as a container or as the function `authz`. With
   `unity-catalog-rs` and `olai-pdp` both functions, the Unity Catalog deployment
   gets `AUTHZ_URL=${AUTHZ_FUNCTION_URL}` and the `AUTHZ_TOKEN_UNITYCATALOG`
-  secret from the integration (`IntegrationSpec::as_function_env`). Unity
-  Catalog's own configuration stays anonymous: switching on its authorizer
-  needs olai-auth sign-in, which trestle doesn't configure yet.
+  secret from the integration (`IntegrationSpec::as_function_env`). The release
+  configures Unity Catalog's authorizer and its olai-auth sign-in (Neon Auth's
+  issuer and JWKS, its own audience); with [Neon Auth](#identity-on-neon) as the
+  stack's identity, a local service's call carries a token it accepts, and the
+  decision point decides on that caller.
+- **Identity on Neon.** See [Identity on Neon](#identity-on-neon).
 - **Rendering.** Compose, the Envoy bootstrap, `LAYOUT.md`, the `README.md`
   deploy steps, and `deploy/*.sh` for hosted Postgres and storage.
 - **Databricks.** A module that declares `Provides::app` (an `AppSpec`: name,
@@ -189,6 +194,62 @@ Two rules carry over from the networks design ([multi-env.md](multi-env.md#netwo
 - The orchestrator's gateway may front a site-placed module (it does for Neon
   Functions). It never makes an orchestrator-internal service reachable from a
   site. Exposing a local service to a site (a tunnel) is out of scope.
+
+### Identity on Neon
+
+An environment that runs partly on Neon signs users in with its branch's Neon
+Auth (`neon-auth`, #509), the identity its functions check. Authelia's identity
+(the `Remote-*` headers its forward-auth asserts) means nothing to a function,
+and nothing on Neon can call back into a local Authelia.
+
+- **Selection.** `[selection.platform] identity = true` picks `neon-auth` when a
+  module is hosted by a Neon vendor (`neon`, `neon-function`), and Authelia
+  otherwise. `identity = "neon-auth"` or `"authelia"` pins it. An environment
+  has one identity provider: listing another one is
+  `PlanError::ConflictingRoleProviders`.
+- **The module.** `neon-auth` runs nothing. It offers `oidc-jwt` and declares, as
+  `oidc_*` extras, the issuer (`${NEON_AUTH_BASE_URL}`), the JWKS
+  (`${NEON_AUTH_JWKS_URL}`), the authorization and token endpoints, the
+  gateway's client id (`${NEON_AUTH_CLIENT_ID}`) and the variables holding its
+  secret and cookie key. The gateway's wiring (`plan/gateway.rs`, `wire_jwt`) is
+  generic OpenID Connect; nothing in it is Neon's.
+- **The gateway.** It strips client-sent identity headers, runs the code flow for
+  browsers (Envoy's `oauth2` filter: PKCE, HTTP Basic client auth, which Neon
+  Auth requires, tokens in signed cookies, forwarded as `Authorization: Bearer`),
+  lets callers that send a bearer through, and verifies every token
+  (`jwt_authn`: signature, `iss`, audience, expiry). It forwards the token, and
+  sets `Remote-User` from its `sub` (Neon Auth's tokens carry no e-mail). No
+  token is a `401` (a browser is sent to sign in), a token for another audience
+  a `403`. The client secret and cookie key reach Envoy from its environment, by
+  name, never in a rendered file.
+- **Audiences.** The gateway asks for, and accepts, the `oauthResource` of each
+  function the environment runs (from the release manifest): one token carries
+  all of them (`aud` is an array), so a service that forwards the caller's token
+  calls any of the functions as that caller. Without a manifest there is no
+  audience, and planning fails.
+- **Local services.** Omnigent and Rivers take the user from `Remote-User`.
+  MLflow's Unity Catalog registry forwards the caller's bearer to the function
+  (`TRESTLE_UC_FORWARD_CALLER_TOKEN`). Policy stays with the functions:
+  `olai-pdp` serves no `ext_authz`, so the gateway has no policy engine, and
+  Unity Catalog asks the decision point about the caller olai-auth built from
+  the forwarded token.
+- **Setup.** The release deploy (`luminescent deploy`) enables Neon Auth and its
+  OAuth server (sign-in and consent pages on the web origin, the functions'
+  resources), and adds the gateway's origin, which trestle renders into
+  `luminescent.toml`'s `[auth] trusted_domains`. The `neon-auth` deploy step
+  (`deploy/neon-auth-client.sh`) registers the environment's confidential
+  client (`trestle-<env>`, its redirect on the gateway, the audiences, no
+  consent page), idempotently, and saves its id and secret, the branch's
+  issuer and JWKS, and a cookie key to `secrets.env`. trestle renders it and
+  never runs it. A child branch inherits the client and the trusted domain;
+  binding it (`trestle up --neon-branch`) supplies its own issuer and JWKS, and
+  fails when it has no Neon Auth.
+- **Checked live** (2026-12-03, a throwaway project): the rendered gateway
+  signed a browser in and forwarded a token whose `sub` it asserted, and
+  olai-auth, configured as Unity Catalog's is, accepted that token (and refused
+  it for another audience). `crates/stack-topology/tests/neon_auth_envoy.rs`
+  (`--features emulator-it`) runs the rendered gateway against forged,
+  expired and foreign tokens.
 
 ### The first case: a policy decision point
 

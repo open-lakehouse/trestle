@@ -11,6 +11,9 @@ version = "0.0.7"
 [web]
 origin = "https://luminescent-lakehouse.vercel.app"
 
+[auth]
+trusted_domains = ["https://neon-hybrid.localhost:9080"]
+
 [[branches]]
 match = "@default"
 protected = true

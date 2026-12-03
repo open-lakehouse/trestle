@@ -297,6 +297,11 @@ pub(super) fn resolve_endpoints(
                     .cloned()
             })
             .ok_or_else(|| misconfigured(format!("it no longer serves {protocol}")))?;
+        // Served outside the stack, at addresses its extras declare (an OpenID Connect
+        // issuer): nothing here to reach.
+        if offer.endpoint.is_empty() {
+            continue;
+        }
         let (service, served) = services
             .get(&integration.provider)
             .into_iter()

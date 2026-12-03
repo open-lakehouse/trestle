@@ -909,6 +909,22 @@ fn azure_blob_endpoint(account: &str) -> String {
     format!("https://{account}.blob.core.windows.net")
 }
 
+/// `s` with every `${VAR}` that `secrets` supplies substituted; the others stay references.
+pub(super) fn resolve_refs(s: &str, secrets: Option<&Secrets>) -> String {
+    let Some(secrets) = secrets else {
+        return s.to_string();
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut rest = 0;
+    for (span, name) in env_refs(s) {
+        out.push_str(&s[rest..span.start]);
+        out.push_str(secrets.get(name).unwrap_or(&s[span.clone()]));
+        rest = span.end;
+    }
+    out.push_str(&s[rest..]);
+    out
+}
+
 /// The `${NAME}` references in `s`: each one's byte span and name. Only the bare `${NAME}` form
 /// counts (an identifier, not starting with a digit).
 pub(super) fn env_refs(s: &str) -> Vec<(std::ops::Range<usize>, &str)> {

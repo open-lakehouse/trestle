@@ -229,6 +229,7 @@ jobs:
           docker pull rustfs/rustfs:1.0.6
           docker pull mcr.microsoft.com/azure-storage/azurite:3.37.0
           docker pull envoyproxy/envoy:v1.40.2
+          docker pull envoyproxy/envoy:v1.40-latest
           docker pull mendhak/http-https-echo:39
       - name: Run emulator tests (olai-storage-credentials)
         run: cargo test --locked -p olai-storage-credentials --features emulator-it --tests
@@ -238,6 +239,9 @@ jobs:
         run: cargo test --locked -p olai-vended-store --features emulator-it,delta-api --tests
       - name: Run emulator tests (olai-credential-vending)
         run: cargo test --locked -p olai-credential-vending --features emulator-it --tests
+      # The stack gateway as an environment renders it (Neon Auth sign-in), at its image.
+      - name: Run Envoy tests (olai-stack-topology)
+        run: cargo test --locked -p olai-stack-topology --features emulator-it --test neon_auth_envoy
       # Envoy at the egress gateway's pinned release against the secret server image,
       # built from this checkout.
       - name: Build the secret server image

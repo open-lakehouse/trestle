@@ -217,6 +217,11 @@ A user signed up by e-mail (not verified) authorized a confidential client with 
   `scope`, `sid`, `iss`, `iat`, `exp`, `jti`. No `email` or `name`, even with the
   `email` and `profile` scopes; the ID token has none either.
 
+These shape the `neon-auth` identity provider, the gateway's sign-in for an
+environment on Neon ([hosting.md](hosting.md#identity-on-neon)): HTTP Basic at the
+token endpoint, every function's resource in one token, and `Remote-User` from
+`sub`.
+
 ## What a branch supplies to an environment
 
 The planner (#281) reads every Neon coordinate from a variable:

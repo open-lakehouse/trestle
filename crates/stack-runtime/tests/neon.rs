@@ -1132,8 +1132,13 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     neon.deploy_function("main", "headwaters");
     neon.deploy_function("main", "authz");
     neon.set_ai_gateway("main", true);
+    // The gateway signs users in with the branch's Neon Auth (#509).
+    neon.enable_neon_auth("proj", "main", "neondb")
+        .await
+        .unwrap();
     let keychain = Keychain::default();
     let mut binding = bind_to(&neon, "main", &keychain).await;
+    binding.neon_auth = true;
     let ai = bind_ai_gateway(&neon, &binding, "trestle-inst-ai-gateway")
         .await
         .unwrap();
@@ -1163,6 +1168,32 @@ async fn a_hybrid_instance_runs_on_its_branch() {
             key: "kek".into(),
         }),
     );
+    // The gateway's Neon Auth client (its deploy step registers it) and its cookie key.
+    overrides.set(
+        "NEON_AUTH_CLIENT_ID",
+        VarValue::Literal("gateway-client".into()),
+    );
+    for (var, key, value) in [
+        (
+            "NEON_AUTH_CLIENT_SECRET",
+            "oidc-secret",
+            "client-secret-from-keychain",
+        ),
+        (
+            "NEON_AUTH_COOKIE_KEY",
+            "oidc-cookie",
+            "cookie-key-from-keychain",
+        ),
+    ] {
+        keychain.0.lock().unwrap().insert(key.into(), value.into());
+        overrides.set(
+            var,
+            VarValue::Secret(SecretRef {
+                provider: "keychain".into(),
+                key: key.into(),
+            }),
+        );
+    }
     store.set_overrides(&instance, &overrides).unwrap();
     store
         .set_sources(
@@ -1194,8 +1225,23 @@ async fn a_hybrid_instance_runs_on_its_branch() {
         vars[AI_GATEWAY_BASE_URL_VAR].value.expose(),
         "https://br-main-api.ai.c-8.eu-central-1.aws.neon.tech"
     );
+    let issuer = neon
+        .neon_auth("proj", "main")
+        .await
+        .unwrap()
+        .unwrap()
+        .base_url;
+    assert_eq!(vars[NEON_AUTH_BASE_URL_VAR].value.expose(), issuer);
+    assert_eq!(
+        vars[NEON_AUTH_BASE_URL_VAR].provenance,
+        Layer::Source(NEON_SOURCE.into())
+    );
 
     let started = instances.start(&instance).await.unwrap();
+    // The gateway verifies the branch's tokens, with the client registered for it.
+    let envoy = std::fs::read_to_string(started.dir.join("modules/envoy/envoy.yaml")).unwrap();
+    assert!(envoy.contains(&format!("issuer: \"{issuer}\"")), "{envoy}");
+    assert!(envoy.contains("client_id: \"gateway-client\""), "{envoy}");
     // Nothing of the functions runs locally, and no credential lands in the tree.
     let compose = std::fs::read_to_string(started.dir.join("compose.yaml")).unwrap();
     assert!(!compose.contains("unity-catalog-rs") && !compose.contains("headwaters"));
@@ -1216,7 +1262,13 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     let token = stored["neon/ai"].clone();
     for entry in walkdir(&started.dir) {
         let text = std::fs::read_to_string(&entry).unwrap_or_default();
-        for value in [&secret, &token, &stored["kek"]] {
+        for value in [
+            &secret,
+            &token,
+            &stored["kek"],
+            &stored["oidc-secret"],
+            &stored["oidc-cookie"],
+        ] {
             assert!(!text.contains(value.as_str()), "{}", entry.display());
         }
         assert!(!text.contains("fake-password"), "{}", entry.display());
@@ -1227,6 +1279,12 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     assert_eq!(env["NEON_S3_SECRET_ACCESS_KEY"], secret);
     assert_eq!(env[AI_GATEWAY_TOKEN_VAR], token);
     assert_eq!(env["MLFLOW_CRYPTO_KEK_PASSPHRASE"], "kek-from-keychain");
+    // The gateway reads its client secret and cookie key from Compose's environment.
+    assert_eq!(
+        env["NEON_AUTH_CLIENT_SECRET"],
+        "client-secret-from-keychain"
+    );
+    assert_eq!(env["NEON_AUTH_COOKIE_KEY"], "cookie-key-from-keychain");
 
     // Neon down (signed out): the instance still stops.
     neon.set_signed_in(false);

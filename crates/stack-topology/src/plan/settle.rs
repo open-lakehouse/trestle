@@ -125,7 +125,7 @@ pub(super) fn settle(
     if let Some(module) = graph
         .nodes
         .iter()
-        .find(|m| m.hosted().is_none() && m.render_for(&ctx.target).is_none())
+        .find(|m| m.hosted().is_none() && !m.runs_nothing() && m.render_for(&ctx.target).is_none())
     {
         return Err(PlanError::UnsupportedOnTarget {
             module: module.id().clone(),
@@ -230,6 +230,7 @@ pub(super) fn settle(
             .collect(),
         neon_deploy: None,
         databricks_bundle: None,
+        gateway_oidc: None,
         apps: hosted
             .resources
             .iter()

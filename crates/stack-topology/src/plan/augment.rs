@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::gateway::gateway_provider;
-use super::hosted::HostedConnection;
+use super::hosted::{HostedConnection, HostedVendor};
 use super::{PlanCtx, PlanError, Selection, demands::with_selected_providers};
 use crate::catalog::Catalog;
 use crate::catalog::module::ModuleId;
@@ -75,13 +75,17 @@ pub(super) fn normalize_platform<'a>(
     let modules = std::mem::take(&mut normalized.modules);
     for module in modules {
         match feature_of(&normalized, &module) {
-            Some(feature) => {
-                if normalized.platform.get(feature).is_none() {
-                    normalized
-                        .platform
-                        .set(feature, Some(FeatureChoice::Provider(module)));
-                }
-            }
+            Some(feature) => match normalized.platform.get(feature) {
+                // Listing the provider makes it the feature's, even when the feature is on
+                // by default.
+                None | Some(FeatureChoice::Default) => normalized
+                    .platform
+                    .set(feature, Some(FeatureChoice::Provider(module))),
+                Some(FeatureChoice::Provider(chosen)) if *chosen == module => {}
+                // Another provider of a feature that has one: kept, so `augment` refuses the
+                // two (one provider per role).
+                Some(FeatureChoice::Provider(_)) => normalized.modules.push(module),
+            },
             None => normalized.modules.push(module),
         }
     }
@@ -115,14 +119,11 @@ pub(super) fn platform_providers(
         };
         let candidates = catalog.providers_of(feature.role());
         let provider = match choice {
-            FeatureChoice::Default => {
-                candidates.first().map(|p| (*p).clone()).ok_or_else(|| {
-                    PlanError::UnknownPlatformProvider {
-                        feature,
-                        reason: format!("the catalog has no `{}` provider", feature.role()),
-                    }
-                })?
-            }
+            FeatureChoice::Default => default_provider(feature, &candidates, selection, catalog)
+                .ok_or_else(|| PlanError::UnknownPlatformProvider {
+                    feature,
+                    reason: format!("the catalog has no `{}` provider", feature.role()),
+                })?,
             FeatureChoice::Provider(id) if candidates.contains(&id) => id.clone(),
             FeatureChoice::Provider(id) => {
                 return Err(PlanError::UnknownPlatformProvider {
@@ -134,6 +135,79 @@ pub(super) fn platform_providers(
         providers.insert(feature, provider);
     }
     Ok(providers)
+}
+
+/// The provider a feature that is on by default gets: the catalog's first, except for
+/// identity in an environment that runs partly on Neon (a module hosted by a Neon vendor),
+/// whose functions authenticate callers with the branch's Neon Auth. There the default is
+/// the catalog's `neon-auth`, so the gateway's identity is the functions' too.
+fn default_provider(
+    feature: PlatformFeature,
+    candidates: &[&ModuleId],
+    selection: &Selection,
+    catalog: &Catalog,
+) -> Option<ModuleId> {
+    if feature == PlatformFeature::Identity && on_neon(selection, catalog) {
+        let neon_auth = ModuleId::from(NEON_AUTH_MODULE);
+        if candidates.contains(&&neon_auth) {
+            return Some(neon_auth);
+        }
+    }
+    candidates.first().map(|p| (*p).clone())
+}
+
+/// The module that signs users in with a Neon branch's Neon Auth (see [`default_provider`]).
+pub(crate) const NEON_AUTH_MODULE: &str = "neon-auth";
+
+/// Whether some module `selection` lists is hosted by a Neon vendor: configured so
+/// (`[selection.hosted]`), or by its own default (`neon-storage`).
+fn on_neon(selection: &Selection, catalog: &Catalog) -> bool {
+    selection
+        .hosted
+        .values()
+        .any(|h| h.vendor.is_some_and(HostedVendor::is_neon))
+        || selection.modules.iter().any(|m| {
+            catalog
+                .get(m)
+                .and_then(|m| m.provides().hosted_default.as_ref())
+                .and_then(|h| h.vendor)
+                .is_some_and(HostedVendor::is_neon)
+        })
+}
+
+/// Refuse a module `selection` lists that provides a platform feature another module
+/// provides: an environment has one provider per role (see [`normalize_platform`], which
+/// keeps such a module listed).
+fn check_one_provider_per_feature(
+    selection: &Selection,
+    platform: &BTreeMap<PlatformFeature, ModuleId>,
+    catalog: &Catalog,
+) -> Result<(), PlanError> {
+    for (feature, chosen) in platform {
+        let role = feature.role();
+        let function_hosted = |m: &ModuleId| {
+            selection
+                .hosted
+                .get(m)
+                .is_some_and(|h| matches!(h.connection, HostedConnection::Function { .. }))
+        };
+        let others: Vec<&ModuleId> = selection
+            .modules
+            .iter()
+            .filter(|m| *m != chosen && !function_hosted(m))
+            .filter(|m| catalog.get(m).and_then(|m| m.provider_of()) == Some(role))
+            .collect();
+        if !others.is_empty() {
+            let mut providers: Vec<ModuleId> =
+                others.into_iter().chain([chosen]).cloned().collect();
+            providers.sort();
+            return Err(PlanError::ConflictingRoleProviders {
+                role: role.to_string(),
+                providers,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Run the augment phase (see the [module docs](self)) on a
@@ -161,6 +235,7 @@ pub(super) fn augment<'a>(
             module: module.clone(),
         });
     }
+    check_one_provider_per_feature(selection, &platform, catalog)?;
     if !selection.gateway.enabled {
         require_no_gateway_features(selection, &platform, catalog, ctx)?;
     }

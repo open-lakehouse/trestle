@@ -3,12 +3,24 @@
 # and the default app route (if any) is emitted last.
 
 static_resources:
+{%- if jwt %}
+  # The gateway's OpenID Connect client secret and the key its session cookies are signed
+  # with, read from its environment (passed by name from whoever starts the stack), never
+  # written here.
+  secrets:
+    - name: oidc_client_secret
+      generic_secret:
+        secret: { environment_variable: {{ jwt.client_secret_var }} }
+    - name: oidc_cookie_key
+      generic_secret:
+        secret: { environment_variable: {{ jwt.hmac_secret_var }} }
+{%- endif %}
   listeners:
 {%- for l in listeners %}
     - name: {{ l.name }}
       address:
         socket_address: { address: 0.0.0.0, port_value: {{ l.internal_port }} }
-{%- if l.ext_authz and secure %}
+{%- if (l.ext_authz or l.jwt) and secure %}
       # Under forward-auth a gated listener speaks both HTTPS (host-side callers, on the
       # `*.localhost` origin the auth provider issues sessions for) and plain HTTP (in-network
       # callers, on the dotted network alias). The TLS inspector picks the filter chain.
@@ -201,10 +213,106 @@ static_resources:
                       failure_mode_allow: false
 {%- endif %}
 {%- endif %}
+{%- if l.jwt and jwt is not none %}
+                  # Anti-spoofing: strip any client-supplied identity headers on ingress, so they
+                  # can only come from a token the gateway verified.
+                  - name: envoy.filters.http.header_mutation
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                      mutations:
+                        request_mutations:
+{%- for h in jwt.strip_headers %}
+                          - remove: "{{ h }}"
+{%- endfor %}
+                  # Browser sign-in: a request without a session is sent to the issuer's
+                  # authorization endpoint (code flow with PKCE, the audiences as resources), the
+                  # code is exchanged on the callback (HTTP Basic client auth), and the tokens
+                  # are kept in signed cookies. Each request then carries the access token as
+                  # `Authorization: Bearer`. A caller that sends a bearer itself passes straight
+                  # to the check below; one that isn't a browser is refused (401), not redirected.
+                  - name: envoy.filters.http.oauth2
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.oauth2.v3.OAuth2
+                      config:
+                        token_endpoint:
+                          cluster: {{ jwt.token_cluster }}
+                          uri: "{{ jwt.token_endpoint }}"
+                          timeout: 5s
+                        authorization_endpoint: "{{ jwt.authorization_endpoint }}"
+                        redirect_uri: "https://%REQ(:authority)%{{ jwt.callback_path }}"
+                        redirect_path_matcher:
+                          path: { exact: "{{ jwt.callback_path }}" }
+                        signout_path:
+                          path: { exact: "{{ jwt.signout_path }}" }
+                        forward_bearer_token: true
+                        use_refresh_token: true
+                        auth_type: BASIC_AUTH
+                        auth_scopes: [openid, offline_access]
+                        resources:
+{%- for a in jwt.audiences %}
+                          - "{{ a }}"
+{%- endfor %}
+                        pass_through_matcher:
+                          - name: authorization
+                            string_match: { prefix: "Bearer " }
+                        deny_redirect_matcher:
+                          - name: accept
+                            string_match: { contains: "text/html" }
+                            invert_match: true
+                            treat_missing_header_as_empty: true
+                        credentials:
+                          client_id: "{{ jwt.client_id }}"
+                          token_secret: { name: oidc_client_secret }
+                          hmac_secret: { name: oidc_cookie_key }
+                  # Every request's token is verified (signature against the issuer's JWKS,
+                  # `iss`, one of the audiences, expiry) and forwarded, so a service behind the
+                  # gateway can call on as the same caller. Fails closed: no valid token, 401.
+                  - name: envoy.filters.http.jwt_authn
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        oidc:
+                          issuer: "{{ jwt.issuer }}"
+                          audiences:
+{%- for a in jwt.audiences %}
+                            - "{{ a }}"
+{%- endfor %}
+                          forward: true
+                          remote_jwks:
+                            http_uri:
+                              uri: "{{ jwt.jwks_uri }}"
+                              cluster: {{ jwt.jwks_cluster }}
+                              timeout: 5s
+                            cache_duration: 300s
+                            async_fetch: { fast_listener: false }
+                            retry_policy: { num_retries: 3 }
+                          claim_to_headers:
+{%- for c in jwt.claim_headers %}
+                            - { header_name: "{{ c.header }}", claim_name: "{{ c.claim }}" }
+{%- endfor %}
+                      rules:
+                        - match: { prefix: "/" }
+                          requires: { provider_name: oidc }
+{%- if policy %}
+                  # Authorization: once the token is verified (the identity headers set from
+                  # it), the policy engine decides whether this request may proceed. Fails
+                  # closed: if the engine is unreachable, deny.
+                  - name: envoy.filters.http.ext_authz.policy
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      stat_prefix: policy
+                      grpc_service:
+                        envoy_grpc:
+                          cluster_name: {{ policy.cluster }}
+                        timeout: 0.5s
+                      failure_mode_allow: false
+{%- endif %}
+{%- endif %}
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
-{%- if l.ext_authz and secure %}
+{%- if (l.ext_authz or l.jwt) and secure %}
         # Plain HTTP from in-network callers: the same filters, without TLS.
         - filters: *{{ 'shared' if loop.first else l.name }}_filters
 {%- endif %}

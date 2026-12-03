@@ -98,8 +98,14 @@ pub fn render_modules(
     // The module each alias was first seen on, so a second module reusing an alias is rejected
     // rather than silently shadowing.
     let mut alias_owner: BTreeMap<String, ModuleId> = BTreeMap::new();
-    // A hosted provider runs outside the stack: nothing to render for it.
-    for module in plan.graph.nodes.iter().filter(|m| m.hosted().is_none()) {
+    // A hosted provider runs outside the stack, and a module that runs nothing has nothing to
+    // render either.
+    for module in plan
+        .graph
+        .nodes
+        .iter()
+        .filter(|m| m.hosted().is_none() && !m.runs_nothing())
+    {
         let id = module.id();
         let render_ctx = plan.bindings[id].render_ctx(&plan.injected[id]);
         let spec = module.render_for(&TargetId::compose()).ok_or_else(|| {

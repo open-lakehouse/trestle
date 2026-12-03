@@ -75,6 +75,36 @@ pub const ENVOY_AUTH_KNOB_LEGACY: &str = "ENVOY_AUTH";
 /// rather than as a planner constant — keeping implementation names out of the planner.
 pub const EXT_AUTHZ_PATH_EXTRA: &str = "ext_authz_path";
 
+/// The [`Provides::extras`](crate::Provides::extras) keys by which an `auth`-role provider that
+/// signs users in with OpenID Connect ([`OIDC_JWT`](crate::protocol::OIDC_JWT)) declares where:
+/// the issuer (the tokens' `iss`), the JWKS they verify against, the authorization and token
+/// endpoints, and the gateway's client id. Each value may read `${VAR}`s, resolved from the
+/// plan's secrets (an unresolved one stays a reference, and the gateway refuses to start until a
+/// render resolves it).
+pub const OIDC_ISSUER_EXTRA: &str = "oidc_issuer";
+/// See [`OIDC_ISSUER_EXTRA`]: the JWKS URL.
+pub const OIDC_JWKS_URI_EXTRA: &str = "oidc_jwks_uri";
+/// See [`OIDC_ISSUER_EXTRA`]: the authorization endpoint.
+pub const OIDC_AUTHORIZATION_ENDPOINT_EXTRA: &str = "oidc_authorization_endpoint";
+/// See [`OIDC_ISSUER_EXTRA`]: the token endpoint (which takes HTTP Basic client auth).
+pub const OIDC_TOKEN_ENDPOINT_EXTRA: &str = "oidc_token_endpoint";
+/// See [`OIDC_ISSUER_EXTRA`]: the gateway's client id.
+pub const OIDC_CLIENT_ID_EXTRA: &str = "oidc_client_id";
+/// See [`OIDC_ISSUER_EXTRA`]: the variable holding the gateway client's secret, passed to the
+/// gateway by name from whoever starts the stack (never written to the render).
+pub const OIDC_CLIENT_SECRET_VAR_EXTRA: &str = "oidc_client_secret_var";
+/// See [`OIDC_ISSUER_EXTRA`]: the variable holding the key the gateway signs its session
+/// cookies with, passed like the client secret.
+pub const OIDC_HMAC_SECRET_VAR_EXTRA: &str = "oidc_hmac_secret_var";
+/// See [`OIDC_ISSUER_EXTRA`]: audiences the gateway accepts and asks tokens for, beyond the
+/// functions' (comma-separated).
+pub const OIDC_AUDIENCES_EXTRA: &str = "oidc_audiences";
+
+/// Where the gateway's OpenID Connect sign-in returns the browser to.
+pub const OIDC_CALLBACK_PATH: &str = "/oauth2/callback";
+/// Where the gateway's OpenID Connect sign-in signs the browser out.
+pub const OIDC_SIGNOUT_PATH: &str = "/oauth2/signout";
+
 /// The trusted identity headers the gateway strips on ingress and re-adds from the auth
 /// response — so the upstream always reads an auth-provider-asserted value, never a forged one.
 /// These are the forward-auth convention (shared across providers, not implementation-specific),
@@ -136,6 +166,45 @@ pub struct AuthConfig {
     pub identity_headers: Vec<String>,
 }
 
+/// OpenID Connect sign-in for the gateway, with JWT access tokens: present only when the
+/// gateway's identity provider speaks [`OIDC_JWT`](crate::protocol::OIDC_JWT). The Envoy
+/// renderer strips the identity headers on ingress, runs the authorization code flow for
+/// browsers (`oauth2` filter: session cookies, the token forwarded as `Authorization: Bearer`),
+/// lets callers that already send a bearer through, then verifies every request's token
+/// (`jwt_authn`: signature, `iss`, `aud`, expiry) and forwards it, with the identity headers
+/// set from its verified claims.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JwtAuthConfig {
+    /// The identity provider.
+    pub provider: ModuleId,
+    /// The tokens' issuer (`iss`).
+    pub issuer: String,
+    /// The JWKS the tokens verify against.
+    pub jwks_uri: String,
+    /// The cluster the JWKS is fetched over.
+    pub jwks_cluster: String,
+    /// Where browsers are sent to sign in.
+    pub authorization_endpoint: String,
+    /// Where the gateway exchanges a code (and a refresh token) for tokens.
+    pub token_endpoint: String,
+    /// The cluster the token endpoint is reached over.
+    pub token_cluster: String,
+    /// The gateway's client id.
+    pub client_id: String,
+    /// The variable holding the client's secret (see [`OIDC_CLIENT_SECRET_VAR_EXTRA`]).
+    pub client_secret_var: String,
+    /// The variable holding the session cookies' key (see [`OIDC_HMAC_SECRET_VAR_EXTRA`]).
+    pub hmac_secret_var: String,
+    /// The audiences a token must carry one of, and the resources the gateway asks tokens for:
+    /// the functions' OAuth resources, so a service forwarding the caller's token reaches them
+    /// as the same caller.
+    pub audiences: Vec<String>,
+    /// The headers stripped on ingress (no client can forge them).
+    pub strip_headers: Vec<String>,
+    /// The identity headers set from the verified claims: (header, claim).
+    pub claim_headers: Vec<(String, String)>,
+}
+
 /// The structured gateway configuration the planner emits — what a consumer turns
 /// into an Envoy (or other) config, replacing hand-authored route/cluster lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -151,6 +220,9 @@ pub struct GatewayConfig {
     /// Forward-auth configuration, present only when gateway sign-in is on.
     /// When set, the Envoy renderer gates the shared listener behind `ext_authz`.
     pub auth: Option<AuthConfig>,
+    /// OpenID Connect sign-in, present only when the gateway's identity provider speaks it
+    /// (in place of [`auth`](Self::auth)).
+    pub jwt: Option<JwtAuthConfig>,
     /// The TLS listener emulating public hostnames, present only when some selected module
     /// declares [`impersonated_hosts`](crate::Provides::impersonated_hosts).
     pub tls: Option<TlsListenerConfig>,
@@ -588,6 +660,132 @@ pub(super) fn wire_auth(
             .collect(),
     });
     Ok(())
+}
+
+/// Whether the auth `provider` signs users in with OpenID Connect (it offers
+/// [`OIDC_JWT`](crate::protocol::OIDC_JWT)) rather than forward-auth.
+pub(super) fn signs_in_with_oidc(provider: &ModuleId, catalog: &Catalog) -> bool {
+    catalog.get(provider).is_some_and(|m| {
+        m.provides()
+            .protocols
+            .iter()
+            .any(|o| o.protocol == crate::protocol::OIDC_JWT)
+    })
+}
+
+/// Wire OpenID Connect sign-in onto the gateway for the auth `provider` (see
+/// [`JwtAuthConfig`]): its endpoints from the provider's `oidc_*` extras (each `${VAR}`
+/// resolved from `secrets` where supplied), a TLS cluster for each host they are on, and
+/// `audiences` plus the provider's own [`OIDC_AUDIENCES_EXTRA`]. No audience is a
+/// [`PlanError::AuthProviderMisconfigured`]: the gateway would accept any of the issuer's
+/// tokens.
+pub(super) fn wire_jwt(
+    provider: &ModuleId,
+    catalog: &Catalog,
+    secrets: Option<&super::Secrets>,
+    audiences: Vec<String>,
+    gateway: &mut GatewayConfig,
+) -> Result<(), PlanError> {
+    let misconfigured = |reason: String| PlanError::AuthProviderMisconfigured {
+        module: provider.clone(),
+        reason,
+    };
+    let extras = &catalog
+        .get(provider)
+        .ok_or_else(|| misconfigured("is not in the catalog".into()))?
+        .provides()
+        .extras;
+    let extra = |key: &str| {
+        extras
+            .get(key)
+            .map(|v| super::hosted::resolve_refs(v, secrets))
+            .ok_or_else(|| misconfigured(format!("does not declare the `{key}` extra")))
+    };
+    let issuer = extra(OIDC_ISSUER_EXTRA)?;
+    let jwks_uri = extra(OIDC_JWKS_URI_EXTRA)?;
+    let authorization_endpoint = extra(OIDC_AUTHORIZATION_ENDPOINT_EXTRA)?;
+    let token_endpoint = extra(OIDC_TOKEN_ENDPOINT_EXTRA)?;
+    let client_id = extra(OIDC_CLIENT_ID_EXTRA)?;
+    let client_secret_var = extra(OIDC_CLIENT_SECRET_VAR_EXTRA)?;
+    let hmac_secret_var = extra(OIDC_HMAC_SECRET_VAR_EXTRA)?;
+    let mut audiences = audiences;
+    if let Some(own) = extras.get(OIDC_AUDIENCES_EXTRA) {
+        audiences.extend(
+            own.split(',')
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .map(|a| super::hosted::resolve_refs(a, secrets)),
+        );
+    }
+    audiences.sort();
+    audiences.dedup();
+    if audiences.is_empty() {
+        return Err(misconfigured(
+            "has no audience to check tokens for: the environment's functions declare no OAuth \
+             resource (`oauthResource` in the release manifest), and it sets no `oidc_audiences`"
+                .into(),
+        ));
+    }
+    let mut cluster_for = |what: &str, url: &str, name: &str| -> Result<String, PlanError> {
+        let (host, port, tls) = url_upstream(url)
+            .ok_or_else(|| misconfigured(format!("its {what} `{url}` is not an https URL")))?;
+        if let Some(existing) = gateway
+            .clusters
+            .iter()
+            .find(|c| c.host == host && c.port == port && c.tls == tls)
+        {
+            return Ok(existing.name.clone());
+        }
+        ensure_named_cluster(gateway, name, host, port, false)?;
+        if let Some(c) = gateway.clusters.iter_mut().find(|c| c.name == name) {
+            c.tls = tls;
+        }
+        Ok(name.to_string())
+    };
+    let token_cluster = cluster_for("token endpoint", &token_endpoint, "oidc_issuer")?;
+    let jwks_cluster = cluster_for("JWKS", &jwks_uri, "oidc_jwks")?;
+    gateway.jwt = Some(JwtAuthConfig {
+        provider: provider.clone(),
+        issuer,
+        jwks_uri,
+        jwks_cluster,
+        authorization_endpoint,
+        token_endpoint,
+        token_cluster,
+        client_id,
+        client_secret_var,
+        hmac_secret_var,
+        audiences,
+        strip_headers: AUTH_IDENTITY_HEADERS
+            .iter()
+            .map(|h| (*h).to_string())
+            .collect(),
+        // An access token carries the user's `sub` alone (no e-mail or name), so that is the
+        // identity the gateway asserts.
+        claim_headers: vec![("Remote-User".into(), "sub".into())],
+    });
+    Ok(())
+}
+
+/// The upstream `(host, port, TLS server name)` an `https` URL is reached at, whatever its
+/// path. A URL that starts with an unresolved `${VAR}` (`${ISSUER}/oauth2/token`) is reached
+/// at that variable's placeholder host, which the render puts back as the reference.
+fn url_upstream(url: &str) -> Option<(String, u16, Option<String>)> {
+    let origin = match url.strip_prefix("${").and_then(|rest| rest.find('}')) {
+        Some(end) => &url[..end + 3],
+        None => url,
+    };
+    let parsed = crate::address::origin_url(origin).or_else(|| {
+        (!url.contains("${"))
+            .then(|| url::Url::parse(url).ok())
+            .flatten()
+    })?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_string();
+    let port = parsed.port_or_known_default()?;
+    Some((host.clone(), port, Some(host)))
 }
 
 /// Wire the authorization policy engine onto the gateway: an HTTP/2 cluster for the provider's

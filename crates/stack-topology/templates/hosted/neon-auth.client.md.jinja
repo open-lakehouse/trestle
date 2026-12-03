@@ -1,0 +1,35 @@
+{%- set o = stack.gateway_oidc -%}
+{%- if o -%}
+The gateway signs users in with the Neon branch's Neon Auth, the identity the
+environment's functions check. Its OAuth server, with its sign-in and consent pages and
+the functions' resources, comes with the branch's release deploy. This step registers
+the gateway with it, on `NEON_BRANCH` (default `main`) of `NEON_PROJECT_ID`:
+
+- it trusts the gateway's origin, `{{ o.origin }}`;
+- it creates the environment's confidential OAuth client, `{{ o.client_name }}`, which
+  returns browsers to `{{ o.redirect_uri }}` and asks for tokens for
+  {% for a in o.audiences %}`{{ a }}`{% if not loop.last %}, {% endif %}{% endfor %}, without a
+  consent page. A second run updates its redirect and resources.
+
+It saves to `secrets.env` the branch's issuer and JWKS (`NEON_AUTH_BASE_URL`,
+`NEON_AUTH_JWKS_URL`), the client's {% if o.client_id_var %}id (`{{ o.client_id_var }}`) and {% endif %}secret
+(`{{ o.client_secret_var }}`), and a random key the gateway signs its sign-in cookies with
+(`{{ o.hmac_secret_var }}`). The secret is shown only when the client is created: if it is
+lost, delete the client (`neonctl neon-auth oauth-client delete <id>`) and run the step again.
+The gateway reads the secret and the key from the environment of the process that starts the
+stack, never from a rendered file: export them first (`set -a && . ./secrets.env && set +a`).
+An environment in trestle's state keeps them in its variables instead:
+{% if o.client_id_var %}`trestle var set <target> {{ o.client_id_var }}=<id>`, {% endif %}then
+`trestle var set <target> --secret {{ o.client_secret_var }}`, and any random string as
+`{{ o.hmac_secret_var }}` (`openssl rand -hex 32 | trestle var set <target> --secret
+{{ o.hmac_secret_var }}`).
+
+A branch created later from this one gets the same client and trusted domain, so
+`trestle up --neon-branch` needs nothing more: binding the branch supplies its own issuer and
+JWKS (each branch has its own).
+
+The gateway sends a browser without a session to sign in, and refuses an API call without a
+valid token (`401`). An API client sends a Neon Auth access token for one of the audiences
+above as `Authorization: Bearer <token>`; the gateway forwards it, so a service passing it on
+calls a function as the same user.
+{%- endif %}

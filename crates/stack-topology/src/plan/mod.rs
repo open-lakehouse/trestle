@@ -47,6 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 mod augment;
+pub(crate) use augment::NEON_AUTH_MODULE;
 mod bind;
 mod client_env;
 mod demands;
@@ -89,8 +90,11 @@ pub use bind::ModuleBinding;
 use client_env::resolve_client_env;
 pub use gateway::{
     AuthConfig, ClusterConfig, ENVOY_AUTH_KNOB, ENVOY_AUTH_KNOB_LEGACY, EXT_AUTHZ_PATH_EXTRA,
-    GATEWAY_TLS_PORT, GatewayConfig, GatewayRoute, ListenerConfig, PolicyConfig, SecureOrigin,
-    TlsListenerConfig, TlsVirtualHost, TracingConfig,
+    GATEWAY_TLS_PORT, GatewayConfig, GatewayRoute, JwtAuthConfig, ListenerConfig,
+    OIDC_AUDIENCES_EXTRA, OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CALLBACK_PATH,
+    OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA, OIDC_HMAC_SECRET_VAR_EXTRA,
+    OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA, OIDC_SIGNOUT_PATH, OIDC_TOKEN_ENDPOINT_EXTRA,
+    PolicyConfig, SecureOrigin, TlsListenerConfig, TlsVirtualHost, TracingConfig,
 };
 use hosted::SecretValues;
 pub use hosted::{
@@ -1217,6 +1221,30 @@ impl Plan {
             .values()
             .flatten()
             .any(|s| s.required && s.name == hosted::NEON_AI_GATEWAY_TOKEN_VAR);
+        // The gateway signs users in with the branch's Neon Auth: binding supplies its issuer
+        // and JWKS (the variables its extras read, as declared, whether or not this plan had
+        // them).
+        if let Some(provider) = self
+            .gateway
+            .jwt
+            .as_ref()
+            .map(|j| &j.provider)
+            .filter(|p| p.as_str() == NEON_AUTH_MODULE)
+            .and_then(|p| self.graph.module(p))
+        {
+            let extras = &provider.provides().extras;
+            let mut vars: BTreeSet<String> = req.vars.drain(..).collect();
+            for key in [OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA] {
+                if let Some(value) = extras.get(key) {
+                    vars.extend(
+                        hosted::env_refs(value)
+                            .into_iter()
+                            .map(|(_, v)| v.to_string()),
+                    );
+                }
+            }
+            req.vars = vars.into_iter().collect();
+        }
         req
     }
 
