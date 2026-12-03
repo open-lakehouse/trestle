@@ -76,7 +76,7 @@ bash deploy/neon-storage-buckets.sh
 
 The environment's Neon Functions (`headwaters`, `authz`, `unitycatalog`) come from
 luminescent-lakehouse v0.0.7, deployed from the repository in [`neon/`](neon/):
-`luminescent.toml` pins the release, `neon.ts` applies it, and
+`deploy.toml` pins the release, `neon.ts` applies it, and
 `.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
 workflow deploys `main` on every push, and any branch by hand; it needs the `NEON_API_KEY`
 secret and the `NEON_PROJECT_ID` variable), or deploy from here with the

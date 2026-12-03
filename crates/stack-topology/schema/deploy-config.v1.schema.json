@@ -1,0 +1,264 @@
+{
+  "$defs": {
+    "Auth": {
+      "additionalProperties": false,
+      "description": "`[auth]`: the sign-in setup on each branch, beyond what `[web]` implies.",
+      "properties": {
+        "cli_client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliClient"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The public OAuth client of the distribution's CLI; the distribution's default when\nabsent."
+        },
+        "trusted_domains": {
+          "description": "Trusted domains besides the web origin.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "BranchRule": {
+      "additionalProperties": false,
+      "description": "`[[branches]]`: the policy for the branches it matches.",
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Compute"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its compute's autoscaling and suspend settings."
+        },
+        "match": {
+          "description": "A glob over the branch name (`*` matches anything, `/` included), or `@default` for the\nproject's default branch.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "The branch a missing one is created from; the project's default branch when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protected": {
+          "description": "The platform's branch protection.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ttl": {
+          "description": "How long it lives (`7d`, `12h`, `30m`): its expiry when a deploy creates it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "match"
+      ],
+      "type": "object"
+    },
+    "CliClient": {
+      "additionalProperties": false,
+      "description": "A public OAuth client.",
+      "properties": {
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "redirect_uris": {
+          "description": "Its redirect URIs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "redirect_uris"
+      ],
+      "type": "object"
+    },
+    "Compute": {
+      "additionalProperties": false,
+      "description": "`compute = { … }` of a branch rule.",
+      "properties": {
+        "max_cu": {
+          "description": "The most compute units.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min_cu": {
+          "description": "The fewest compute units.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "suspend_timeout": {
+          "description": "Idle time before it suspends (`5m`, `1h`, …).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FunctionSettings": {
+      "additionalProperties": false,
+      "description": "`[function.<slug>]`.",
+      "properties": {
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Non-secret env, over the release's. A value may refer to a deployed function's URL as\n`${<SLUG>_FUNCTION_URL}`, and to nothing else.",
+          "type": "object"
+        },
+        "oauth_resource": {
+          "description": "The `aud` its tokens carry, in place of the release's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "optional_secrets": {
+          "description": "Release secrets this deployment can do without: a secrets check notes them instead of\nfailing.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Neon": {
+      "additionalProperties": false,
+      "description": "`[neon]`.",
+      "properties": {
+        "project_id": {
+          "description": "The Neon project; the deployer's (a flag, `NEON_PROJECT_ID`) when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Release": {
+      "additionalProperties": false,
+      "description": "`[release]`: the release deployed.",
+      "properties": {
+        "repository": {
+          "description": "`owner/name` of the GitHub repository its assets are attached to; the distribution's\nown default when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "Its version (`0.0.8`; a leading `v` is allowed).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "Web": {
+      "additionalProperties": false,
+      "description": "`[web]`: where the sign-in pages are served.",
+      "properties": {
+        "origin": {
+          "description": "An `https://` origin, without a path or port.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/open-lakehouse/trestle/crates/stack-topology/schema/deploy-config.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A deploy repository's deploy.toml (schema 1), as JSON: the release it deploys and how. Strict: unknown keys are errors.",
+  "properties": {
+    "auth": {
+      "$ref": "#/$defs/Auth",
+      "description": "`[auth]`."
+    },
+    "branches": {
+      "description": "`[[branches]]`: the branch policy, first match wins.",
+      "items": {
+        "$ref": "#/$defs/BranchRule"
+      },
+      "type": "array"
+    },
+    "function": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FunctionSettings"
+      },
+      "description": "`[function.<slug>]`: per-function settings, by slug.",
+      "type": "object"
+    },
+    "functions": {
+      "description": "The functions to deploy, by slug; every function of the release when absent.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "neon": {
+      "$ref": "#/$defs/Neon",
+      "description": "`[neon]`."
+    },
+    "release": {
+      "$ref": "#/$defs/Release",
+      "description": "`[release]`."
+    },
+    "schema": {
+      "description": "The file's schema: 1.",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "web": {
+      "$ref": "#/$defs/Web",
+      "description": "`[web]`."
+    }
+  },
+  "required": [
+    "schema",
+    "release",
+    "web"
+  ],
+  "title": "deploy.toml, schema 1",
+  "type": "object"
+}

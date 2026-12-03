@@ -12,8 +12,8 @@ use clap::Args;
 use olai_stack_runtime::MaskedVar;
 use olai_stack_state::{Draft, Environment, Revision, Store, VarSet, VarValue, read_env_dir};
 use olai_stack_topology::{
-    Catalog, EnvManifest, ModuleId, NeonRelease, PlanCtx, RELEASE_MANIFEST_FILE, ReleaseManifest,
-    Selection, baseline_catalog, baseline_selection,
+    Catalog, DistributionManifest, EnvManifest, ModuleId, NeonRelease, PlanCtx,
+    RELEASE_MANIFEST_FILE, Selection, baseline_catalog, baseline_selection,
 };
 use serde::Serialize;
 
@@ -180,9 +180,9 @@ fn validate(draft: &Draft) -> Result<()> {
 }
 
 /// The text of the release manifest at `path`, checked to be one.
-fn read_release_manifest(path: &std::path::Path) -> Result<(String, ReleaseManifest)> {
+fn read_release_manifest(path: &std::path::Path) -> Result<(String, DistributionManifest)> {
     let text = std::fs::read_to_string(path).map_err(|e| Error::io_at(path, e))?;
-    let manifest = ReleaseManifest::from_json(&text)
+    let manifest = DistributionManifest::from_json(&text)
         .map_err(|e| Error::other(format!("{}: {e}", path.display())))?;
     Ok((text, manifest))
 }

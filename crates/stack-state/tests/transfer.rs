@@ -247,7 +247,7 @@ fn the_release_manifest_beside_env_toml_round_trips() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src");
     workspace_dir(&src);
-    let release = r#"{"schema": 1, "version": "0.0.7", "functions": {}, "web": {}}"#;
+    let release = r#"{"schema": 1, "version": "0.0.7", "functions": {}, "future": {}}"#;
     std::fs::write(src.join("dev/neon-manifest.json"), release).unwrap();
     let draft = read_env_dir(&src.join("dev")).unwrap();
     assert_eq!(draft.release_manifest.as_deref(), Some(release));

@@ -1,5 +1,5 @@
 //! The Neon deploy repository (#364): an environment whose Neon Functions deploy from a
-//! luminescent-lakehouse release gets `neon/` (luminescent.toml, neon.ts, package.json,
+//! luminescent-lakehouse release gets `neon/` (deploy.toml, neon.ts, package.json,
 //! .gitignore, the workflow) and one deploy step, its functions' env and secrets come from the
 //! release's manifest, and an environment without a manifest renders as before.
 
@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use olai_stack_topology::{
-    EnvManifest, LuminescentConfig, MaterializedOutput, NEON_DEPLOY_DIR, Plan, PlanError,
-    PlatformFeature, RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets, baseline_catalog,
+    DEPLOY_CONFIG_FILE, DeployConfig, DistributionManifest, EnvManifest, MaterializedOutput,
+    NEON_DEPLOY_DIR, Plan, PlanError, PlatformFeature, RELEASE_MANIFEST_FILE, Secrets,
+    baseline_catalog,
 };
 
 fn scenario_dir() -> PathBuf {
@@ -45,9 +46,9 @@ fn scenario(with_manifest: bool) -> EnvManifest {
     manifest
 }
 
-fn release_manifest() -> ReleaseManifest {
+fn release_manifest() -> DistributionManifest {
     let path = scenario_dir().join(RELEASE_MANIFEST_FILE);
-    ReleaseManifest::from_json(&std::fs::read_to_string(path).unwrap()).unwrap()
+    DistributionManifest::from_json(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
 fn plan(manifest: &EnvManifest) -> Plan {
@@ -62,60 +63,14 @@ fn file<'a>(out: &'a MaterializedOutput, path: &str) -> &'a str {
         .contents
 }
 
-/// Every key path of a TOML document: `a.b` for tables, `a[].b` inside arrays of tables. The
-/// keys of `[function.<slug>]` and of a function's `env` are the user's, so they are `*`, and
-/// `env`'s are not descended into.
-fn key_paths(value: &toml::Value, prefix: &str, out: &mut BTreeSet<String>) {
-    match value {
-        toml::Value::Table(table) => {
-            for (key, value) in table {
-                let key = if prefix == "function" { "*" } else { key };
-                let path = if prefix.is_empty() {
-                    key.to_owned()
-                } else {
-                    format!("{prefix}.{key}")
-                };
-                out.insert(path.clone());
-                if !path.ends_with(".env") {
-                    key_paths(value, &path, out);
-                }
-            }
-        }
-        toml::Value::Array(items) if items.iter().all(toml::Value::is_table) => {
-            for item in items {
-                key_paths(item, &format!("{prefix}[]"), out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn keys_of(text: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    key_paths(&toml::from_str(text).unwrap(), "", &mut out);
-    out
-}
-
 #[test]
-fn the_rendered_luminescent_toml_has_only_schema_1_keys() {
+fn the_rendered_deploy_toml_is_a_valid_deploy_config() {
     let out = plan(&scenario(true)).materialize().unwrap();
-    let rendered = file(&out, "neon/luminescent.toml");
+    let rendered = file(&out, &format!("{NEON_DEPLOY_DIR}/{DEPLOY_CONFIG_FILE}"));
 
-    // Every key luminescent's schema 1 knows (its documented example sets each one).
-    let schema = keys_of(include_str!("fixtures/luminescent/luminescent.toml"));
-    let keys = keys_of(rendered);
-    let unknown: Vec<_> = keys.difference(&schema).collect();
-    assert!(
-        unknown.is_empty(),
-        "not in schema 1: {unknown:?}\n{rendered}"
-    );
-    // The keys luminescent requires.
-    for key in ["schema", "release", "release.version", "web", "web.origin"] {
-        assert!(keys.contains(key), "{key} missing:\n{rendered}");
-    }
-
-    // And exactly these values: the release, the plan's functions, `init`'s branch policy.
-    let config: LuminescentConfig = toml::from_str(rendered).unwrap();
+    // It is what trestle's own reader accepts (schema 1, strict), with exactly these values:
+    // the release, the plan's functions, `init`'s branch policy.
+    let config = DeployConfig::parse(rendered).unwrap_or_else(|e| panic!("{e}\n{rendered}"));
     assert_eq!(config.schema, 1);
     assert_eq!(config.release.version, "0.0.7");
     assert_eq!(config.release.repository, None);
@@ -135,23 +90,25 @@ fn the_rendered_luminescent_toml_has_only_schema_1_keys() {
     );
     let rules: Vec<_> = config.branches.iter().map(|b| b.pattern.as_str()).collect();
     assert_eq!(rules, ["@default", "preview/*"]);
+    assert!(!rendered.contains("authz_reset"), "{rendered}");
 }
 
 #[test]
-fn a_function_section_has_only_schema_1_keys_too() {
+fn a_function_section_is_valid_too() {
     let mut deploy = plan(&scenario(true)).stack_facts.neon_deploy.unwrap();
     deploy.env.insert(
         "unitycatalog".into(),
         [("UC_URL".to_owned(), "https://uc.example.com".to_owned())].into(),
     );
-    let rendered = LuminescentConfig::for_deploy(&deploy).to_file();
-    let schema = keys_of(include_str!("fixtures/luminescent/luminescent.toml"));
-    let keys = keys_of(&rendered);
-    assert!(keys.contains("function.*.env"), "{rendered}");
-    let unknown: Vec<_> = keys.difference(&schema).collect();
+    let rendered = deploy.deploy_config_file();
     assert!(
-        unknown.is_empty(),
-        "not in schema 1: {unknown:?}\n{rendered}"
+        rendered.contains("[function.unitycatalog.env]"),
+        "{rendered}"
+    );
+    let config = DeployConfig::parse(&rendered).unwrap();
+    assert_eq!(
+        config.settings("unitycatalog").env["UC_URL"],
+        "https://uc.example.com"
     );
 }
 
@@ -168,7 +125,7 @@ fn the_deploy_repo_is_what_luminescent_init_writes() {
         BTreeSet::from([
             ".github/workflows/deploy.yml",
             ".gitignore",
-            "luminescent.toml",
+            "deploy.toml",
             "neon.ts",
             "package.json",
         ])
@@ -307,8 +264,9 @@ fn a_manifest_that_doesnt_fit_is_refused() {
         .unwrap()
         .replacen("\"schema\": 1", "\"schema\": 2", 1);
     assert!(
-        ReleaseManifest::from_json(&newer)
+        DistributionManifest::from_json(&newer)
             .unwrap_err()
+            .to_string()
             .contains("schema = 2")
     );
 }
@@ -316,7 +274,7 @@ fn a_manifest_that_doesnt_fit_is_refused() {
 #[test]
 fn the_deploy_repo_runs_the_decision_point_unity_catalog_calls() {
     let out = plan(&scenario(true)).materialize().unwrap();
-    let toml = file(&out, &format!("{NEON_DEPLOY_DIR}/luminescent.toml"));
+    let toml = file(&out, &format!("{NEON_DEPLOY_DIR}/deploy.toml"));
     assert!(
         toml.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#),
         "{toml}"
@@ -421,7 +379,7 @@ fn the_bundle_download_carries_the_deploy_repo_and_its_manifest() {
             .unwrap_or_else(|| panic!("no {path} in the bundle"))
     };
     for path in [
-        "neon/luminescent.toml",
+        "neon/deploy.toml",
         "neon/neon.ts",
         "neon/package.json",
         "neon/.gitignore",
@@ -436,10 +394,10 @@ fn the_bundle_download_carries_the_deploy_repo_and_its_manifest() {
     assert!(!env_toml.contains("release_manifest"), "{env_toml}");
     let mut again = EnvManifest::from_toml(env_toml).unwrap();
     again.context.release_manifest =
-        Some(ReleaseManifest::from_json(&file(RELEASE_MANIFEST_FILE).contents).unwrap());
+        Some(DistributionManifest::from_json(&file(RELEASE_MANIFEST_FILE).contents).unwrap());
     let rendered = plan(&again).materialize().unwrap();
     assert_eq!(
-        file("neon/luminescent.toml").contents,
-        self::file(&rendered, "neon/luminescent.toml")
+        file("neon/deploy.toml").contents,
+        self::file(&rendered, "neon/deploy.toml")
     );
 }

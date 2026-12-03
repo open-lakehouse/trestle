@@ -81,8 +81,9 @@ Two rules keep the line in place:
   - Services: the directory and proxy that implement `@open-lakehouse/host`.
   - Deploy (below).
 - **The deploy engine**, as a `deploy` module of `olai-stack-host`, or its own
-  crate if it grows. It holds the distribution manifest and deploy config
-  types and readers, and the release fetch, cache and verification. It also
+  crate if it grows. It uses the distribution manifest and deploy config types
+  and readers, which live in `olai-stack-topology` (below), and holds the
+  release fetch, cache and verification. It also
   runs the deploy itself: create the branch, run the manifest's steps in
   order, apply, configure Neon Auth, check the secrets, check health.
 - **Server**, a feature of `olai-stack-host`. It is an axum `Router` for the
@@ -97,24 +98,43 @@ Two rules keep the line in place:
 
 ## The distribution manifest
 
-Luminescent's `manifest.json` (schema 1) becomes trestle's distribution
-manifest, `olai.distribution`. The existing fields stay: functions, env,
-secrets, databases, OAuth resources, assets and sums, the build commit. Two
-fields are added:
+Luminescent's `manifest.json` (schema 1) is trestle's distribution manifest,
+`olai.distribution`: `DistributionManifest` in `olai-stack-topology`'s
+`distribution` module. The existing fields stay: functions, env, secrets,
+databases, OAuth resources, assets and sums, and the build commit. A reader
+ignores fields it doesn't know, and refuses any schema but 1. Two fields are
+added within schema 1:
 
 - `requires`: the slugs a function needs (luminescent-lakehouse#304).
 - `steps`: product steps the deploy engine runs, as commands from the release's
-  own tarball. For example, `luminescent-migrate authz --reset-legacy` before
-  `authz`'s first deploy. Each step has a phase (`migrate`, `post-apply`), the
-  function it belongs to, its argv, and the env it reads (the branch's direct
-  URL and the like). This is how the authz grants and migrations reach a
-  deploy without trestle knowing them.
+  own CLI tarball, for example `luminescent-migrate authz` before the other
+  services' migrations. Each step has a `phase` (`migrate` or `post-apply`),
+  the `function` it belongs to (it runs only when that function is deployed),
+  its `argv`, and its `env`: what the engine sets each variable to
+  (`direct-url`, the branch's direct connection string). Steps run in manifest
+  order within a phase. A new phase or env source is something a reader could
+  misread, so adding one bumps the schema. This is how the authz grants and
+  migrations reach a deploy without trestle knowing them.
 
-The deploy config (`luminescent.toml` today) becomes trestle's `deploy.toml`,
-and keeps the same keys as `luminescent.toml` schema 1. Trestle still reads
-`luminescent.toml` for a deprecation window. The manifest stays JSON, and the
-config stays TOML. Trestle publishes both schemas, and luminescent's release
-pipeline validates against them.
+The deploy config is trestle's `deploy.toml` (`DeployConfig`, in the
+`deploy_config` module), with `luminescent.toml` schema 1's keys except
+`[[branches]] authz_reset`. That key and its legacy reset are gone: the switch
+recreates luminescent's databases, so there is no deprecation window and no
+`luminescent.toml` fallback. The config stays strict. Trestle's Neon renderer
+writes `deploy.toml` from these types.
+
+The types live in `olai-stack-topology`, not a new `olai-stack-host`. The
+planner's `PlanCtx::release_manifest` needs the manifest type, and the host
+depends on the topology crate, so the types can't live in the host. And for
+now the host crate would hold nothing else. The deploy engine (step 2) uses
+them from there.
+
+The manifest stays JSON, and the config stays TOML. Their JSON Schemas are
+generated from the types and checked in as
+`crates/stack-topology/schema/distribution.v1.schema.json` and
+`deploy-config.v1.schema.json` (`BLESS=1 cargo test -p olai-stack-topology
+--test contract_schemas` regenerates them). Luminescent's release pipeline
+validates against them.
 
 ## The server and MCP
 
@@ -148,8 +168,8 @@ a pin bump. Three things keep that cheap:
 
 ## Order of work
 
-1. **Contracts.** Move the distribution manifest and deploy config types into
-   trestle (with `requires` and `steps`). luminescent's CLI and release
+1. **Contracts** (#511). Move the distribution manifest and deploy config types
+   into trestle (with `requires` and `steps`). luminescent's CLI and release
    pipeline then use trestle's types, and trestle's Neon renderer drops its
    mirrors.
 2. **`trestle deploy`.** Move the deploy engine and `init` into trestle, the
@@ -184,9 +204,6 @@ a pin bump. Three things keep that cheap:
 
 ## Open questions
 
-- **Name and form of the deploy config file:** `deploy.toml`, or a
-  `[deploy]` table in `env.toml` for environments trestle renders? (Proposed:
-  `deploy.toml` for deploy repos; a rendered repo writes the same file.)
 - **The deploy engine's own crate:** a separate `olai-stack-deploy` once it
   passes about 3k lines or gains non-host consumers (the action)? (Proposed:
   start as a module.)

@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use olai_stack_topology::{
-    EnvManifest, FeatureChoice, HostedConnection, HostedResource, HostedVendor, IntegrationState,
-    MaterializedOutput, ModuleId, Plan, PlanCtx, PlanError, PlatformFeature, RELEASE_MANIFEST_FILE,
-    ReleaseManifest, Secrets, Selection, baseline_catalog,
+    DistributionManifest, EnvManifest, FeatureChoice, HostedConnection, HostedResource,
+    HostedVendor, IntegrationState, MaterializedOutput, ModuleId, Plan, PlanCtx, PlanError,
+    PlatformFeature, RELEASE_MANIFEST_FILE, Secrets, Selection, baseline_catalog,
 };
 
 const ISSUER: &str = "https://ep-example-123456.neonauth.eu-central-1.aws.neon.tech/neondb/auth";
@@ -34,7 +34,7 @@ fn scenario(with_secrets: bool) -> EnvManifest {
         manifest.context.secrets = Some(secrets);
     }
     let release = std::fs::read_to_string(dir.join(RELEASE_MANIFEST_FILE)).unwrap();
-    manifest.context.release_manifest = Some(ReleaseManifest::from_json(&release).unwrap());
+    manifest.context.release_manifest = Some(DistributionManifest::from_json(&release).unwrap());
     manifest
 }
 
@@ -268,10 +268,10 @@ fn local_services_take_the_identity_from_the_verified_token() {
 #[test]
 fn the_branch_trusts_the_gateway_and_registers_its_client() {
     let out = plan(&scenario(true)).unwrap().materialize().unwrap();
-    let luminescent: toml::Value = toml::from_str(file(&out, "neon/luminescent.toml")).unwrap();
+    let config = olai_stack_topology::DeployConfig::parse(file(&out, "neon/deploy.toml")).unwrap();
     assert_eq!(
-        luminescent["auth"]["trusted_domains"],
-        toml::Value::Array(vec!["https://neon-hybrid.localhost:9080".into()])
+        config.auth.trusted_domains,
+        ["https://neon-hybrid.localhost:9080"]
     );
     let step = out
         .deploy

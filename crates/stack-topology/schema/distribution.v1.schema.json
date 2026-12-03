@@ -1,0 +1,261 @@
+{
+  "$defs": {
+    "Asset": {
+      "description": "A file attached to the release.",
+      "properties": {
+        "name": {
+          "description": "Its name: a plain file name, no directory part.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Its SHA-256, as 64 lowercase hex digits.",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "size": {
+          "description": "Its size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
+    "DistributionFunction": {
+      "description": "A function the release ships.",
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/Asset",
+          "description": "The archive deployed as the function."
+        },
+        "database": {
+          "description": "The database it keeps its state in on the branch; created when missing.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "The non-secret env it is deployed with.",
+          "type": "object"
+        },
+        "migrate": {
+          "description": "Whether it has a schema, which its `migrate` steps apply.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its display name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oauthResource": {
+          "description": "The OAuth protected resource it accepts tokens for (their `aud`), when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requires": {
+          "description": "The functions (slugs) it doesn't work without: a deployment of it ships them too.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "secrets": {
+          "default": [],
+          "description": "The env vars set on it once per branch, never in the release, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "The triggers that call it, by name, in the platform's own declaration format.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "asset",
+        "database",
+        "migrate"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "description": "A command the deploy engine runs for a function of the release: a program from the\nrelease's own CLI tarball (`cli`), with the env it reads. This is how\na release's migrations and grants reach a deploy without the engine knowing them.",
+      "properties": {
+        "argv": {
+          "description": "The program (a plain name, found in the release's CLI tarball) and its arguments.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "env": {
+          "additionalProperties": {
+            "$ref": "#/$defs/StepEnv"
+          },
+          "description": "The env it is run with, by variable name: what the engine sets each one to.",
+          "type": "object"
+        },
+        "function": {
+          "description": "The function (slug) it belongs to: it runs only when that function is deployed.",
+          "pattern": "^[a-z0-9]{1,20}$",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/StepPhase",
+          "description": "When it runs."
+        }
+      },
+      "required": [
+        "phase",
+        "function",
+        "argv"
+      ],
+      "type": "object"
+    },
+    "StepEnv": {
+      "description": "A value the deploy engine supplies to a step's env.",
+      "oneOf": [
+        {
+          "const": "direct-url",
+          "description": "The branch's direct (unpooled) connection string to its main database.",
+          "type": "string"
+        }
+      ]
+    },
+    "StepPhase": {
+      "description": "When a step runs.",
+      "oneOf": [
+        {
+          "const": "migrate",
+          "description": "After the branch exists and its databases are created, before the functions deploy.",
+          "type": "string"
+        },
+        {
+          "const": "post-apply",
+          "description": "After the functions are deployed.",
+          "type": "string"
+        }
+      ]
+    },
+    "Upstream": {
+      "description": "An upstream source a release was built from.",
+      "properties": {
+        "git": {
+          "description": "Its git repository.",
+          "type": "string"
+        },
+        "package": {
+          "description": "The package within it, when not the entry's name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "The commit.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "git",
+        "rev"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/open-lakehouse/trestle/crates/stack-topology/schema/distribution.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A release's manifest.json (olai.distribution, schema 1): what each function the release ships needs to be deployed, and the release's own deploy steps. Fields may be added within schema 1, and readers ignore the ones they don't know; anything a reader could misread bumps `schema`.",
+  "properties": {
+    "buckets": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "The object storage buckets the functions need on every branch, by name, in the\nplatform's own declaration format.",
+      "type": "object"
+    },
+    "cli": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Asset"
+      },
+      "default": {},
+      "description": "The release's command-line tarballs, by target triple. A step's program comes from the\none for the deploying host.",
+      "type": "object"
+    },
+    "commit": {
+      "description": "The commit the release was built from.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "functions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DistributionFunction"
+      },
+      "description": "The functions it ships, by slug.",
+      "propertyNames": {
+        "pattern": "^[a-z0-9]{1,20}$"
+      },
+      "type": "object"
+    },
+    "schema": {
+      "description": "The manifest's schema: 1.",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "steps": {
+      "description": "The release's own deploy steps, in the order they run within a phase.",
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    },
+    "upstreams": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Upstream"
+      },
+      "default": {},
+      "description": "The upstream sources the release was built from, by name.",
+      "type": "object"
+    },
+    "version": {
+      "description": "The release's version (`0.0.7`; a leading `v` is allowed).",
+      "type": "string"
+    },
+    "web": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Asset"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The self-hostable web pages (sign-in and the like), when the release ships them."
+    }
+  },
+  "required": [
+    "schema",
+    "version",
+    "functions"
+  ],
+  "title": "olai.distribution manifest, schema 1",
+  "type": "object"
+}

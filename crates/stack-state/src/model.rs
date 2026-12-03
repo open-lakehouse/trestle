@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::SystemTime;
 
-use olai_stack_topology::{Catalog, EnvManifest, Plan, PlanCtx, PlanError, ReleaseManifest};
+use olai_stack_topology::{Catalog, DistributionManifest, EnvManifest, Plan, PlanCtx, PlanError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -256,7 +256,7 @@ impl Draft {
 
     /// The [`release_manifest`](Self::release_manifest), parsed; an
     /// [`Error::ReleaseManifest`](crate::Error::ReleaseManifest) when it isn't one.
-    pub fn parsed_release_manifest(&self) -> crate::Result<Option<ReleaseManifest>> {
+    pub fn parsed_release_manifest(&self) -> crate::Result<Option<DistributionManifest>> {
         parse_release_manifest(self.release_manifest.as_deref())
     }
 
@@ -269,9 +269,13 @@ impl Draft {
     }
 }
 
-pub(crate) fn parse_release_manifest(text: Option<&str>) -> crate::Result<Option<ReleaseManifest>> {
-    text.map(|t| ReleaseManifest::from_json(t).map_err(crate::Error::ReleaseManifest))
-        .transpose()
+pub(crate) fn parse_release_manifest(
+    text: Option<&str>,
+) -> crate::Result<Option<DistributionManifest>> {
+    text.map(|t| {
+        DistributionManifest::from_json(t).map_err(|e| crate::Error::ReleaseManifest(e.to_string()))
+    })
+    .transpose()
 }
 
 /// An environment of a workspace: its editable draft, the vars all its revisions see, and its
@@ -308,7 +312,7 @@ pub struct Revision {
     pub(crate) manifest_toml: String,
     pub(crate) modules: BTreeMap<String, String>,
     pub(crate) vars: VarSet,
-    pub(crate) release_manifest: Option<ReleaseManifest>,
+    pub(crate) release_manifest: Option<DistributionManifest>,
     pub(crate) release_manifest_json: Option<String>,
     pub(crate) digest: String,
     pub(crate) message: Option<String>,
@@ -348,7 +352,7 @@ impl Revision {
 
     /// The release manifest its Neon Functions deploy from, if it has one (see
     /// [`Draft::release_manifest`]).
-    pub fn release_manifest(&self) -> Option<&ReleaseManifest> {
+    pub fn release_manifest(&self) -> Option<&DistributionManifest> {
         self.release_manifest.as_ref()
     }
 

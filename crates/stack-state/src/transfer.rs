@@ -177,7 +177,7 @@ pub fn read_env_dir(dir: &Path) -> Result<Draft> {
         release_manifest,
     };
     if let Some(text) = &draft.release_manifest {
-        olai_stack_topology::ReleaseManifest::from_json(text)
+        olai_stack_topology::DistributionManifest::from_json(text)
             .map_err(|e| Error::ReleaseManifest(format!("{}: {e}", path.display())))?;
     }
     Ok(draft)

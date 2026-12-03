@@ -21,4 +21,3 @@ protected = true
 [[branches]]
 match = "preview/*"
 ttl = "7d"
-authz_reset = "legacy"

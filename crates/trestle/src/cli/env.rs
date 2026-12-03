@@ -30,12 +30,12 @@ use olai_stack_topology::projection::export::{
 };
 use olai_stack_topology::projection::graph_dto;
 use olai_stack_topology::{
-    Catalog, DEPLOY_README_PATH, DEPLOY_SCRIPTS_DIR, DeployPhase, EnvManifest, FeatureChoice,
-    GatewaySettings, Knob, KnobKind, LocalCredentials, ManifestError, MaterializedOutput, ModuleId,
-    NeonRelease, PlanCtx, PlanError, PlatformFeature, RELEASE_MANIFEST_FILE, ReleaseManifest,
-    RenderError, SECRETS_ENV_PATH, Secrets, Selection, TargetId, WORKSPACE_FILE, WorkspaceEnv,
-    WorkspaceManifest, baseline_catalog, baseline_catalog_with, baseline_selection,
-    builtin_targets, graph_mermaid, layout_report,
+    Catalog, DEPLOY_README_PATH, DEPLOY_SCRIPTS_DIR, DeployPhase, DistributionManifest,
+    EnvManifest, FeatureChoice, GatewaySettings, Knob, KnobKind, LocalCredentials, ManifestError,
+    MaterializedOutput, ModuleId, NeonRelease, PlanCtx, PlanError, PlatformFeature,
+    RELEASE_MANIFEST_FILE, RenderError, SECRETS_ENV_PATH, Secrets, Selection, TargetId,
+    WORKSPACE_FILE, WorkspaceEnv, WorkspaceManifest, baseline_catalog, baseline_catalog_with,
+    baseline_selection, builtin_targets, graph_mermaid, layout_report,
 };
 
 use crate::error::{Error, Result};
@@ -1041,13 +1041,13 @@ fn load_secrets(dir: &Path) -> Result<Secrets> {
 
 /// The release manifest saved beside the environment's env.toml in `dir`
 /// ([`RELEASE_MANIFEST_FILE`]), if there is one.
-fn load_release_manifest(dir: &Path) -> Result<Option<ReleaseManifest>> {
+fn load_release_manifest(dir: &Path) -> Result<Option<DistributionManifest>> {
     let path = dir.join(RELEASE_MANIFEST_FILE);
     if !path.is_file() {
         return Ok(None);
     }
     let text = std::fs::read_to_string(&path).map_err(|e| Error::io_at(&path, e))?;
-    ReleaseManifest::from_json(&text)
+    DistributionManifest::from_json(&text)
         .map(Some)
         .map_err(|e| Error::other(format!("{}: {e}", path.display())))
 }

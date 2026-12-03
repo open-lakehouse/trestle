@@ -70,13 +70,14 @@ use crate::address::{AddressError, ServiceRef};
 use crate::catalog::Catalog;
 use crate::catalog::baseline::DATA_ROOT_DEFAULT;
 use crate::catalog::module::{DeclaredSecret, ExtraResource, ModuleId, StackFacts};
+use crate::distribution::DistributionManifest;
 use crate::model::connection::Connection;
 use crate::model::egress::EgressSelection;
 use crate::model::endpoint::{RouteIntent, Scheme};
 use crate::model::placement::{Placement, Vantage};
 use crate::model::platform::{PlatformFeature, PlatformSelection};
 use crate::model::role::{Role, ServiceSpec};
-use crate::neon_deploy::{NeonRelease, ReleaseManifest};
+use crate::neon_deploy::NeonRelease;
 use crate::plan::resolve::{ResolveError, ResolvedGraph};
 use crate::plan::routing::RoutePlan;
 use crate::render::InjectedEnv;
@@ -369,7 +370,7 @@ pub struct PlanCtx {
     /// [`release_manifest`](Self::release_manifest).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neon_release: Option<NeonRelease>,
-    /// That release's `manifest.json`, supplied at plan time by the consumer: the CLI reads
+    /// That release's [distribution manifest](crate::distribution) (its `manifest.json`), supplied at plan time by the consumer: the CLI reads
     /// [`RELEASE_MANIFEST_FILE`](crate::RELEASE_MANIFEST_FILE), an editor's host passes it in the
     /// JSON context. It is read but never written (an [`EnvManifest`](crate::EnvManifest)'s
     /// `env.toml` doesn't hold it; a bundle carries it beside `env.toml`). With one, the Neon
@@ -377,7 +378,7 @@ pub struct PlanCtx {
     /// repository ([`StackFacts::neon_deploy`](crate::StackFacts::neon_deploy)); without one,
     /// each function gets a markdown deploy step.
     #[serde(default, skip_serializing)]
-    pub release_manifest: Option<ReleaseManifest>,
+    pub release_manifest: Option<DistributionManifest>,
     /// The Databricks workspace the environment's apps deploy to (`[context.databricks]`; see
     /// [`databricks_bundle`](crate::databricks_bundle)).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -630,7 +630,10 @@ fn a_version_1_store_migrates_and_keeps_its_revisions() {
 }
 
 const RELEASE: &str = r#"{"schema": 1, "version": "0.0.7", "commit": "abc",
-    "functions": {"unitycatalog": {"secrets": ["UC_SERVER_KEK"]}}, "cli": {"kept": true}}"#;
+    "functions": {"unitycatalog": {"asset": {"name": "unitycatalog.zip", "size": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"},
+    "database": "unitycatalog", "migrate": true, "secrets": ["UC_SERVER_KEK"]}},
+    "future": {"kept": true}}"#;
 
 fn the_release_manifest_rides_with_its_revision(h: &Harness) {
     let store = h.store();
