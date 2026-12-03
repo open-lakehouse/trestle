@@ -63,6 +63,8 @@ pub enum EnvCommand {
     RemoveModule(super::env_store::ModulesArgs),
     /// Set knob overrides in the draft: `module.key=value`.
     SetKnob(super::env_store::SetKnobArgs),
+    /// Store a release manifest with the draft and pin its version (`--manifest <file>`).
+    SetRelease(super::env_store::SetReleaseArgs),
     /// Commit the draft as the environment's next revision.
     Commit(super::env_store::CommitArgs),
     /// List the environment's revisions.
@@ -265,6 +267,7 @@ pub fn run(cmd: EnvCommand) -> Result<()> {
         EnvCommand::AddModule(args) => super::env_store::run_add_module(args),
         EnvCommand::RemoveModule(args) => super::env_store::run_remove_module(args),
         EnvCommand::SetKnob(args) => super::env_store::run_set_knob(args),
+        EnvCommand::SetRelease(args) => super::env_store::run_set_release(args),
         EnvCommand::Commit(args) => super::env_store::run_commit(args),
         EnvCommand::Revisions(args) => super::env_store::run_revisions(args),
         EnvCommand::Diff(args) => super::env_store::run_diff(args),

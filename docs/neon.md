@@ -195,11 +195,14 @@ The planner (#281) reads every Neon coordinate from a variable:
 
 `Plan::neon_requirements()` lists the databases, buckets and functions (by
 slug) one plan needs, plus these variables, so binding a branch can check it
-before anything starts. `unity-catalog-rs` deploys as `unitycatalog`, `headwaters`
-as `headwaters`. A function's entry also carries the environment it is deployed
-with and the names of the secrets its deployment must set: the release manifest's,
-when the environment pins a luminescent-lakehouse release and has its manifest
-([hosting.md](hosting.md#today)), else the module's own.
+before anything starts. `unity-catalog-rs` deploys as `unitycatalog`, `olai-pdp`
+as `authz`, `headwaters` as `headwaters`. A function's entry also carries the
+environment it is deployed with and the names of the secrets its deployment must
+set: the release manifest's, when the environment pins a luminescent-lakehouse
+release and has its manifest ([hosting.md](hosting.md#today)), else the module's
+own. A store-backed environment keeps the manifest with each revision
+([multi-env.md](multi-env.md)), so `trestle up --neon-branch` plans with the same
+list as `env render`.
 `ai_gateway` is set when a module requires `NEON_AI_GATEWAY_TOKEN` (MLflow's
 `neon` upstream).
 

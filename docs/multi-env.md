@@ -56,7 +56,8 @@ platform data directory), which the CLI and the desktop app share.
 
 ```text
 Workspace ─┬─ vars, mesh, source config
-           └─ Environment ─┬─ draft (env.toml + module.yaml texts + vars), vars, head
+           └─ Environment ─┬─ draft (env.toml + module.yaml texts + vars
+                           │         + release manifest), vars, head
                            └─ Revision n (immutable)
 Instance = a revision to run ─── SlotLease (host-wide)
 ```
@@ -67,6 +68,15 @@ Instance = a revision to run ─── SlotLease (host-wide)
   **revision**, which nothing changes afterwards. `env commit -m <message>`
   records what it changes; `env revisions` lists each revision's time and
   message.
+- An environment whose Neon Functions deploy from a luminescent-lakehouse
+  release (`[context.neon_release]`) keeps that release's manifest
+  (`neon-manifest.json`) in its draft and each revision. `env create --from`
+  reads it from beside `env.toml`, and `env set-release <ws>/<env> --manifest
+  <file>` replaces it and pins its version, so a pin bump is one edit and one
+  commit. `env render`, `env create`, `up --neon-branch`, the secret and key
+  commands and a running instance all plan with it, so the functions' env and
+  secrets are the release's everywhere. A manifest that doesn't fit the pin or
+  the environment's functions is refused when it is stored.
 - An **instance** runs one revision. `trestle up demo/dev` runs the head and
   `up demo/dev@2` runs revision 2. Two revisions of one environment run side by
   side, each on its own slot, project and host label.
@@ -380,6 +390,7 @@ Choices made with phase 3 in mind:
 trestle ws create demo --mesh
 trestle env create demo/dev --select unity-catalog-oss,mlflow   # a draft
 trestle env set-knob demo/dev mlflow.log_level=debug
+trestle env set-release demo/dev --manifest manifest.json      # the Neon Functions' release
 trestle env commit demo/dev                                     # r1
 trestle var set demo/dev LOG_LEVEL=info
 printf %s "$TOKEN" | trestle var set demo/dev --secret TOKEN

@@ -276,11 +276,7 @@ fn served_keys(rev: &Revision) -> Result<Vec<KeyName>> {
 
 /// [`served_keys`], each with where its first version comes from, when its module says.
 fn served_key_imports(rev: &Revision) -> Result<Vec<(KeyName, Option<KeyImport>)>> {
-    let catalog = super::env_store::catalog_for(rev.modules())?;
-    let plan = rev
-        .manifest()
-        .plan(&catalog)
-        .map_err(super::env::map_plan_err)?;
+    let plan = super::env_store::plan_revision(rev)?;
     Ok(plan
         .egress
         .iter()

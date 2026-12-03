@@ -1684,3 +1684,180 @@ fn a_keyring_that_exists_ignores_an_existing_kek() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("imported"));
     assert_eq!(uc_keyring(&home)["versions"]["1"], EXISTING_KEY);
 }
+
+/// A copy of the `neon-hybrid` scenario in `dir`, with `edit` applied to its release manifest.
+fn hybrid_copy(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/neon-hybrid");
+    std::fs::create_dir_all(dir).unwrap();
+    for file in ["env.toml", "secrets.env"] {
+        std::fs::copy(scenario.join(file), dir.join(file)).unwrap();
+    }
+    let mut manifest: Value = serde_json::from_str(
+        &std::fs::read_to_string(scenario.join("neon-manifest.json")).unwrap(),
+    )
+    .unwrap();
+    edit(&mut manifest);
+    std::fs::write(
+        dir.join("neon-manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    dir.to_owned()
+}
+
+#[test]
+fn the_release_manifest_is_stored_and_checked_with_the_environment() {
+    let home = Home::new();
+    home.ok(&["ws", "create", "demo"]);
+
+    // One that doesn't fit the pin is refused up front, from a directory or beside a file.
+    let other = hybrid_copy(&home.path("other"), |m| m["version"] = "0.0.8".into());
+    let err = home.fails(&[
+        "env",
+        "create",
+        "demo/dev",
+        "--from",
+        other.to_str().unwrap(),
+    ]);
+    assert!(
+        err.contains("v0.0.8's") && err.contains("pins v0.0.7"),
+        "{err}"
+    );
+    let file = other.join("env.toml");
+    let err = home.fails(&[
+        "env",
+        "create",
+        "demo/dev",
+        "--from",
+        file.to_str().unwrap(),
+    ]);
+    assert!(err.contains("pins v0.0.7"), "{err}");
+
+    // One that fits is stored with the draft and the revision.
+    let good = hybrid_copy(&home.path("good"), |_| {});
+    home.ok(&[
+        "env",
+        "create",
+        "demo/dev",
+        "--from",
+        good.to_str().unwrap(),
+    ]);
+    home.ok(&["env", "commit", "demo/dev"]);
+    let shown = home.json(&["env", "show", "demo/dev@head", "--json"], "environment");
+    assert_eq!(shown["release_manifest"], "0.0.7");
+
+    // A pin bump: the new release's manifest, pinned in one edit, diffed and committed.
+    let next = hybrid_copy(&home.path("next"), |m| m["version"] = "0.0.8".into());
+    let manifest = next.join("neon-manifest.json");
+    home.ok(&[
+        "env",
+        "set-release",
+        "demo/dev",
+        "--manifest",
+        manifest.to_str().unwrap(),
+    ]);
+    let shown = home.json(&["env", "show", "demo/dev", "--json"], "environment");
+    assert_eq!(shown["release_manifest"], "0.0.8");
+    let diff = home.ok(&["env", "diff", "demo/dev"]);
+    assert!(
+        diff.contains("neon-manifest.json") && diff.contains(r#"version = "0.0.8""#),
+        "{diff}"
+    );
+    home.ok(&["env", "commit", "demo/dev"]);
+    let shown = home.json(&["env", "show", "demo/dev@head", "--json"], "environment");
+    assert_eq!(
+        (shown["revision"].as_str(), &shown["release_manifest"]),
+        (Some("2"), &"0.0.8".into())
+    );
+    // The manifest alone is a change to commit.
+    home.ok(&[
+        "env",
+        "set-release",
+        "demo/dev",
+        "--manifest",
+        good.join("neon-manifest.json").to_str().unwrap(),
+    ]);
+    assert!(home.ok(&["env", "commit", "demo/dev"]).contains("r3"));
+
+    // A release without one of the environment's functions is refused, the draft kept.
+    let lacking = hybrid_copy(&home.path("lacking"), |m| {
+        m["version"] = "0.0.9".into();
+        m["functions"].as_object_mut().unwrap().remove("authz");
+    });
+    let err = home.fails(&[
+        "env",
+        "set-release",
+        "demo/dev",
+        "--manifest",
+        lacking.join("neon-manifest.json").to_str().unwrap(),
+    ]);
+    assert!(err.contains("no function `authz`"), "{err}");
+    let shown = home.json(&["env", "show", "demo/dev", "--json"], "environment");
+    assert_eq!(shown["release_manifest"], "0.0.7");
+
+    // So is one whose function requires another the environment doesn't run.
+    let requiring = hybrid_copy(&home.path("requiring"), |m| {
+        m["functions"]["unitycatalog"]["requires"] = serde_json::json!(["workgraph"]);
+    });
+    let err = home.fails(&[
+        "env",
+        "set-release",
+        "demo/dev",
+        "--manifest",
+        requiring.join("neon-manifest.json").to_str().unwrap(),
+    ]);
+    assert!(err.contains("`unitycatalog` needs `workgraph`"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn every_path_plans_a_revision_with_its_release_manifest() {
+    let home = Home::new();
+    home.ok(&["ws", "create", "demo"]);
+    let good = hybrid_copy(&home.path("good"), |_| {});
+    home.ok(&[
+        "env",
+        "create",
+        "demo/dev",
+        "--from",
+        good.to_str().unwrap(),
+    ]);
+    home.ok(&["env", "commit", "demo/dev"]);
+    home.ok(&["ws", "set-neon", "demo", "--project", "proj"]);
+
+    // A revision whose release manifest doesn't fit its pin, past the CLI's checks (another
+    // client of the store, say).
+    {
+        let store = olai_stack_state::Store::open(&home.path("home/state.db")).unwrap();
+        let ws = store.workspace("demo").unwrap().unwrap();
+        let env = store
+            .environments(&ws.id)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name == "dev")
+            .unwrap();
+        let mut draft = env.draft.clone();
+        let mut manifest: Value =
+            serde_json::from_str(draft.release_manifest.as_deref().unwrap()).unwrap();
+        manifest["version"] = "0.0.8".into();
+        draft.release_manifest = Some(manifest.to_string());
+        store.update_draft(&env.id, &draft).unwrap();
+        store.commit_draft(&env.id).unwrap();
+    }
+
+    let mismatch = |err: String| {
+        assert!(
+            err.contains("v0.0.8's") && err.contains("pins v0.0.7"),
+            "{err}"
+        );
+    };
+    mismatch(home.fails(&["up", "demo/dev", "--neon-branch", "main"]));
+    mismatch(home.fails(&["secret", "rotate", "demo/dev@2", "SEARCH_API_KEY"]));
+    mismatch(home.fails(&["key", "show", "demo/dev@2", "unity-catalog-rs/kek"]));
+    // Nothing touched the branch.
+    assert!(
+        home.neon_calls()
+            .iter()
+            .all(|c| !c.starts_with("credentials create"))
+    );
+}
