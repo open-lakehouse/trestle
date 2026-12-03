@@ -1024,7 +1024,7 @@ async fn binding_a_neon_auth_plan_needs_neon_auth_on_the_branch() {
 }
 
 #[tokio::test]
-async fn the_overlay_has_the_branchs_neon_auth() {
+async fn the_overlay_has_its_branch_neon_auth_urls() {
     let neon = FakeNeon::new("proj");
     for slug in ["unitycatalog", "headwaters", "authz"] {
         neon.deploy_function("main", slug);
