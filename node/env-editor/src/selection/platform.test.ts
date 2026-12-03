@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CatalogDto, Integration, Selection } from "../types.js";
 import {
+  defaultProvider,
   featureAvailable,
   featureProvider,
   integrationsOf,
@@ -59,6 +60,56 @@ describe("platform features", () => {
       ),
     ).toBe("other-tracer");
     expect(featureProvider(catalog, selection({}), "identity")).toBeUndefined();
+  });
+
+  test("identity on by default is neon-auth on Neon, the first provider elsewhere", () => {
+    const withNeonAuth = {
+      modules: [
+        ...catalog.modules,
+        { id: "neon-auth", provider_of: "auth" },
+        {
+          id: "neon-storage",
+          provider_of: "object_store",
+          hosted: { kind: "s3", default: { vendor: "neon" } },
+        },
+      ],
+    } as unknown as CatalogDto;
+    const identity = { platform: { identity: true } } as const;
+    expect(featureProvider(withNeonAuth, selection(identity), "identity")).toBe(
+      "authelia",
+    );
+    expect(
+      defaultProvider(
+        withNeonAuth,
+        selection({
+          ...identity,
+          modules: ["unity-catalog-rs"],
+          hosted: {
+            "unity-catalog-rs": {
+              vendor: "neon-function",
+              connection: { kind: "function" },
+            },
+          },
+        } as Partial<Selection>),
+        "identity",
+      ),
+    ).toBe("neon-auth");
+    // A Neon bucket alone makes it a Neon environment too.
+    expect(
+      featureProvider(
+        withNeonAuth,
+        selection({ ...identity, modules: ["neon-storage"] }),
+        "identity",
+      ),
+    ).toBe("neon-auth");
+    // Without `neon-auth` in the catalog, the first provider still.
+    expect(
+      defaultProvider(
+        catalog,
+        selection({ modules: ["neon-storage"] }),
+        "identity",
+      ),
+    ).toBe("authelia");
   });
 
   test("only integration opt-outs are stored", () => {

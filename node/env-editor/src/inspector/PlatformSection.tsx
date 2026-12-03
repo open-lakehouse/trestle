@@ -8,6 +8,7 @@ import {
   Switch,
 } from "@open-lakehouse/ui-kit";
 import {
+  defaultProvider,
   FEATURE_LABEL,
   featureAvailable,
   featureProvider,
@@ -108,7 +109,13 @@ function FeatureControl({
       {on && providers.length > 1 && (
         <Select
           value={provider}
-          onValueChange={(id) => onChange(id === providers[0]?.id ? true : id)}
+          onValueChange={(id) =>
+            onChange(
+              catalog && id === defaultProvider(catalog, selection, feature)
+                ? true
+                : id,
+            )
+          }
         >
           <SelectTrigger
             className="h-8 text-xs"
