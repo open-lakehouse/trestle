@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::gateway::gateway_provider;
+use super::hosted::HostedConnection;
 use super::{PlanCtx, PlanError, Selection, demands::with_selected_providers};
 use crate::catalog::Catalog;
 use crate::catalog::module::ModuleId;
@@ -38,21 +39,33 @@ pub(super) struct Augmented<'a> {
 /// (see [`migrate_platform`]), and any platform-feature provider it selects as a module or
 /// capability made that feature's provider instead. The planner adds the providers itself, so
 /// listing one is the same as turning its feature on.
+///
+/// A provider listed and hosted as a function (`olai-pdp` as a Neon Function) stays a module:
+/// it runs beside the functions that call it, wired by its release, and the stack's gateway
+/// doesn't use it (its identity isn't the functions'), so it turns no feature on. Selecting
+/// its feature (`[selection.platform]`) still does.
 pub(super) fn normalize_platform<'a>(
     selection: &'a Selection,
     catalog: &Catalog,
 ) -> Cow<'a, Selection> {
+    let feature_of = |s: &Selection, m: &ModuleId| {
+        let function_hosted = s
+            .hosted
+            .get(m)
+            .is_some_and(|h| matches!(h.connection, HostedConnection::Function { .. }));
+        if function_hosted {
+            return None;
+        }
+        catalog
+            .get(m)
+            .and_then(|m| m.provider_of())
+            .and_then(PlatformFeature::of_role)
+    };
     let listed = |s: &Selection| {
-        s.modules.iter().any(|m| {
-            catalog
-                .get(m)
-                .and_then(|m| m.provider_of())
-                .and_then(PlatformFeature::of_role)
-                .is_some()
-        }) || s
-            .capabilities
-            .iter()
-            .any(|c| PlatformFeature::of_role(c).is_some())
+        s.modules.iter().any(|m| feature_of(s, m).is_some())
+            || s.capabilities
+                .iter()
+                .any(|c| PlatformFeature::of_role(c).is_some())
     };
     let mut normalized = selection.clone();
     let migrated = migrate_platform(&mut normalized);
@@ -61,11 +74,7 @@ pub(super) fn normalize_platform<'a>(
     }
     let modules = std::mem::take(&mut normalized.modules);
     for module in modules {
-        let feature = catalog
-            .get(&module)
-            .and_then(|m| m.provider_of())
-            .and_then(PlatformFeature::of_role);
-        match feature {
+        match feature_of(&normalized, &module) {
             Some(feature) => {
                 if normalized.platform.get(feature).is_none() {
                     normalized

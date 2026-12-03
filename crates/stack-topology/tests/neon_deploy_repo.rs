@@ -214,16 +214,16 @@ fn the_functions_env_and_secrets_come_from_the_manifest() {
     assert_eq!(authz.env, release_manifest().functions["authz"].env);
     assert_eq!(authz.secrets, ["AUTHZ_TOKEN_UNITYCATALOG"]);
 
-    // Without one, trestle's own configuration, with the policy integration's wiring.
+    // Without one, trestle's own configuration: the decision point runs on the branch, but
+    // nothing of the plan wires Unity Catalog to it (the release does).
     let req = plan(&scenario(false)).neon_requirements();
     let uc = req
         .functions
         .iter()
         .find(|f| f.slug == "unitycatalog")
         .unwrap();
-    assert_eq!(uc.secrets, ["UC_SERVER_KEK", "AUTHZ_TOKEN_UNITYCATALOG"]);
-    assert_eq!(uc.env["AUTHZ_URL"], "${AUTHZ_FUNCTION_URL}");
-    assert_ne!(uc.env, released.env);
+    assert_eq!(uc.secrets, ["UC_SERVER_KEK"]);
+    assert!(!uc.env.contains_key("AUTHZ_URL"));
     let authz = req.functions.iter().find(|f| f.slug == "authz").unwrap();
     assert_eq!(authz.env["PDP_CALLERS"], "UNITYCATALOG=UnityCatalog");
 }
@@ -315,6 +315,22 @@ fn the_deploy_repo_runs_the_decision_point_unity_catalog_calls() {
 }
 
 #[test]
+fn the_decision_point_function_brings_no_gateway_sign_in() {
+    // Listed and hosted as a function, `olai-pdp` is deployed beside the functions that call
+    // it; it doesn't make the gateway a policy engine, so no identity (Authelia) comes along.
+    let out = plan(&scenario(true)).materialize().unwrap();
+    let envoy = file(&out, "modules/envoy/envoy.yaml");
+    assert!(!envoy.contains("ext_authz"), "{envoy}");
+    assert!(
+        out.files
+            .iter()
+            .all(|f| !f.path.starts_with("modules/authelia/")),
+        "{:?}",
+        out.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_function_the_release_requires_must_run_too() {
     // A release saying `unitycatalog` needs `authz` (luminescent-lakehouse#304) refuses an
     // environment without the decision point.
@@ -337,7 +353,6 @@ fn a_function_the_release_requires_must_run_too() {
         .selection
         .modules
         .retain(|m| m.as_str() != "olai-pdp");
-    manifest.selection.platform = Default::default();
     match manifest.plan(&baseline_catalog()) {
         Err(PlanError::NeonRelease(reason)) => {
             assert!(reason.contains("`unitycatalog` needs `authz`"), "{reason}")

@@ -217,3 +217,41 @@ fn policy_by_default_is_still_the_gateways_engine() {
         IntegrationState::Incompatible { .. }
     ));
 }
+
+#[test]
+fn listed_as_a_function_it_turns_no_policy_on() {
+    // Beside a Unity Catalog function, wired by their release: the gateway isn't a policy
+    // engine, so it needs no identity.
+    let listed = Selection::modules(["unity-catalog-rs", "olai-pdp"]);
+    let plan = plan(&as_function(
+        as_function(listed.clone(), "unity-catalog-rs"),
+        "olai-pdp",
+    ))
+    .unwrap();
+    let slugs: Vec<String> = plan
+        .neon_requirements()
+        .functions
+        .into_iter()
+        .map(|f| f.slug)
+        .collect();
+    assert_eq!(slugs, ["authz", "unitycatalog"]);
+    assert!(
+        plan.materialize()
+            .unwrap()
+            .files
+            .iter()
+            .all(|f| !f.path.starts_with("modules/authelia/"))
+    );
+    // Listed as a container it is still the stack's policy engine, which needs identity.
+    assert!(matches!(
+        plan_err(&listed),
+        PlanError::PolicyRequiresIdentity { .. }
+    ));
+}
+
+fn plan_err(selection: &Selection) -> PlanError {
+    match plan(selection) {
+        Err(e) => e,
+        Ok(_) => panic!("expected a plan error"),
+    }
+}

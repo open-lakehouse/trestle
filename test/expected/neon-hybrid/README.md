@@ -9,32 +9,29 @@ runs from anywhere and is safe to re-run. The services, their routes and address
 ```mermaid
 flowchart LR
     n0(["<b>Clients</b>"]):::clients
-    n1["<b>Authelia</b><br/>auth"]:::component
-    n2{{"<b>Envoy</b><br/>gateway"}}:::gateway
-    n5["<b>Omnigent</b><br/>agent platform"]:::component
-    n7["<b>MLflow</b><br/>experiment tracking"]:::component
+    n1{{"<b>Envoy</b><br/>gateway"}}:::gateway
+    n4["<b>Omnigent</b><br/>agent platform"]:::component
+    n6["<b>MLflow</b><br/>experiment tracking"]:::component
     subgraph cloud0["Neon"]
-        n3["<b>Headwaters</b><br/>lineage"]:::external
-        n4["<b>Hosted Postgres</b><br/>relational db"]:::external
-        n6["<b>Neon Object Storage</b><br/>object store"]:::external
-        n8["<b>olai policy decision point</b><br/>policy"]:::external
-        n9["<b>Unity Catalog (Rust)</b><br/>data catalog"]:::external
+        n2["<b>Headwaters</b><br/>lineage"]:::external
+        n3["<b>Hosted Postgres</b><br/>relational db"]:::external
+        n5["<b>Neon Object Storage</b><br/>object store"]:::external
+        n7["<b>olai policy decision point</b><br/>policy"]:::external
+        n8["<b>Unity Catalog (Rust)</b><br/>data catalog"]:::external
     end
-    n0 -->|":9080"| n2
-    n2 -->|"/lineage, /api/v1/lineage 🔒"| n3
-    n2 -->|"/omnigent 🔒"| n5
-    n2 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow 🔒"| n7
-    n2 -->|"/api/2.1/unity-catalog 🔒"| n9
-    n2 -.->|"authn"| n1
-    n5 -->|"PostgreSQL: omnigent · token"| n4
-    n7 -->|"PostgreSQL: mlflow · token"| n4
-    n7 -->|"S3: mlflow · token"| n6
-    n5 -->|"HTTP"| n7
-    n7 -->|"HTTP · token"| n9
-    n3 -->|"PostgreSQL · native"| n4
-    n8 -->|"PostgreSQL · native"| n4
-    n9 -->|"PostgreSQL · native"| n4
-    n9 -.->|"policy"| n8
+    n0 -->|":9080"| n1
+    n1 -->|"/lineage, /api/v1/lineage"| n2
+    n1 -->|"/omnigent"| n4
+    n1 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow"| n6
+    n1 -->|"/api/2.1/unity-catalog"| n8
+    n4 -->|"PostgreSQL: omnigent · token"| n3
+    n6 -->|"PostgreSQL: mlflow · token"| n3
+    n6 -->|"S3: mlflow · token"| n5
+    n4 -->|"HTTP"| n6
+    n6 -->|"HTTP · token"| n8
+    n2 -->|"PostgreSQL · native"| n3
+    n7 -->|"PostgreSQL · native"| n3
+    n8 -->|"PostgreSQL · native"| n3
     classDef clients fill:#f1f5f9,stroke:#64748b
     classDef gateway fill:#ede9fe,stroke:#7c3aed
     classDef component fill:#eff6ff,stroke:#2563eb
@@ -99,35 +96,7 @@ bash deploy/neon-deploy.sh
 
 ## Configure
 
-### 5. Review the sign-in accounts (`authelia`)
-
-Sign-in is on (`[selection.platform] identity`): Authelia checks every API and UI route on the
-gateway's shared listener. Browsers get its login page; API clients send basic auth.
-
-The accounts live in `modules/authelia/users.yml`. It starts with one demo account, username
-`demo` with password `authelia`. Change or remove that account before you share the
-environment. To add, change, or remove users:
-
-1. Edit `modules/authelia/users.yml`. Each user is one block under `users:`. Copy the `demo`
-   block, then change the name, `displayname`, `email`, `groups`, and `password`.
-2. Hash each password (Authelia stores argon2id hashes, not plain text), then paste the printed
-   `$argon2id$…` digest in as the user's `password`:
-
-   ```bash
-   docker run --rm authelia/authelia:latest \
-     authelia crypto hash generate argon2 --password 'choose-a-password'
-   ```
-3. If the stack is already running, restart Authelia so it rereads the file:
-   `docker compose restart authelia`.
-
-The services behind the gateway receive a user's `email` and `displayname` as the
-`Remote-Email` and `Remote-Name` headers, and `groups` as `Remote-Groups`. With policy on, the
-default policy lets any signed-in user read and lets the `writers` or `admins` group write.
-
-`trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive
-re-renders. To start over from the demo account, delete the file and render again.
-
-### 6. Set the AI Gateway's key passphrase (`mlflow`)
+### 5. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -147,7 +116,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 7. Supply the hosted resources' secrets
+### 6. Supply the hosted resources' secrets
 
 The hosted resources read `AUTHZ_FUNCTION_URL`, `HEADWATERS_FUNCTION_URL`, `NEON_S3_ACCESS_KEY_ID`, `NEON_S3_ENDPOINT`, `NEON_S3_REGION`, `NEON_S3_SECRET_ACCESS_KEY`, `PGHOST`, `PGPASSWORD`, `PGUSER`, `UNITYCATALOG_FUNCTION_URL`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:
 
@@ -155,32 +124,9 @@ The hosted resources read `AUTHZ_FUNCTION_URL`, `HEADWATERS_FUNCTION_URL`, `NEON
 trestle env render .
 ```
 
-### 8. Set the services' own credentials
-
-The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.
-
-| Credential | Name in `secrets.env` |
-| --- | --- |
-| Authelia session secret | `LOCAL_AUTHELIA_SESSION_SECRET` |
-| Authelia storage encryption key | `LOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY` |
-| Authelia identity-verification JWT secret | `LOCAL_AUTHELIA_JWT_SECRET` |
-
-To replace them with random ones, add them to `secrets.env` and render again. Rendering writes each value into every file that uses it (`.env`, `modules/*/.env/`, `modules/*/secrets/`, all git-ignored):
-
-```bash
-cat >> secrets.env <<EOF
-LOCAL_AUTHELIA_SESSION_SECRET=$(openssl rand -hex 32)
-LOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY=$(openssl rand -hex 32)
-LOCAL_AUTHELIA_JWT_SECRET=$(openssl rand -hex 32)
-EOF
-trestle env render .
-```
-
-Do this before the first start. Services keep the credentials they first started with in their persisted data (under the data root, `.data/` by default), so a later change also needs that data removed, or the credential changed inside the service.
-
 ## Start
 
-### 9. Start the stack
+### 7. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -188,11 +134,11 @@ Start every service and wait until each one is healthy:
 docker compose up -d --wait
 ```
 
-The gateway then serves the stack at <https://neon-hybrid.localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.
+The gateway then serves the stack at <http://localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.
 
 ## Verify
 
-### 10. Find the AI Gateway's traces (`mlflow`)
+### 8. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named
@@ -203,11 +149,3 @@ tracing on, and turns it back on at each start if it was switched off.
 The server logs `Failed to send trace to MLflow backend: When an mlflow-artifacts URI was
 supplied, …` for each call. That warning is harmless: MLflow has already stored the trace's
 spans in its database and only fails to write an extra copy to artifact storage.
-
-### 11. Trust the gateway's local certificate authority
-
-The gateway serves HTTPS with a certificate from a CA minted for this environment. Copy it out, then add it to your browser or pass it to `curl --cacert`:
-
-```bash
-docker compose cp gateway-certs:/certs/ca.pem .
-```
