@@ -182,11 +182,7 @@ fn check_route_secret(ctx: &Ctx, target: &Target, running: &[Instance], name: &s
 /// The variables the revision's secret server holds: the egress routes' credentials and the
 /// modules' SDS secrets.
 fn served_secrets(rev: &olai_stack_state::Revision) -> Result<Vec<String>> {
-    let catalog = super::env_store::catalog_for(rev.modules())?;
-    let plan = rev
-        .manifest()
-        .plan(&catalog)
-        .map_err(super::env::map_plan_err)?;
+    let plan = super::env_store::plan_revision(rev)?;
     Ok(plan.egress.map(|e| e.secrets).unwrap_or_default())
 }
 

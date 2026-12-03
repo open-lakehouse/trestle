@@ -12,7 +12,8 @@ use clap::Args;
 use olai_stack_runtime::MaskedVar;
 use olai_stack_state::{Draft, Environment, Revision, Store, VarSet, VarValue, read_env_dir};
 use olai_stack_topology::{
-    Catalog, EnvManifest, ModuleId, PlanCtx, Selection, baseline_catalog, baseline_selection,
+    Catalog, EnvManifest, ModuleId, NeonRelease, PlanCtx, RELEASE_MANIFEST_FILE, ReleaseManifest,
+    Selection, baseline_catalog, baseline_selection,
 };
 use serde::Serialize;
 
@@ -31,13 +32,25 @@ pub struct CreateArgs {
     pub target: Target,
 
     /// Start from this `env.toml`, or an environment directory holding one (with the module
-    /// manifests it lists). Defaults to the default lakehouse selection.
+    /// manifests it lists). A release manifest beside it (`neon-manifest.json`) is stored with
+    /// the draft. Defaults to the default lakehouse selection.
     #[clap(long, conflicts_with = "select")]
     pub from: Option<PathBuf>,
 
     /// Module ids to select instead of the default lakehouse, e.g. `--select postgres,mlflow`.
     #[clap(long = "select", value_name = "MODULE[,MODULE]", value_delimiter = ',')]
     pub select: Vec<String>,
+}
+
+#[derive(Args, Clone)]
+pub struct SetReleaseArgs {
+    /// `<ws>/<env>`.
+    pub target: Target,
+
+    /// The release's `manifest.json` (e.g. `gh release download v0.0.8 --repo
+    /// open-lakehouse/luminescent-lakehouse -p manifest.json`). The draft pins its version.
+    #[clap(long)]
+    pub manifest: PathBuf,
 }
 
 #[derive(Args, Clone)]
@@ -149,13 +162,29 @@ pub(super) fn catalog_for(modules: &BTreeMap<String, String>) -> Result<Catalog>
     Ok(catalog)
 }
 
-/// Check that `draft` plans (without secrets, so hosted references stay as they are).
+/// Plan `rev` without secrets, against its module manifests and with its release manifest
+/// ([`Revision::plan_ctx`]): what every command reading a revision's functions, secrets or
+/// keys plans with, so it agrees with `env render`.
+pub(super) fn plan_revision(rev: &Revision) -> Result<olai_stack_topology::Plan> {
+    rev.plan(&catalog_for(rev.modules())?).map_err(map_plan_err)
+}
+
+/// Check that `draft` plans (without secrets, so hosted references stay as they are), with
+/// its release manifest: one that doesn't fit its pin or its functions is refused here, as
+/// `env render` refuses it.
 fn validate(draft: &Draft) -> Result<()> {
-    draft
-        .manifest
-        .plan(&catalog_for(&draft.modules)?)
+    catalog_for(&draft.modules)?
+        .plan(&draft.manifest.selection, &draft.plan_ctx()?)
         .map(drop)
         .map_err(map_plan_err)
+}
+
+/// The text of the release manifest at `path`, checked to be one.
+fn read_release_manifest(path: &std::path::Path) -> Result<(String, ReleaseManifest)> {
+    let text = std::fs::read_to_string(path).map_err(|e| Error::io_at(path, e))?;
+    let manifest = ReleaseManifest::from_json(&text)
+        .map_err(|e| Error::other(format!("{}: {e}", path.display())))?;
+    Ok((text, manifest))
 }
 
 pub(super) fn run_create(args: CreateArgs) -> Result<()> {
@@ -169,10 +198,20 @@ pub(super) fn run_create(args: CreateArgs) -> Result<()> {
         .ok_or_else(|| Error::other("`env create` needs <ws>/<env>"))?;
     let draft = match &args.from {
         Some(path) if path.is_dir() => read_env_dir(path)?,
-        Some(path) => Draft::new(
-            EnvManifest::read_from(path)
-                .map_err(|e| Error::other(format!("reading {}: {e}", path.display())))?,
-        ),
+        Some(path) => {
+            let mut draft = Draft::new(
+                EnvManifest::read_from(path)
+                    .map_err(|e| Error::other(format!("reading {}: {e}", path.display())))?,
+            );
+            let beside = path
+                .parent()
+                .unwrap_or(std::path::Path::new("."))
+                .join(RELEASE_MANIFEST_FILE);
+            if beside.is_file() {
+                draft.release_manifest = Some(read_release_manifest(&beside)?.0);
+            }
+            draft
+        }
         None => {
             let selection = if args.select.is_empty() {
                 baseline_selection()
@@ -227,6 +266,30 @@ pub(super) fn run_remove_module(args: ModulesArgs) -> Result<()> {
     })
 }
 
+/// `env set-release`: store a release manifest with the draft and pin its version, so a pin
+/// bump is one edit and one commit.
+pub(super) fn run_set_release(args: SetReleaseArgs) -> Result<()> {
+    let (text, manifest) = read_release_manifest(&args.manifest)?;
+    edit(&args.target, |draft| {
+        let release = draft
+            .manifest
+            .context
+            .neon_release
+            .get_or_insert_with(|| NeonRelease {
+                version: String::new(),
+                repository: None,
+                web_origin: None,
+            });
+        release.version = manifest
+            .version
+            .strip_prefix('v')
+            .unwrap_or(&manifest.version)
+            .to_owned();
+        draft.release_manifest = Some(text);
+        Ok(())
+    })
+}
+
 pub(super) fn run_set_knob(args: SetKnobArgs) -> Result<()> {
     edit(&args.target, |draft| {
         for ((module, key), value) in &args.knobs {
@@ -266,7 +329,8 @@ fn revision_toml(env: &Environment, rev: &Revision) -> Result<String> {
 pub(super) fn draft_differs(env: &Environment, rev: &Revision) -> Result<bool> {
     Ok(draft_toml(env)? != revision_toml(env, rev)?
         || &env.draft.modules != rev.modules()
-        || &env.draft.vars != rev.vars())
+        || &env.draft.vars != rev.vars()
+        || env.draft.release_manifest.as_deref() != rev.release_manifest_json())
 }
 
 pub(super) fn run_commit(args: CommitArgs) -> Result<()> {
@@ -403,7 +467,10 @@ fn texts(store: &Store, env: &Environment, rev: Rev) -> Result<Texts> {
         Rev::Draft => Texts {
             label: "draft".into(),
             manifest: draft_toml(env)?,
-            modules: env.draft.modules.clone(),
+            modules: with_release_manifest(
+                &env.draft.modules,
+                env.draft.release_manifest.as_deref(),
+            ),
             vars: vars_text(&env.draft.vars),
         },
         rev => {
@@ -411,11 +478,24 @@ fn texts(store: &Store, env: &Environment, rev: Rev) -> Result<Texts> {
             Texts {
                 label: format!("r{}", r.number()),
                 manifest: revision_toml(env, &r)?,
-                modules: r.modules().clone(),
+                modules: with_release_manifest(r.modules(), r.release_manifest_json()),
                 vars: vars_text(r.vars()),
             }
         }
     })
+}
+
+/// The files a diff compares beside `env.toml`: the module manifests and the release manifest,
+/// under the name it has beside `env.toml`.
+fn with_release_manifest(
+    modules: &BTreeMap<String, String>,
+    release: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut files = modules.clone();
+    if let Some(text) = release {
+        files.insert(RELEASE_MANIFEST_FILE.to_owned(), text.to_owned());
+    }
+    files
 }
 
 /// A unified diff of `a` → `b`, labelled `path`; empty when they are equal.
@@ -512,6 +592,9 @@ struct EnvDetail {
     modules: Vec<String>,
     knobs: BTreeMap<String, BTreeMap<String, String>>,
     module_manifests: Vec<String>,
+    /// The version of the release manifest stored with it, if it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_manifest: Option<String>,
     vars: Vec<VarRow>,
 }
 
@@ -543,13 +626,14 @@ pub(super) fn run_show(args: ShowArgs) -> Result<()> {
             }
         });
     }
-    let (revision_label, digest, manifest, modules, vars) = match args.target.rev {
+    let (revision_label, digest, manifest, modules, vars, release) = match args.target.rev {
         None | Some(Rev::Draft) => (
             "draft".to_owned(),
             None,
             env.draft.manifest.clone(),
             env.draft.modules.keys().cloned().collect(),
             var_rows(&env.draft.vars, "draft"),
+            env.draft.parsed_release_manifest()?,
         ),
         rev => {
             let r = revision(&ctx.store, &env, rev)?;
@@ -559,6 +643,7 @@ pub(super) fn run_show(args: ShowArgs) -> Result<()> {
                 r.manifest().clone(),
                 r.modules().keys().cloned().collect(),
                 var_rows(r.vars(), "revision"),
+                r.release_manifest().cloned(),
             )
         }
     };
@@ -576,6 +661,7 @@ pub(super) fn run_show(args: ShowArgs) -> Result<()> {
             .map(|(m, k)| (m.to_string(), k.clone().into_iter().collect()))
             .collect(),
         module_manifests: modules,
+        release_manifest: release.map(|m| m.version),
         vars,
     };
     emit(args.json, "environment", &detail, |d| {
@@ -589,6 +675,9 @@ pub(super) fn run_show(args: ShowArgs) -> Result<()> {
         }
         for m in &d.module_manifests {
             println!("module manifest: {m}");
+        }
+        if let Some(version) = &d.release_manifest {
+            println!("release manifest: v{version} ({RELEASE_MANIFEST_FILE})");
         }
         for v in &d.vars {
             println!("var {v}");

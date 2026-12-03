@@ -223,13 +223,10 @@ async fn create(ctx: &Ctx, neon: &dyn NeonControl, args: CreateArgs) -> Result<(
     Ok(())
 }
 
-/// What the revision needs of a Neon branch, from a plan of it without secrets.
+/// What the revision needs of a Neon branch, from a plan of it without secrets: with its
+/// release manifest, so the functions' env and secrets are the release's.
 pub(super) fn requirements(revision: &Revision) -> Result<NeonRequirements> {
-    let catalog = super::env_store::catalog_for(revision.modules())?;
-    let plan = revision
-        .manifest()
-        .plan(&catalog)
-        .map_err(super::env::map_plan_err)?;
+    let plan = super::env_store::plan_revision(revision)?;
     Ok(plan.neon_requirements())
 }
 
