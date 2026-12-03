@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
-use olai_stack_topology::{EnvManifest, MAX_SLOT, WORKSPACE_FILE, WorkspaceEnv, WorkspaceManifest};
+use olai_stack_topology::{
+    EnvManifest, MAX_SLOT, RELEASE_MANIFEST_FILE, WORKSPACE_FILE, WorkspaceEnv, WorkspaceManifest,
+};
 
 use crate::error::{Error, Result};
 use crate::model::{Draft, EnvironmentId, InstanceId, Revision, Workspace, WorkspaceId};
@@ -16,7 +18,8 @@ pub const ENV_FILE: &str = "env.toml";
 impl Store {
     /// Import the workspace directory `dir` (a `trestle-workspace.toml` and one environment
     /// directory per member) as a new workspace. Each member becomes an environment whose
-    /// draft is its `env.toml` and the module manifests it lists, committed as revision 1.
+    /// draft is its `env.toml`, the module manifests it lists and its release manifest
+    /// ([`read_env_dir`]), committed as revision 1.
     ///
     /// Slots are not imported: the store leases them per instance, host-wide. Nor is
     /// `secrets.env`: the store holds secret references, not values.
@@ -139,15 +142,20 @@ fn write_workspace(ws: &Workspace, members: &[(String, u16, Revision)], dir: &Pa
     write(&dir.join(WORKSPACE_FILE), &manifest.to_toml()?)
 }
 
-/// Write the revision's `env.toml` and module manifests into `dir`.
+/// Write the revision's `env.toml`, module manifests and release manifest into `dir`.
 fn write_env_dir(revision: &Revision, dir: &Path) -> Result<()> {
     for (rel, text) in revision.modules() {
         write(&dir.join(safe_relative(rel)?), text)?;
     }
+    if let Some(json) = revision.release_manifest_json() {
+        write(&dir.join(RELEASE_MANIFEST_FILE), json)?;
+    }
     write(&dir.join(ENV_FILE), revision.manifest_toml())
 }
 
-/// An environment directory's `env.toml` and the module manifests it lists, as a draft.
+/// An environment directory's `env.toml`, the module manifests it lists and the release
+/// manifest beside it (`neon-manifest.json`, when there is one), as a draft. An
+/// [`Error::ReleaseManifest`] when that file isn't a release manifest.
 pub fn read_env_dir(dir: &Path) -> Result<Draft> {
     let manifest = EnvManifest::read_from(&dir.join(ENV_FILE))?;
     let mut modules = BTreeMap::new();
@@ -156,11 +164,23 @@ pub fn read_env_dir(dir: &Path) -> Result<Draft> {
         let text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
         modules.insert(rel.clone(), text);
     }
-    Ok(Draft {
+    let path = dir.join(RELEASE_MANIFEST_FILE);
+    let release_manifest = match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(Error::io(&path, e)),
+    };
+    let draft = Draft {
         manifest,
         modules,
         vars: Default::default(),
-    })
+        release_manifest,
+    };
+    if let Some(text) = &draft.release_manifest {
+        olai_stack_topology::ReleaseManifest::from_json(text)
+            .map_err(|e| Error::ReleaseManifest(format!("{}: {e}", path.display())))?;
+    }
+    Ok(draft)
 }
 
 /// `rel` if it stays inside the directory it is relative to.

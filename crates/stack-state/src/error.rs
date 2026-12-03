@@ -102,6 +102,9 @@ pub enum Error {
     /// A workspace manifest didn't (de)serialize.
     #[error(transparent)]
     Workspace(#[from] olai_stack_topology::WorkspaceError),
+    /// A release manifest (`neon-manifest.json`) isn't one this crate reads.
+    #[error("release manifest: {0}")]
+    ReleaseManifest(String),
     /// A stored JSON column didn't (de)serialize.
     #[error("state store JSON: {0}")]
     Json(#[from] serde_json::Error),

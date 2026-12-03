@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::model::{
     Attachment, AttachmentId, Desired, Draft, Environment, EnvironmentId, Instance, InstanceId,
     RemoteLocation, Revision, SlotLease, SourceBinding, VarScope, VarSet, Workspace, WorkspaceId,
-    digest,
+    digest, parse_release_manifest,
 };
 #[cfg(feature = "postgres")]
 use crate::pg::{self, PgSession};
@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_revision_message.sql"),
     include_str!("../migrations/0003_local_split.sql"),
+    include_str!("../migrations/0004_release_manifest.sql"),
 ];
 
 /// The schema version of the local `state.db` this crate writes and reads.
@@ -616,6 +617,7 @@ impl Store {
         mut draft: Draft,
     ) -> Result<Environment> {
         check_name(name)?;
+        draft.parsed_release_manifest()?;
         draft.manifest.context.env_name = name.to_owned();
         let env = Environment {
             id: EnvironmentId::generate(),
@@ -629,8 +631,8 @@ impl Store {
         self.shared.write(|sql| {
             sql.execute(
                 "INSERT INTO environment (id, workspace_id, name, draft, draft_modules, \
-                 draft_vars, vars, head, draft_version, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, 0, $8)",
+                 draft_vars, draft_release_manifest, vars, head, draft_version, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, 0, $9)",
                 args![
                     &env.id.0,
                     &workspace.0,
@@ -638,6 +640,7 @@ impl Store {
                     env.draft.manifest.to_toml()?,
                     json(&env.draft.modules)?,
                     json(&env.draft.vars)?,
+                    env.draft.release_manifest.clone(),
                     json(&env.vars)?,
                     now()
                 ],
@@ -791,8 +794,8 @@ impl Store {
         self.shared.write(|sql| {
             let row = sql
                 .query_opt(
-                    "SELECT draft, draft_modules, draft_vars, head FROM environment \
-                     WHERE id = $1 FOR UPDATE",
+                    "SELECT draft, draft_modules, draft_vars, head, draft_release_manifest \
+                     FROM environment WHERE id = $1 FOR UPDATE",
                     args![&id.0],
                 )?
                 .ok_or_else(|| not_found("environment", &id.0))?;
@@ -800,11 +803,14 @@ impl Store {
             let modules: BTreeMap<String, String> = from_json(&row.text(1)?)?;
             let vars: VarSet = from_json(&row.text(2)?)?;
             let number = row.opt_u32(3)?.unwrap_or(0) + 1;
-            let digest = digest(&draft, &modules, &vars)?;
+            let release_manifest_json = row.opt_text(4)?;
+            let release_manifest = parse_release_manifest(release_manifest_json.as_deref())?;
+            let digest = digest(&draft, &modules, &vars, release_manifest_json.as_deref())?;
             let created_at = now();
             sql.execute(
                 "INSERT INTO revision (environment_id, number, manifest, modules, vars, digest, \
-                 message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 message, created_at, release_manifest) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
                 args![
                     &id.0,
                     number,
@@ -813,7 +819,8 @@ impl Store {
                     json(&vars)?,
                     &digest,
                     message.clone(),
-                    created_at
+                    created_at,
+                    release_manifest_json.clone()
                 ],
             )?;
             sql.execute(
@@ -827,6 +834,8 @@ impl Store {
                 manifest_toml: draft,
                 modules,
                 vars,
+                release_manifest,
+                release_manifest_json,
                 digest,
                 message,
                 created_at: time_of(created_at),
@@ -1228,7 +1237,7 @@ fn workspace_row(r: &Row) -> Result<Workspace> {
 }
 
 const ENV_COLUMNS: &str = "SELECT id, workspace_id, name, draft, draft_modules, draft_vars, vars, \
-     head, draft_version FROM environment";
+     head, draft_version, draft_release_manifest FROM environment";
 
 fn environment_row(r: &Row) -> Result<Environment> {
     Ok(Environment {
@@ -1239,6 +1248,7 @@ fn environment_row(r: &Row) -> Result<Environment> {
             manifest: EnvManifest::from_toml(&r.text(3)?)?,
             modules: from_json(&r.text(4)?)?,
             vars: from_json(&r.text(5)?)?,
+            release_manifest: r.opt_text(9)?,
         },
         vars: from_json(&r.text(6)?)?,
         head: r.opt_u32(7)?,
@@ -1261,25 +1271,30 @@ fn environment_in(sql: &mut dyn Sql, id: &EnvironmentId, lock: bool) -> Result<E
 
 /// Write `draft` as the environment's draft, bumping its version.
 fn write_draft(sql: &mut dyn Sql, id: &EnvironmentId, draft: &Draft) -> Result<()> {
+    draft.parsed_release_manifest()?;
     sql.execute(
         "UPDATE environment SET draft = $2, draft_modules = $3, draft_vars = $4, \
-         draft_version = draft_version + 1 WHERE id = $1",
+         draft_release_manifest = $5, draft_version = draft_version + 1 WHERE id = $1",
         args![
             &id.0,
             draft.manifest.to_toml()?,
             json(&draft.modules)?,
-            json(&draft.vars)?
+            json(&draft.vars)?,
+            draft.release_manifest.clone()
         ],
     )?;
     Ok(())
 }
 
 const REV_COLUMNS: &str = "SELECT environment_id, number, manifest, modules, vars, digest, \
-     message, created_at FROM revision";
+     message, created_at, release_manifest FROM revision";
 
 fn revision_row(r: &Row) -> Result<Revision> {
     let manifest_toml = r.text(2)?;
+    let release_manifest_json = r.opt_text(8)?;
     Ok(Revision {
+        release_manifest: parse_release_manifest(release_manifest_json.as_deref())?,
+        release_manifest_json,
         environment: EnvironmentId(r.text(0)?),
         number: r.u32(1)?,
         manifest: EnvManifest::from_toml(&manifest_toml)?,

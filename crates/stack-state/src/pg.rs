@@ -24,7 +24,10 @@ use crate::sql::{DbError, Row, Sql, Value};
 /// The migrations of the shared schema on Postgres, in order: migration `n` (1-based) takes
 /// it from version `n - 1` to `n`. They're separate from SQLite's: the local `state.db` holds
 /// more (instances, leases, attachments) and has its own history.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/postgres/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/postgres/0001_init.sql"),
+    include_str!("../migrations/postgres/0002_release_manifest.sql"),
+];
 
 /// The version of the shared schema on Postgres this crate writes and reads.
 pub const REMOTE_SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

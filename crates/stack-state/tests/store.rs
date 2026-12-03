@@ -613,6 +613,9 @@ fn a_version_1_store_migrates_and_keeps_its_revisions() {
     let env = &store.environments(&env.id).unwrap()[0];
     let r1 = store.revision(&env.id, 1).unwrap();
     assert_eq!(r1.message(), None);
+    // Nor a release manifest, and its digest is as it was.
+    assert_eq!(r1.release_manifest_json(), None);
+    assert_eq!(r1.digest(), "d");
     assert_eq!(
         r1.created_at(),
         std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)
@@ -626,7 +629,67 @@ fn a_version_1_store_migrates_and_keeps_its_revisions() {
     );
 }
 
+const RELEASE: &str = r#"{"schema": 1, "version": "0.0.7", "commit": "abc",
+    "functions": {"unitycatalog": {"secrets": ["UC_SERVER_KEK"]}}, "cli": {"kept": true}}"#;
+
+fn the_release_manifest_rides_with_its_revision(h: &Harness) {
+    let store = h.store();
+    let ws = store.create_workspace("demo", false).unwrap();
+    let env = store
+        .create_environment(&ws.id, "dev", draft(&["unity-catalog-oss"]))
+        .unwrap();
+    let without = store.commit_draft(&env.id).unwrap();
+    assert_eq!(without.release_manifest(), None);
+    assert_eq!(without.plan_ctx().release_manifest, None);
+
+    let mut pinned = draft(&["unity-catalog-oss"]);
+    pinned.release_manifest = Some(RELEASE.into());
+    store.update_draft(&env.id, &pinned).unwrap();
+    assert_eq!(
+        store
+            .environment(&env.id)
+            .unwrap()
+            .draft
+            .release_manifest
+            .as_deref(),
+        Some(RELEASE)
+    );
+    let with = store.commit_draft(&env.id).unwrap();
+    // Stored as the release wrote it, fields the planner ignores included, and planned with.
+    assert_eq!(with.release_manifest_json(), Some(RELEASE));
+    assert_eq!(with.release_manifest().unwrap().version, "0.0.7");
+    assert_eq!(
+        with.plan_ctx().release_manifest.unwrap().functions["unitycatalog"].secrets,
+        ["UC_SERVER_KEK"]
+    );
+    assert_eq!(store.revision(&env.id, 2).unwrap(), with);
+    // Part of the digest: the same env.toml with a release manifest is other content.
+    assert_ne!(with.digest(), without.digest());
+
+    // A draft whose release manifest isn't one is refused, and the draft kept.
+    let mut broken = pinned.clone();
+    broken.release_manifest = Some(r#"{"schema": 2}"#.into());
+    assert!(matches!(
+        store.update_draft(&env.id, &broken),
+        Err(Error::ReleaseManifest(_))
+    ));
+    assert!(matches!(
+        store.create_environment(&ws.id, "other", broken),
+        Err(Error::ReleaseManifest(_))
+    ));
+    assert_eq!(
+        store
+            .environment(&env.id)
+            .unwrap()
+            .draft
+            .release_manifest
+            .as_deref(),
+        Some(RELEASE)
+    );
+}
+
 on_both!(
+    the_release_manifest_rides_with_its_revision,
     drafts_commit_to_numbered_revisions,
     names_are_validated_and_unique,
     vars_hold_literals_and_secret_references,

@@ -6,7 +6,8 @@ platform data directory, and it holds:
 
 - **workspaces** with their vars
 - **environments**: an editable draft (the placement-free `env.toml`, the `module.yaml`
-  texts it lists, vars) and a head
+  texts it lists, vars, and the release manifest (`neon-manifest.json`) its Neon Functions
+  deploy from) and a head
 - **revisions**: numbered, immutable snapshots of a draft, with a digest, the time they
   were committed and an optional message
 - **instances**: a revision to run, its desired state, overrides and overlay sources
