@@ -1,0 +1,1 @@
+ERROR: No GET /projects/{project_id}/branches/{branch_id}/functions/{slug}/deployments in the spec. Available: POST. Pass -X POST.

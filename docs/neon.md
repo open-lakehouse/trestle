@@ -4,7 +4,9 @@ Status: spike for WP2 (open-lakehouse/trestle#272), run on 2026-11-02 against
 `neon` 8.16.0 (Homebrew), in a throwaway project in the open-lakehouse org. It was
 re-captured on 2026-12-01 against `neon` 9.9.2 for #486, which added `neon deploy`, a
 function's env and Neon Auth. The captured output is in
-`crates/stack-runtime/tests/fixtures/neon/9.9.2/`.
+`crates/stack-runtime/tests/fixtures/neon/9.9.2/`. On 2026-12-03 the function-env
+steps were captured again against `neon` 9.11.2 for #498, into `…/neon/9.11.2/`
+(those files only: the full run stopped later, at `neon-auth domain add`).
 `scripts/neon-capture/capture.sh <project-id> <org-id>` re-captures it on the
 project's default branch, and puts the branch back as it found it. `scrub.py` strips
 secrets and personal data. The `NeonControl` trait (#274) and its `FakeNeon` are built
@@ -33,7 +35,7 @@ on these fixtures. The tests replay them through a stub `neon`
 | Databases | `neon databases list/create --branch <b> [--owner-name <role>]` | JSON |
 | Apply a `neon.ts` | `neon deploy --branch <b> --no-env-pull [--update-existing] [--allow-protected]`, run in the directory holding `neon.ts` | **JSON report** (`applied[]`, `conflicts`, `warnings`) on stdout, and a sentence on stderr even on success |
 | A function's env | `neon functions get <slug> --list-env-variables` (`-E`) | the function, with `environment` (names only) on `active_deployment` and `current_deployment` |
-| Set a function's env | `neon functions deploy <slug> --src <dir> --no-bundle --env K=V …` | the new deployment, with its `environment` names |
+| Set a function's env | `neon deploy --branch <b> --no-env-pull --update-existing --allow-protected` of a throwaway `neon.ts` declaring just the function, each value read from the CLI's environment (CLI 9.11.2; see below) | the `neon deploy` report, with `envSet` names |
 | Neon Auth | `neon neon-auth status/enable --branch <b>` | JSON (`base_url`, `jwks_url`, …). **When it's off, `status` exits 0 and prints a sentence, even with `--output json`** |
 | OAuth server | `neon neon-auth config oauth-server get/update` | JSON (`update` prints the new state) |
 | Trusted domains | `neon neon-auth domain list/add <url>` | `list`: JSON; **`add`: a sentence** |
@@ -116,11 +118,25 @@ status when off, and the lines around a function deploy) as text.
     a missing one.
 - **A function's env is set by deploying it again.** No verb sets env alone:
   `functions deploy <slug> --src <dir> --no-bundle --env K=V` uploads `<dir>` as it is
-  (it must hold `index.mjs` or `index.js`). The values are arguments, so other
-  processes on the machine can read them (`ps`) while it runs; trestle's error
-  messages redact them. A second deploy's `--env` **adds to the
-  env** rather than replacing it (`SPIKE_A`, then `SPIKE_B`, gives both). A child
-  branch gets its parent's function env with the function.
+  (it must hold `index.mjs` or `index.js`), but takes the values as arguments, which
+  other processes on the machine can read (`ps`) while it runs. A second deploy's
+  `--env` **adds to the env** rather than replacing it (`SPIKE_A`, then `SPIKE_B`,
+  gives both). A child branch gets its parent's function env with the function.
+- The API has no way around argv through the CLI either (checked with CLI 9.11.2,
+  2026-12-03, #498). `PATCH …/functions/{slug}` takes only `name`.
+  `POST …/functions/{slug}/deployments` without `zip` redeploys the latest bundle with a
+  new `environment`, but it takes only multipart: `neon api -d -` (stdin) sends JSON,
+  which it refuses ("unexpected Content-Type: application/json"), and the CLI
+  JSON-encodes a body that doesn't parse as JSON, so a hand-written multipart body
+  arrives as a string ("multipart: NextPart: EOF").
+- So `NeonCli::set_function_env` writes a throwaway `neon.ts` declaring just the
+  function (its current `name`, `source` the built directory, `bundler: "none"`) whose
+  `env` reads each value from `process.env.TRESTLE_FUNCTION_ENV_<n>`, and runs
+  `neon deploy` there with those variables in the CLI's environment. No value is on
+  argv or in the file, and a value named like one the CLI reads (`NEON_API_KEY`)
+  doesn't change the CLI's login. It needs no `@neon/config`: a plain object
+  evaluates. It **adds to the env** like `--env` (`envUnset` stays empty) and leaves
+  the branch's other functions alone.
 - `functions get -E` lists names only, never values. For a function the branch
   doesn't have, it fails with "function not visible on branch", so
   `NeonControl::function_env` checks `functions list` first and returns `None`.
@@ -132,7 +148,8 @@ status when off, and the lines around a function deploy) as text.
 ## `neon deploy`
 
 - It applies the `neon.ts` in its working directory (or `--config`). It evaluates the
-  file with jiti, so `@neon/config` must be installed next to it.
+  file with jiti, so a `neon.ts` that imports `@neon/config` needs it installed next to
+  it; one that exports a plain object doesn't.
 - Without `--update-existing` it asks before overriding branch settings that differ,
   and without `--allow-protected` it asks before touching a protected branch, so a
   non-interactive caller passes both. `--no-env-pull` skips writing a `.env` with the

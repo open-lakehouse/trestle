@@ -104,6 +104,56 @@ n functions get spikefn --branch "$def" --list-env-variables >functions-get-env-
 n functions get nosuchfn --branch "$def" --list-env-variables >functions-get-missing.out \
   2>functions-get-missing.err || true
 
+# A function's env through the API, the body on stdin so no value reaches argv (#498):
+# `POST …/functions/{slug}/deployments` without `zip` redeploys the latest bundle with the new
+# `environment` (a JSON-encoded string map). The endpoint is multipart; first a JSON body as
+# `neon api -d -` sends it, then the same as multipart/form-data. After each, the env names:
+# does it replace the env, or add to it as `--env` does?
+fnapi="/projects/$P/branches/$main/functions/spikefn"
+neon api "$fnapi/deployments" --describe >api-deployments-describe.txt 2>&1 || true
+printf '%s' '{"environment":"{\"SPIKE_C\":\"three\"}"}' |
+  neon api "$fnapi/deployments" -X POST -d - -i >api-deployments-json.out \
+  2>api-deployments-json.err || true
+sleep 5
+n functions get spikefn --branch "$def" >functions-get-after-json.json
+n functions get spikefn --branch "$def" --list-env-variables >functions-get-env-after-json.json
+boundary=trestle-capture-boundary
+printf -- '--%s\r\nContent-Disposition: form-data; name="environment"\r\n\r\n%s\r\n--%s--\r\n' \
+  "$boundary" '{"SPIKE_D":"four"}' "$boundary" |
+  neon api "$fnapi/deployments" -X POST -d - -i \
+    -H "Content-Type:multipart/form-data; boundary=$boundary" >api-deployments-multipart.out \
+  2>api-deployments-multipart.err || true
+sleep 5
+n functions get spikefn --branch "$def" >functions-get-after-multipart.json
+n functions get spikefn --branch "$def" --list-env-variables \
+  >functions-get-env-after-multipart.json
+# Neither works: `neon api -d` always sends JSON (it JSON-encodes a body that doesn't parse),
+# and the endpoint takes only multipart. So `NeonCli::set_function_env` deploys a `neon.ts`
+# declaring just the function, its values read from the CLI's process environment (under
+# names of its own, so a value never reaches argv and a secret named like one the CLI reads,
+# NEON_API_KEY, doesn't change the CLI's login). Like `--env`, it adds to the env.
+envdeploy=$(mktemp -d)
+trap 'rm -rf "$fn" "$envdeploy"' EXIT
+mkdir "$envdeploy/spikefn"
+printf 'export default { fetch() { return new Response("ok"); } };\n' >"$envdeploy/spikefn/index.mjs"
+cat >"$envdeploy/neon.ts" <<'TS'
+export default {
+  functions: {
+    "spikefn": {
+      name: "spikefn",
+      source: "./spikefn",
+      bundler: "none",
+      env: { "SPIKE_E": process.env["TRESTLE_FUNCTION_ENV_0"]! },
+    },
+  },
+};
+TS
+n functions get spikefn --branch "$def" >functions-get-before-env-deploy.json
+(cd "$envdeploy" && TRESTLE_FUNCTION_ENV_0=five neon deploy --project-id "$P" --branch "$def" \
+  --no-env-pull --update-existing --allow-protected --output json) >deploy-function-env.out \
+  2>deploy-function-env.err
+n functions get spikefn --branch "$def" --list-env-variables >functions-get-env-after-deploy.json
+
 # `neon deploy`: a neon.ts declaring a second function (with env), applied to main.
 deploy=$(mktemp -d)
 trap 'rm -rf "$fn" "$deploy"' EXIT
