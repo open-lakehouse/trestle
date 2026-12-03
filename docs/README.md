@@ -25,6 +25,9 @@ Design records and deeper explanations for Trestle.
 - [Hosting](hosting.md): where an environment's parts run (one orchestrator,
   Compose or Kubernetes, plus Neon, Databricks and cloud sites), the
   reachability check between them, and what each place renders. Design.
+- [Environment host](environment-host.md): the host core behind `trestle up`
+  and the desktop app, `trestle deploy` and the distribution manifest, the
+  server and MCP over them, and the boundary with luminescent-lakehouse. Design.
 - [crates.io proxy delay](crates-proxy.md): building the sibling repos against a
   fresh trestle or mangrove release while the proxy still hides it, with the
   `scripts/crates-proxy/` tooling.
