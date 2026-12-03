@@ -887,7 +887,11 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     let ws = store.create_workspace("demo", false).unwrap();
     let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/neon-hybrid");
     let mut draft: Draft = read_env_dir(&scenario).unwrap();
+    // The release pin stays: the revision carries the release manifest beside it.
+    assert!(draft.release_manifest.is_some());
+    let release = draft.manifest.context.neon_release.take();
     draft.manifest.context = Default::default();
+    draft.manifest.context.neon_release = release;
     // MLflow's AI Gateway calls the branch's.
     draft
         .manifest
@@ -896,9 +900,9 @@ async fn a_hybrid_instance_runs_on_its_branch() {
         .entry(ModuleId::from("mlflow"))
         .or_default()
         .insert("upstream".into(), "neon".into());
-    let env = store.create_environment(&ws.id, "dev", draft).unwrap();
-    store.commit_draft(&env.id).unwrap();
-    let instance = store.create_instance(&env.id, 1).unwrap().id;
+    let environment = store.create_environment(&ws.id, "dev", draft).unwrap();
+    store.commit_draft(&environment.id).unwrap();
+    let instance = store.create_instance(&environment.id, 1).unwrap().id;
 
     let neon = FakeNeon::new("proj");
     neon.deploy_function("main", "unitycatalog");
@@ -972,6 +976,14 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     // Nothing of the functions runs locally, and no credential lands in the tree.
     let compose = std::fs::read_to_string(started.dir.join("compose.yaml")).unwrap();
     assert!(!compose.contains("unity-catalog-rs") && !compose.contains("headwaters"));
+    // Planned with the revision's release manifest, as `env render` plans it: the deploy
+    // repository pins the release and runs its functions.
+    let luminescent = std::fs::read_to_string(started.dir.join("neon/luminescent.toml")).unwrap();
+    assert!(
+        luminescent.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#)
+            && luminescent.contains("version = \"0.0.7\""),
+        "{luminescent}"
+    );
     let stored = keychain.0.lock().unwrap().clone();
     let secret = stored
         .iter()
@@ -997,6 +1009,33 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     neon.set_signed_in(false);
     instances.stop(&instance, false).await.unwrap();
     assert!(engine.projects().is_empty());
+    neon.set_signed_in(true);
+
+    // A revision whose release manifest doesn't fit its pin doesn't plan, as `env render`
+    // refuses it.
+    let mut other = store.environment(&environment.id).unwrap().draft;
+    other
+        .manifest
+        .context
+        .neon_release
+        .as_mut()
+        .unwrap()
+        .version = "0.0.8".into();
+    store.update_draft(&environment.id, &other).unwrap();
+    store.commit_draft(&environment.id).unwrap();
+    let mismatched = store.create_instance(&environment.id, 2).unwrap().id;
+    store.set_overrides(&mismatched, &overrides).unwrap();
+    store
+        .set_sources(
+            &mismatched,
+            &[
+                SourceBinding::new(NEON_SOURCE)
+                    .with_config(serde_json::to_value(&binding).unwrap()),
+            ],
+        )
+        .unwrap();
+    let err = instances.effective_env(&mismatched).await.unwrap_err();
+    assert!(err.to_string().contains("pins v0.0.8"), "{err}");
 }
 
 fn walkdir(dir: &Path) -> Vec<PathBuf> {
