@@ -3,8 +3,9 @@
 //! The release is built here, with generic functions:
 //!
 //! - `api`: in the main database, an OAuth resource, and an env that refers to `jobs`' URL;
-//! - `pdp`: in the main database; its schema step is also [needed by](Step::needed_by) `jobs`;
-//! - `jobs`: in a database of its own, with an OAuth resource and a secret.
+//! - `pdp`: in the main database; its schema step creates what `jobs` reads;
+//! - `jobs`: in a database of its own, with an OAuth resource and a secret, and requiring
+//!   `pdp` (it reads `pdp`'s schema).
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
@@ -107,13 +108,12 @@ fn asset(name: String, bytes: &[u8]) -> Asset {
     }
 }
 
-fn step(phase: StepPhase, function: &str, argv: &[&str], needed_by: &[&str]) -> Step {
+fn step(phase: StepPhase, function: &str, argv: &[&str]) -> Step {
     Step {
         phase,
         function: function.into(),
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         env: BTreeMap::from([("DATABASE_URL".into(), StepEnv::DirectUrl)]),
-        needed_by: needed_by.iter().map(|a| (*a).to_owned()).collect(),
     }
 }
 
@@ -147,6 +147,7 @@ fn release(version: &str) -> MemRelease {
                 f.oauth_resource = Some("https://jobs.example.com".into());
                 f.database = "jobs".into();
                 f.secrets = vec!["JOBS_KEY".into()];
+                f.requires = vec!["pdp".into()];
             }
             _ => {}
         }
@@ -165,11 +166,11 @@ fn release(version: &str) -> MemRelease {
         cli: BTreeMap::from([(HOST_TARGET.to_owned(), asset(cli_name.clone(), &cli))]),
         web: None,
         steps: vec![
-            // The schema everyone's grants live in: needed by `jobs` without `pdp`.
-            step(StepPhase::Migrate, "pdp", &["migrate", "pdp"], &["jobs"]),
-            step(StepPhase::Migrate, "api", &["migrate", "api"], &[]),
-            step(StepPhase::Migrate, "jobs", &["migrate", "jobs"], &[]),
-            step(StepPhase::PostApply, "api", &["admin", "seed"], &[]),
+            // The schema the others' grants live in, first.
+            step(StepPhase::Migrate, "pdp", &["migrate", "pdp"]),
+            step(StepPhase::Migrate, "api", &["migrate", "api"]),
+            step(StepPhase::Migrate, "jobs", &["migrate", "jobs"]),
+            step(StepPhase::PostApply, "api", &["admin", "seed"]),
         ],
         auth: Some(ReleaseAuth {
             pages: Some(AuthPages {
@@ -200,7 +201,7 @@ fn release(version: &str) -> MemRelease {
 
 const CONFIG: &str = r#"
 schema = 1
-functions = ["api", "jobs"]
+functions = ["api", "jobs", "pdp"]
 [release]
 version = "1.2.3"
 repository = "example/release"
@@ -222,7 +223,7 @@ fn config() -> DeployConfig {
 /// A config without branch rules.
 fn plain_config() -> DeployConfig {
     DeployConfig::parse(
-        "schema = 1\nfunctions = [\"api\", \"jobs\"]\n[release]\nversion = \"1.2.3\"\n[web]\norigin = \
+        "schema = 1\nfunctions = [\"api\", \"jobs\", \"pdp\"]\n[release]\nversion = \"1.2.3\"\n[web]\norigin = \
          \"https://pages.example.com\"\n",
     )
     .unwrap()
@@ -288,7 +289,7 @@ struct Harness {
 impl Harness {
     fn new(release: MemRelease) -> Self {
         let neon = Arc::new(FakeNeon::new("p"));
-        neon.on_deploy(&[("api", &[]), ("jobs", &[])]);
+        neon.on_deploy(&[("api", &[]), ("jobs", &[]), ("pdp", &[])]);
         Harness {
             neon,
             release,
@@ -361,8 +362,8 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
             },
             Event::EnabledAuth,
             Event::CreatedDatabase("jobs".into()),
-            // `api` requires `jobs`, and `jobs` needs `pdp`'s schema, which runs without
-            // `pdp` itself; manifest order.
+            // `api` requires `jobs`, which requires `pdp`: each runs its own step, in
+            // manifest order.
             ran(StepPhase::Migrate, "migrate pdp"),
             ran(StepPhase::Migrate, "migrate api"),
             ran(StepPhase::Migrate, "migrate jobs"),
@@ -380,6 +381,7 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
             Event::SecretsMissing(1),
             Event::Healthy("api".into()),
             Event::Healthy("jobs".into()),
+            Event::Healthy("pdp".into()),
         ]
     );
     assert_eq!(
@@ -387,8 +389,8 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
         ["migrate pdp", "migrate api", "migrate jobs", "admin seed"]
     );
     assert!(
-        !root.path().join(".trestle/v1.2.3/dist/pdp").exists(),
-        "pdp isn't deployed, only its step runs"
+        root.path().join(".trestle/v1.2.3/dist/pdp").is_dir(),
+        "jobs requires pdp, so it ships"
     );
 
     let preview = neon::find_branch(h.neon.as_ref(), "p", "preview/pr-7")
@@ -469,6 +471,7 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
             Event::SecretsMissing(1),
             Event::Healthy("api".into()),
             Event::Healthy("jobs".into()),
+            Event::Healthy("pdp".into()),
         ]
     );
     assert_eq!(changes().len(), before, "{:?}", &changes()[before..]);
@@ -601,6 +604,22 @@ async fn allow_protected_is_for_the_default_branch_only() {
     assert!(events.contains(&Event::Deployed {
         allow_protected: true
     }));
+}
+
+#[tokio::test]
+async fn a_deployment_must_ship_what_its_functions_require() {
+    let root = repo();
+    let h = Harness::new(release("1.2.3"));
+    let mut config = config();
+    // `jobs` reads `pdp`'s schema: without `pdp`, its step wouldn't run.
+    config.functions = Some(vec!["api".into(), "jobs".into()]);
+    let e = h
+        .deploy(root.path(), "main", &config, &Options::default())
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("jobs requires pdp"), "{e}");
+    assert!(h.neon.calls().is_empty(), "{:?}", h.neon.calls());
+    assert!(h.steps.ran().is_empty());
 }
 
 #[tokio::test]
@@ -957,7 +976,7 @@ fn renders_functions_triggers_buckets_and_the_branch_policy() {
     let out = render::release_ts(
         &manifest,
         &config,
-        &sources(&["api", "jobs"]),
+        &sources(&["api", "jobs", "pdp"]),
         &BTreeMap::new(),
     )
     .unwrap()
@@ -965,7 +984,7 @@ fn renders_functions_triggers_buckets_and_the_branch_policy() {
     assert!(out.starts_with(
         "// Generated by `trestle deploy` from release v1.2.3 (commit 0123456789ab)."
     ));
-    assert!(!out.contains("\"pdp\""), "pdp isn't deployed: {out}");
+    assert!(out.contains("\"pdp\": {"), "jobs requires pdp: {out}");
     assert!(out.contains("from deploy.toml"), "{out}");
     assert!(out.contains("\"nightly\""), "{out}");
     assert!(
@@ -983,7 +1002,7 @@ fn renders_functions_triggers_buckets_and_the_branch_policy() {
 #[test]
 fn resolves_references_from_the_branch() {
     let manifest = manifest();
-    let srcs = sources(&["api", "jobs"]);
+    let srcs = sources(&["api", "jobs", "pdp"]);
     let first = render::release_ts(&manifest, &config(), &srcs, &BTreeMap::new()).unwrap();
     assert_eq!(first.pending, ["api.JOBS_URL"]);
     let urls = BTreeMap::from([(
@@ -1129,7 +1148,7 @@ async fn a_second_auth_setup_changes_nothing() {
 
     // Another deployment: the resources and the client follow.
     let mut fewer = config();
-    fewer.functions = Some(vec!["jobs".into()]);
+    fewer.functions = Some(vec!["jobs".into(), "pdp".into()]);
     let third = auth_setup(&neon, "p", "dev", false, &fewer, &manifest, &quiet)
         .await
         .unwrap();
@@ -1336,7 +1355,7 @@ async fn exec_runs_the_program_with_its_args_and_env() {
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut s = step(StepPhase::Migrate, "pdp", &["migrate", "pdp", "--yes"], &[]);
+    let mut s = step(StepPhase::Migrate, "pdp", &["migrate", "pdp", "--yes"]);
     let env = [(
         "DATABASE_URL".to_owned(),
         SecretValue::new("postgresql://x/neondb"),

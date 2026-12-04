@@ -17,8 +17,7 @@
 //! 3. Neon Auth, enabled when the branch has none yet, so it exists for the steps that grant
 //!    its users (neon.ts's `auth: true` would only enable it at step 6);
 //! 4. the databases the deployed functions keep their state in, created when missing;
-//! 5. the `migrate` steps of the deployed functions, and those a deployed function
-//!    [needs](olai_stack_topology::distribution::Step::needed_by), in manifest order;
+//! 5. the `migrate` steps of the deployed functions, in manifest order;
 //! 6. `neon deploy --update-existing` of the repository's neon.ts, its env's
 //!    `${<SLUG>_FUNCTION_URL}` references resolved from the branch's functions; again when
 //!    one of them was only deployed by it (a new branch), so the env that waited on its URL is
