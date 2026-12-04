@@ -106,6 +106,7 @@ impl SiteHosted {
             client_env: own.client_env.clone(),
             python: own.python.clone(),
             function: own.function.clone(),
+            function_callers: own.function_callers,
             function_env: own.function_env.clone(),
             function_secrets: own.function_secrets.clone(),
             app: own.app.clone(),

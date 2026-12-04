@@ -1,6 +1,8 @@
 //! Sites: hosted modules and resources carry the site they're on (a Neon branch, a cloud
 //! account), the graph groups them per site, and each site lists what it must supply.
 
+mod support;
+
 use olai_stack_topology::projection::graph_dto;
 use olai_stack_topology::{
     EnvManifest, HostedConnection, HostedResource, HostedVendor, ModuleId, Placement, Plan,
@@ -45,10 +47,11 @@ fn selection(functions_on: Option<&str>) -> Selection {
     selection
 }
 
+/// Plans `selection` on the release the tests pin: the functions deploy from it.
 fn plan(selection: &Selection) -> Plan {
-    baseline_catalog()
-        .plan(selection, &PlanCtx::default())
-        .unwrap()
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(PlanCtx::default(), selection, &catalog);
+    catalog.plan(selection, &ctx).unwrap()
 }
 
 #[test]

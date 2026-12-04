@@ -62,8 +62,11 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   `package.json`, `.gitignore` and the deploy workflow, as `trestle init`
   writes them (`neon_deploy`, `render/neon_repo.rs`). The release manifest is
   read as a distribution manifest (`distribution`). One step deploys every function, with `git push` or
-  `trestle deploy <branch>`. Without a manifest, each function's deploy step
-  is markdown that tells the user to run `neon functions deploy`. Rendering
+  `trestle deploy <branch>`. Without a manifest, a function whose deployment
+  doesn't authenticate its callers (`Provides::function_callers` unset) is
+  refused, since its URL is public; one that does (olai-pdp, with a token per
+  caller) keeps a markdown deploy step that tells the user to run
+  `neon functions deploy`. Rendering
   only writes these files and bundles them; fetching the release and running
   the deploy are `trestle deploy`'s (the deploy engine in `olai-stack-host`).
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,

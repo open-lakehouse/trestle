@@ -1119,9 +1119,15 @@ mod tests {
         ));
         // The OSS server's image would be wrong for mangrove's.
         assert!(m.selection.knob_overrides.is_empty());
-        // It plans: mangrove's server runs as the function.
-        let plan = m.plan(&baseline_catalog()).expect("plans");
-        assert_eq!(plan.neon_requirements().functions[0].module, rs);
+        // Without a release, mangrove's server as a function is refused: its deployment doesn't
+        // authenticate its callers (a plan from a release does; see the planner's tests).
+        match m.plan(&baseline_catalog()) {
+            Err(PlanError::UnauthenticatedFunction { modules }) => assert_eq!(modules, [rs]),
+            other => panic!(
+                "expected UnauthenticatedFunction, got {:?}",
+                other.map(|_| ())
+            ),
+        }
     }
 
     #[test]

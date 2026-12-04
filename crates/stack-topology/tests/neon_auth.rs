@@ -400,8 +400,18 @@ fn an_environment_has_one_identity_provider() {
 
 #[test]
 fn without_audiences_neon_auth_is_refused() {
+    // The release's functions declare no OAuth resource, so there is no audience to check.
     let mut manifest = scenario(true);
-    manifest.context.release_manifest = None;
+    for function in manifest
+        .context
+        .release_manifest
+        .as_mut()
+        .unwrap()
+        .functions
+        .values_mut()
+    {
+        function.oauth_resource = None;
+    }
     let err = plan(&manifest).unwrap_err();
     let PlanError::AuthProviderMisconfigured { module, reason } = &err else {
         panic!("{err:?}");

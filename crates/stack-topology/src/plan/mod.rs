@@ -759,6 +759,20 @@ pub enum PlanError {
         /// The policy provider.
         module: ModuleId,
     },
+    /// Modules would run as Neon Functions whose deployments don't authenticate their callers
+    /// ([`Provides::function_callers`](crate::Provides::function_callers)), outside a release
+    /// that says how they do. A function's URL is reachable from the internet, so there is no
+    /// opt-out.
+    #[error(
+        "{} would run as a Neon Function without authenticating its callers, and a function's \
+         URL is reachable from the internet: deploy it from a release whose manifest says how \
+         it does (`[context.neon_release]` with the release's manifest), or run it in the stack",
+        quote_modules(modules)
+    )]
+    UnauthenticatedFunction {
+        /// The modules.
+        modules: Vec<ModuleId>,
+    },
     /// A selected platform feature names a module that doesn't provide it, or the catalog has
     /// no provider for it.
     #[error("no provider for {feature}: {reason}")]
@@ -1561,6 +1575,15 @@ fn plan_env(selection: &Selection, catalog: &Catalog, ctx: &PlanCtx) -> Result<P
         });
     }
     Ok(plan)
+}
+
+/// `modules` as "`a`" or "`a`, `b`", for [`PlanError::UnauthenticatedFunction`].
+fn quote_modules(modules: &[ModuleId]) -> String {
+    modules
+        .iter()
+        .map(|m| format!("`{m}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]

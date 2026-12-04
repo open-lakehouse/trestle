@@ -1,6 +1,8 @@
 //! Neon-hosted placement: service modules run as Neon Functions, and Neon's Postgres and object
 //! storage stand in for the in-stack backends, while MLflow and Omnigent run locally.
 
+mod support;
+
 use olai_stack_topology::{
     FunctionRequirement, HostedConnection, HostedResource, HostedVendor, ModuleId, Plan, PlanCtx,
     PlanError, Secrets, Selection, Vantage, baseline_catalog,
@@ -74,13 +76,20 @@ fn branch() -> Secrets {
     .collect()
 }
 
+/// Plans `selection` on the release the tests pin (see [`support::on_release`]): the functions
+/// deploy from it.
 fn plan(selection: &Selection, secrets: Option<Secrets>) -> Result<Plan, PlanError> {
-    let ctx = PlanCtx {
-        env_name: "neon".into(),
-        secrets,
-        ..PlanCtx::default()
-    };
-    baseline_catalog().plan(selection, &ctx)
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(
+        PlanCtx {
+            env_name: "neon".into(),
+            secrets,
+            ..PlanCtx::default()
+        },
+        selection,
+        &catalog,
+    );
+    catalog.plan(selection, &ctx)
 }
 
 fn modules(plan: &Plan) -> Vec<&str> {
@@ -505,4 +514,98 @@ fn a_bound_gateway_starts_without_the_guard() {
     assert!(!compose.contains("TRESTLE_GATEWAY_RENDERED"), "{compose}");
     let envoy = rendered(&plan, "modules/envoy/envoy.yaml");
     assert!(!envoy.contains("${"), "{envoy}");
+}
+
+/// Plans `selection` with no release: nothing pins the functions' release or its manifest.
+fn plan_without_release(selection: &Selection) -> Result<Plan, PlanError> {
+    baseline_catalog().plan(
+        selection,
+        &PlanCtx {
+            env_name: "neon".into(),
+            secrets: Some(branch()),
+            ..PlanCtx::default()
+        },
+    )
+}
+
+#[test]
+fn a_function_that_doesnt_authenticate_its_callers_is_refused_without_a_release() {
+    // Unity Catalog's and Headwaters' deployments don't authenticate their callers, and a
+    // function's URL is reachable from the internet: outside a release, the plan refuses them,
+    // naming each module.
+    let err = plan_without_release(&hybrid()).unwrap_err();
+    let PlanError::UnauthenticatedFunction { modules } = &err else {
+        panic!("expected UnauthenticatedFunction, got {err:?}");
+    };
+    let mut names: Vec<&str> = modules.iter().map(ModuleId::as_str).collect();
+    names.sort();
+    assert_eq!(names, ["headwaters", "unity-catalog-rs"]);
+    let message = err.to_string();
+    assert!(message.contains("`unity-catalog-rs`"), "{message}");
+    assert!(
+        message.contains("reachable from the internet") && message.contains("release"),
+        "{message}"
+    );
+
+    // Each on its own is refused the same way.
+    let mut selection = Selection::modules(["mlflow", "unity-catalog-rs"]);
+    selection
+        .hosted
+        .insert(ModuleId::from("unity-catalog-rs"), function());
+    assert!(matches!(
+        plan_without_release(&selection),
+        Err(PlanError::UnauthenticatedFunction { modules })
+            if modules == [ModuleId::from("unity-catalog-rs")]
+    ));
+    // With the release, the same selection plans, and the functions deploy from it.
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(
+        PlanCtx {
+            env_name: "neon".into(),
+            secrets: Some(branch()),
+            ..PlanCtx::default()
+        },
+        &selection,
+        &catalog,
+    );
+    let plan = catalog.plan(&selection, &ctx).unwrap();
+    assert!(plan.stack_facts.neon_deploy.is_some());
+}
+
+#[test]
+fn olai_pdp_as_a_function_plans_without_a_release() {
+    // Its deployment authenticates its callers itself (a token per caller), so it may run as a
+    // function on its own, deployed by the markdown step.
+    let mut selection = Selection::modules(["olai-pdp"]);
+    selection
+        .hosted
+        .insert(ModuleId::from("olai-pdp"), function());
+    let secrets: Secrets = [(
+        "AUTHZ_FUNCTION_URL",
+        "https://br-x-authz.compute.example.neon.tech",
+    )]
+    .into_iter()
+    .collect();
+    let plan = baseline_catalog()
+        .plan(
+            &selection,
+            &PlanCtx {
+                env_name: "neon".into(),
+                secrets: Some(secrets),
+                ..PlanCtx::default()
+            },
+        )
+        .unwrap();
+    assert!(plan.stack_facts.functions.contains_key("olai-pdp"));
+    assert!(plan.stack_facts.neon_deploy.is_none());
+    let out = plan.materialize().unwrap();
+    let readme = rendered(&plan, "README.md");
+    assert!(
+        readme.contains("Deploy the function (`olai-pdp`)"),
+        "{readme}"
+    );
+    assert!(
+        out.files.iter().all(|f| !f.path.starts_with("neon/")),
+        "no deploy repository without a release"
+    );
 }

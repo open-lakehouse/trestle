@@ -1,6 +1,8 @@
 //! Reachability: a module hosted as a function runs outside the stack, so everything it calls
 //! must be hosted too. Each kind of edge it has is checked at plan time.
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -114,8 +116,10 @@ fn uc_with_test_pdp() -> Selection {
     selection
 }
 
+/// Plans `selection` on the release the tests pin: the functions deploy from it.
 fn plan(catalog: &Catalog, selection: &Selection) -> Result<Plan, PlanError> {
-    catalog.plan(selection, &PlanCtx::default())
+    let ctx = support::on_release(PlanCtx::default(), selection, catalog);
+    catalog.plan(selection, &ctx)
 }
 
 /// The `(consumer, provider, edge)` of an [`PlanError::Unreachable`].

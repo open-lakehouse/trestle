@@ -148,7 +148,8 @@ status when off, and the lines around a function deploy) as text.
 - **A function URL answered an anonymous request** (HTTP 200). Functions are
   public by default, so UC and lineage must check the caller's Neon Auth token
   themselves. A `functions:invoke` credential scope exists, but nothing enforces
-  it on the default URL.
+  it on the default URL. Trestle runs them as functions only from a release
+  whose manifest says how each one authenticates its callers.
 
 ## `neon deploy`
 
