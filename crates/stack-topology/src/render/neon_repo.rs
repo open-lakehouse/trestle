@@ -4,10 +4,12 @@
 //! `neon.ts`, `package.json`, `.gitignore` and the workflow are luminescent-lakehouse's
 //! `crates/migrate/templates/` at commit [`LUMINESCENT_COMMIT`], with `init`'s substitutions,
 //! except that the workflow's checkout doesn't persist its token (`persist-credentials: false`:
-//! the job never pushes, and `npm install` runs package scripts); `luminescent.toml` is
-//! [`LuminescentConfig::for_deploy`]. Pure, like the rest of rendering.
+//! the job never pushes, and `npm install` runs package scripts), and that they name the
+//! deploy config `deploy.toml`, not `luminescent.toml`; `deploy.toml` is
+//! [`NeonDeploy::deploy_config_file`]. Pure, like the rest of rendering.
 
-use crate::neon_deploy::{DEFAULT_RELEASE_REPOSITORY, LuminescentConfig, NeonDeploy};
+use crate::deploy_config::DEPLOY_CONFIG_FILE;
+use crate::neon_deploy::{DEFAULT_RELEASE_REPOSITORY, NeonDeploy};
 use crate::render::output::OutputFile;
 
 /// The luminescent-lakehouse commit the templates, and the `neon` and `@neon/config` pins, are
@@ -35,10 +37,7 @@ pub fn neon_repo_files(deploy: &NeonDeploy, env_name: &str) -> Vec<OutputFile> {
         .as_deref()
         .unwrap_or(DEFAULT_RELEASE_REPOSITORY);
     vec![
-        OutputFile::plain(
-            at("luminescent.toml"),
-            LuminescentConfig::for_deploy(deploy).to_file(),
-        ),
+        OutputFile::plain(at(DEPLOY_CONFIG_FILE), deploy.deploy_config_file()),
         OutputFile::plain(at("neon.ts"), NEON_TS),
         OutputFile::plain(
             at("package.json"),

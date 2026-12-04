@@ -1247,11 +1247,11 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     assert!(!compose.contains("unity-catalog-rs") && !compose.contains("headwaters"));
     // Planned with the revision's release manifest, as `env render` plans it: the deploy
     // repository pins the release and runs its functions.
-    let luminescent = std::fs::read_to_string(started.dir.join("neon/luminescent.toml")).unwrap();
+    let config = std::fs::read_to_string(started.dir.join("neon/deploy.toml")).unwrap();
     assert!(
-        luminescent.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#)
-            && luminescent.contains("version = \"0.0.7\""),
-        "{luminescent}"
+        config.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#)
+            && config.contains("version = \"0.0.7\""),
+        "{config}"
     );
     let stored = keychain.0.lock().unwrap().clone();
     let secret = stored

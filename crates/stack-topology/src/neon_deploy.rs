@@ -2,10 +2,11 @@
 //!
 //! The functions an environment runs on a Neon branch come from a release of
 //! [luminescent-lakehouse](https://github.com/open-lakehouse/luminescent-lakehouse), deployed
-//! with its `luminescent` CLI from a repository of the deployer's own: a `luminescent.toml`
-//! pinning the release, a `neon.ts`, a `package.json`, a `.gitignore` and a deploy workflow
-//! (what `luminescent init` writes). Given the release pin ([`PlanCtx::neon_release`]) and
-//! that release's `manifest.json` ([`PlanCtx::release_manifest`], passed in as data: the
+//! with its `luminescent` CLI from a repository of the deployer's own: a `deploy.toml`
+//! ([`DeployConfig`]) pinning the release, a `neon.ts`, a `package.json`, a `.gitignore` and a
+//! deploy workflow (what `luminescent init` writes). Given the release pin
+//! ([`PlanCtx::neon_release`]) and that release's [distribution manifest](crate::distribution)
+//! ([`PlanCtx::release_manifest`], passed in as data: the
 //! planner does no I/O), the plan carries a [`NeonDeploy`] and the bundle gets that repository
 //! under [`NEON_DEPLOY_DIR`]; each function's env and secrets then come from the manifest.
 //! Without a manifest nothing changes: each function gets a markdown deploy step.
@@ -17,11 +18,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// The schema of a release's `manifest.json` this planner reads.
-pub const RELEASE_MANIFEST_SCHEMA: u32 = 1;
-
-/// The schema of the `luminescent.toml` it writes.
-pub const LUMINESCENT_CONFIG_SCHEMA: u32 = 1;
+use crate::deploy_config::{
+    Auth, BranchRule, DEFAULT_BRANCH_MATCH, DEPLOY_CONFIG_SCHEMA, DeployConfig, FunctionSettings,
+    Release, Web,
+};
+use crate::distribution::DistributionManifest;
 
 /// The repository whose GitHub releases a [`NeonRelease`] names, unless it says otherwise.
 pub const DEFAULT_RELEASE_REPOSITORY: &str = "open-lakehouse/luminescent-lakehouse";
@@ -57,69 +58,6 @@ impl NeonRelease {
     }
 }
 
-/// A release's `manifest.json` (schema 1), as far as the planner reads it: its version and
-/// commit, and each function's env and secrets. Other fields are ignored.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReleaseManifest {
-    /// Its schema ([`RELEASE_MANIFEST_SCHEMA`]).
-    pub schema: u32,
-    /// The release's version.
-    pub version: String,
-    /// The commit the release was built from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-    /// Its functions, by slug.
-    pub functions: BTreeMap<String, ManifestFunction>,
-}
-
-/// A function of a [`ReleaseManifest`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestFunction {
-    /// Its display name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// The non-secret env it is deployed with.
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    /// The secrets set on it once per branch, by name.
-    #[serde(default)]
-    pub secrets: Vec<String>,
-    /// The database it keeps its state in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub database: Option<String>,
-    /// Its OAuth protected resource (the `aud` of the tokens it accepts), when it has one.
-    #[serde(
-        default,
-        rename = "oauthResource",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub oauth_resource: Option<String>,
-    /// The functions (slugs) it doesn't work without, when the release says
-    /// (luminescent-lakehouse#304). A plan running it must run them too.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requires: Vec<String>,
-}
-
-impl ReleaseManifest {
-    /// Parse a release's `manifest.json`; an error for invalid JSON or a schema other than
-    /// [`RELEASE_MANIFEST_SCHEMA`] (checked first, so a newer manifest fails on its schema).
-    pub fn from_json(json: &str) -> Result<Self, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(json).map_err(|e| format!("not JSON: {e}"))?;
-        match value.get("schema").and_then(serde_json::Value::as_u64) {
-            Some(n) if n == u64::from(RELEASE_MANIFEST_SCHEMA) => {}
-            Some(n) => {
-                return Err(format!(
-                    "`schema = {n}` is not supported (this trestle reads schema \
-                     {RELEASE_MANIFEST_SCHEMA})"
-                ));
-            }
-            None => return Err("no integer `schema`".into()),
-        }
-        serde_json::from_value(value).map_err(|e| e.to_string())
-    }
-}
-
 /// How an environment's Neon Functions are deployed: from the release
 /// [`version`](Self::version), with the deploy repository under [`NEON_DEPLOY_DIR`] (see the
 /// [module docs](self)). A template reads it as `stack.neon_deploy`.
@@ -138,13 +76,13 @@ pub struct NeonDeploy {
     /// Where the deploy repository is written ([`NEON_DEPLOY_DIR`]).
     pub dir: String,
     /// The env the plan sets on a function beyond (or over) its release's, by slug: where its
-    /// active integrations reach their providers. `luminescent.toml`'s `[function.<slug>] env`.
+    /// active integrations reach their providers. `deploy.toml`'s `[function.<slug>] env`.
     pub env: BTreeMap<String, BTreeMap<String, String>>,
     /// The secrets the plan needs on a function beyond its release's, by slug. The release's
     /// `luminescent secrets check` doesn't know them, so the deploy step names them.
     pub secrets: BTreeMap<String, Vec<String>>,
     /// Origins each branch's Neon Auth must trust besides the web origin: the stack gateway's,
-    /// when it signs users in with Neon Auth. `luminescent.toml`'s `[auth] trusted_domains`.
+    /// when it signs users in with Neon Auth. `deploy.toml`'s `[auth] trusted_domains`.
     pub trusted_domains: Vec<String>,
 }
 
@@ -153,7 +91,7 @@ impl NeonDeploy {
     pub(crate) fn add_plan_wiring<'a>(
         &mut self,
         functions: impl IntoIterator<Item = &'a crate::HostedFunction>,
-        manifest: &ReleaseManifest,
+        manifest: &DistributionManifest,
     ) {
         for function in functions {
             let released = manifest.functions.get(&function.slug);
@@ -182,10 +120,10 @@ impl NeonDeploy {
 /// The [`NeonDeploy`] of an environment running the functions `slugs`, from `release` and
 /// `manifest`: `None` without a manifest or a function. An error (as text) when the manifest
 /// isn't `release`'s, there is no release to pin, it lacks one of `slugs`, or one of `slugs`
-/// [requires](ManifestFunction::requires) a function `slugs` leaves out.
+/// [requires](crate::distribution::DistributionFunction::requires) a function `slugs` leaves out.
 pub(crate) fn resolve(
     release: Option<&NeonRelease>,
-    manifest: Option<&ReleaseManifest>,
+    manifest: Option<&DistributionManifest>,
     slugs: &[String],
 ) -> Result<Option<NeonDeploy>, String> {
     let Some(manifest) = manifest else {
@@ -195,10 +133,7 @@ pub(crate) fn resolve(
         "a release manifest was given, but no `[context.neon_release]` pins the release it is \
          from",
     )?;
-    let manifest_version = manifest
-        .version
-        .strip_prefix('v')
-        .unwrap_or(&manifest.version);
+    let manifest_version = manifest.version();
     if manifest_version != release.version() {
         return Err(format!(
             "the release manifest is v{manifest_version}'s, but `[context.neon_release]` pins \
@@ -265,137 +200,60 @@ fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
         .join(", ")
 }
 
-/// `luminescent.toml`, schema 1: the fields of luminescent's `Config` (its
-/// `crates/migrate/src/config.rs`) trestle writes, in its order and with its serde rules, so
-/// `toml` serializes it as `luminescent init` does. Strict, as luminescent reads it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LuminescentConfig {
-    /// [`LUMINESCENT_CONFIG_SCHEMA`].
-    pub schema: u32,
-    /// The functions to deploy (all of the release's when `None`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub functions: Option<Vec<String>>,
-    /// `[release]`.
-    pub release: LuminescentRelease,
-    /// `[web]`.
-    pub web: LuminescentWeb,
-    /// `[function.<slug>]`, per function.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub function: BTreeMap<String, LuminescentFunction>,
-    /// `[auth]`.
-    #[serde(default, skip_serializing_if = "LuminescentAuth::is_empty")]
-    pub auth: LuminescentAuth,
-    /// `[[branches]]`, first match wins.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub branches: Vec<LuminescentBranch>,
-}
-
-/// `[release]` of a [`LuminescentConfig`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LuminescentRelease {
-    /// The release's version.
-    pub version: String,
-    /// Whose GitHub releases ([`DEFAULT_RELEASE_REPOSITORY`] when `None`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repository: Option<String>,
-}
-
-/// `[web]` of a [`LuminescentConfig`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LuminescentWeb {
-    /// The auth pages' origin.
-    pub origin: String,
-}
-
-/// A `[function.<slug>]` of a [`LuminescentConfig`]: what trestle sets of it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LuminescentFunction {
-    /// Non-secret env, over the release's.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-}
-
-/// `[auth]` of a [`LuminescentConfig`]: what trestle sets of it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LuminescentAuth {
-    /// Trusted domains besides the web origin, which `luminescent auth-setup` adds to each
-    /// branch's Neon Auth.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trusted_domains: Vec<String>,
-}
-
-impl LuminescentAuth {
-    fn is_empty(&self) -> bool {
-        self.trusted_domains.is_empty()
-    }
-}
-
-/// A `[[branches]]` rule of a [`LuminescentConfig`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LuminescentBranch {
-    /// A glob over the branch name, or `@default` (the project's default branch).
-    #[serde(rename = "match")]
-    pub pattern: String,
-    /// Neon's branch protection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub protected: Option<bool>,
-    /// The expiry of a branch `deploy` creates (`7d`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ttl: Option<String>,
-    /// `never` or `legacy`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authz_reset: Option<String>,
-}
-
-impl LuminescentConfig {
-    /// The `luminescent.toml` of `deploy`: its release and functions, and `luminescent init`'s
-    /// starter branch policy (the default branch protected, `preview/*` expiring after 7 days).
-    /// The Neon project comes from `NEON_PROJECT_ID`.
-    pub fn for_deploy(deploy: &NeonDeploy) -> Self {
-        LuminescentConfig {
-            schema: LUMINESCENT_CONFIG_SCHEMA,
-            functions: Some(deploy.functions.clone()),
-            release: LuminescentRelease {
-                version: deploy.version.clone(),
-                repository: deploy.repository.clone(),
+impl NeonDeploy {
+    /// The deploy repository's `deploy.toml`: the release and functions, the plan's env and
+    /// trusted domains, and `luminescent init`'s starter branch policy (the default branch
+    /// protected, `preview/*` expiring after 7 days). The Neon project comes from
+    /// `NEON_PROJECT_ID`.
+    pub fn deploy_config(&self) -> DeployConfig {
+        DeployConfig {
+            schema: DEPLOY_CONFIG_SCHEMA,
+            functions: Some(self.functions.clone()),
+            release: Release {
+                version: self.version.clone(),
+                repository: self.repository.clone(),
             },
-            web: LuminescentWeb {
-                origin: deploy.web_origin.clone(),
+            neon: Default::default(),
+            web: Web {
+                origin: self.web_origin.clone(),
             },
-            function: deploy
+            function: self
                 .env
                 .iter()
-                .map(|(slug, env)| (slug.clone(), LuminescentFunction { env: env.clone() }))
+                .map(|(slug, env)| {
+                    let settings = FunctionSettings {
+                        env: env.clone(),
+                        ..FunctionSettings::default()
+                    };
+                    (slug.clone(), settings)
+                })
                 .collect(),
-            auth: LuminescentAuth {
-                trusted_domains: deploy.trusted_domains.clone(),
+            auth: Auth {
+                trusted_domains: self.trusted_domains.clone(),
+                cli_client: None,
             },
             branches: vec![
-                LuminescentBranch {
-                    pattern: "@default".into(),
+                BranchRule {
+                    pattern: DEFAULT_BRANCH_MATCH.into(),
                     protected: Some(true),
+                    parent: None,
                     ttl: None,
-                    authz_reset: None,
+                    compute: None,
                 },
-                LuminescentBranch {
+                BranchRule {
                     pattern: "preview/*".into(),
                     protected: None,
+                    parent: None,
                     ttl: Some("7d".into()),
-                    authz_reset: Some("legacy".into()),
+                    compute: None,
                 },
             ],
         }
     }
 
-    /// The file, with `luminescent init`'s header.
-    pub fn to_file(&self) -> String {
-        let body = toml::to_string(self).expect("a LuminescentConfig serializes");
+    /// [`deploy_config`](Self::deploy_config) as the file, with `luminescent init`'s header.
+    pub fn deploy_config_file(&self) -> String {
+        let body = self.deploy_config().to_toml();
         format!(
             "# The luminescent lakehouse this repository deploys (docs: \
              https://github.com/{DEFAULT_RELEASE_REPOSITORY}/blob/main/docs/deployment.md).\n\
@@ -410,16 +268,8 @@ impl LuminescentConfig {
 mod tests {
     use super::*;
 
-    fn manifest() -> ReleaseManifest {
-        ReleaseManifest {
-            schema: 1,
-            version: "0.0.6".into(),
-            commit: Some("abc".into()),
-            functions: ["authz", "unitycatalog"]
-                .into_iter()
-                .map(|s| (s.to_owned(), ManifestFunction::default()))
-                .collect(),
-        }
+    fn manifest() -> DistributionManifest {
+        crate::distribution::tests::shipping("0.0.6", &["authz", "unitycatalog"])
     }
 
     fn release(version: &str) -> NeonRelease {
@@ -481,15 +331,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(deploy.functions, both);
-        // A manifest without `requires` (every release before luminescent-lakehouse#304) parses
-        // as requiring nothing.
-        let json = r#"{"schema": 1, "version": "0.0.6", "functions": {"unitycatalog": {}}}"#;
-        let old = ReleaseManifest::from_json(json).unwrap();
-        assert!(old.functions["unitycatalog"].requires.is_empty());
-        let json = r#"{"schema": 1, "version": "0.0.6",
-            "functions": {"unitycatalog": {"requires": ["authz"]}}}"#;
-        let new = ReleaseManifest::from_json(json).unwrap();
-        assert_eq!(new.functions["unitycatalog"].requires, ["authz"]);
     }
 
     #[test]
@@ -528,12 +369,13 @@ mod tests {
             )])
         );
         assert_eq!(deploy.secrets["unitycatalog"], ["OTEL_TOKEN"]);
-        let toml = LuminescentConfig::for_deploy(&deploy).to_file();
+        let toml = deploy.deploy_config_file();
         assert!(
             toml.contains("[function.unitycatalog.env]")
                 && toml.contains("OTEL_EXPORTER_OTLP_ENDPOINT = \"https://otel.example.com\""),
             "{toml}"
         );
+        assert_eq!(DeployConfig::parse(&toml).unwrap(), deploy.deploy_config());
         // Nothing beyond the release: nothing recorded.
         let mut plain = resolve(
             Some(&release("0.0.6")),
@@ -549,19 +391,5 @@ mod tests {
         };
         plain.add_plan_wiring([&same], &released);
         assert!(plain.env.is_empty() && plain.secrets.is_empty());
-    }
-
-    #[test]
-    fn only_schema_1_manifests_are_read() {
-        let ok = r#"{"schema": 1, "version": "0.0.6", "functions": {}, "cli": {}}"#;
-        assert_eq!(ReleaseManifest::from_json(ok).unwrap().version, "0.0.6");
-        let newer = r#"{"schema": 2, "version": "0.1.0", "functions": []}"#;
-        assert!(
-            ReleaseManifest::from_json(newer)
-                .unwrap_err()
-                .contains("schema = 2")
-        );
-        assert!(ReleaseManifest::from_json(r#"{"version": "x"}"#).is_err());
-        assert!(ReleaseManifest::from_json("nope").is_err());
     }
 }

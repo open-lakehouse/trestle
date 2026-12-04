@@ -621,27 +621,57 @@ export interface PlanContext {
    *  `neon-manifest.json` beside env.toml). With both, the plan's files and the
    *  bundle hold the Neon Functions' deploy repository under `neon/`, and the
    *  bundle also carries `neon-manifest.json`. Read, never persisted. */
-  release_manifest?: ReleaseManifest;
+  release_manifest?: DistributionManifest;
 }
 
-/** A luminescent-lakehouse release's `manifest.json`, schema 1, as far as the
- *  planner reads it (mirrors `ReleaseManifest`; other fields are ignored). */
-export interface ReleaseManifest {
+/** A file attached to a release (mirrors `distribution::Asset`). */
+export interface DistributionAsset {
+  name: string;
+  /** 64 lowercase hex digits. */
+  sha256: string;
+  size: number;
+}
+
+/** A command the deploy engine runs for a function of the release (mirrors
+ *  `distribution::Step`). */
+export interface DistributionStep {
+  phase: "migrate" | "post-apply";
+  /** The function (slug) it belongs to. */
+  function: string;
+  /** The program, from the release's CLI tarball, and its arguments. */
+  argv: string[];
+  /** What the engine sets each variable to. */
+  env?: Record<string, "direct-url">;
+}
+
+/** A release's `manifest.json`: the distribution manifest, schema 1 (mirrors
+ *  `DistributionManifest`; its JSON Schema is olai-stack-topology's
+ *  `schema/distribution.v1.schema.json`). Readers ignore fields they don't know. */
+export interface DistributionManifest {
   schema: 1;
   version: string;
   commit?: string;
+  upstreams?: Record<string, { git: string; rev: string; package?: string }>;
   functions: Record<
     string,
     {
       name?: string;
+      asset: DistributionAsset;
       env?: Record<string, string>;
       secrets?: string[];
-      database?: string;
+      database: string;
+      migrate: boolean;
       oauthResource?: string;
+      triggers?: Record<string, unknown>;
       /** Slugs of the functions it doesn't work without. */
       requires?: string[];
     }
   >;
+  buckets?: Record<string, unknown>;
+  /** The CLI tarballs, by target triple. */
+  cli?: Record<string, DistributionAsset>;
+  web?: DistributionAsset;
+  steps?: DistributionStep[];
 }
 
 /** A release the Neon Functions deploy from (mirrors `NeonRelease`). */

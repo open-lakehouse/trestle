@@ -71,6 +71,9 @@
 pub mod address;
 pub mod catalog;
 pub mod databricks_bundle;
+pub mod deploy_check;
+pub mod deploy_config;
+pub mod distribution;
 pub mod manifest;
 pub mod model;
 pub mod neon_deploy;
@@ -166,10 +169,10 @@ pub use workspace::{
     WorkspaceError, WorkspaceManifest, port_conflicts,
 };
 
-pub use neon_deploy::{
-    LuminescentConfig, LuminescentFunction, ManifestFunction, NEON_DEPLOY_DIR, NeonDeploy,
-    NeonRelease, RELEASE_MANIFEST_FILE, ReleaseManifest,
-};
+pub use deploy_check::ContractError;
+pub use deploy_config::{DEPLOY_CONFIG_FILE, DEPLOY_CONFIG_SCHEMA, DeployConfig};
+pub use distribution::{DISTRIBUTION_FILE, DISTRIBUTION_SCHEMA, DistributionManifest};
+pub use neon_deploy::{NEON_DEPLOY_DIR, NeonDeploy, NeonRelease, RELEASE_MANIFEST_FILE};
 
 pub use report::layout_report;
 

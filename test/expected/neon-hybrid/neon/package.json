@@ -1,7 +1,7 @@
 {
   "name": "neon-hybrid",
   "private": true,
-  "description": "A luminescent lakehouse deployment (luminescent.toml); `luminescent deploy <branch>` deploys it.",
+  "description": "A luminescent lakehouse deployment (deploy.toml); `luminescent deploy <branch>` deploys it.",
   "type": "module",
   "devDependencies": {
     "@neon/config": "1.10.0",

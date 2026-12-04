@@ -2,7 +2,7 @@
 # default branch; by hand, any branch (created when missing).
 #
 # Needs NEON_API_KEY (a secret) and NEON_PROJECT_ID (a variable, unless
-# luminescent.toml sets `neon.project_id`), which the Neon GitHub integration
+# deploy.toml sets `neon.project_id`), which the Neon GitHub integration
 # writes. Function secrets stay on Neon: `luminescent secrets check <branch>`.
 name: deploy
 
@@ -38,11 +38,11 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-audit --no-fund
-      # The CLI of the release luminescent.toml pins, checked against its sums.
+      # The CLI of the release deploy.toml pins, checked against its sums.
       - name: Install luminescent
         run: |
-          version=$(sed -n 's/^version = "v\{0,1\}\([^"]*\)"/\1/p' luminescent.toml | head -n1)
-          repo=$(sed -n 's/^repository = "\([^"]*\)"/\1/p' luminescent.toml | head -n1)
+          version=$(sed -n 's/^version = "v\{0,1\}\([^"]*\)"/\1/p' deploy.toml | head -n1)
+          repo=$(sed -n 's/^repository = "\([^"]*\)"/\1/p' deploy.toml | head -n1)
           repo=${repo:-{{repository}}}
           tarball="luminescent-$version-x86_64-unknown-linux-gnu.tar.gz"
           mkdir -p "$RUNNER_TEMP/luminescent" && cd "$RUNNER_TEMP/luminescent"

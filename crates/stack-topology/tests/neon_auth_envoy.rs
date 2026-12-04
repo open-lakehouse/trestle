@@ -19,7 +19,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
 use olai_stack_topology::{
-    EnvManifest, RELEASE_MANIFEST_FILE, ReleaseManifest, Secrets, baseline_catalog,
+    DistributionManifest, EnvManifest, RELEASE_MANIFEST_FILE, Secrets, baseline_catalog,
 };
 use serde_json::{Value, json};
 
@@ -48,7 +48,7 @@ fn rendered_gateway() -> (String, String) {
         .collect();
     manifest.context.secrets = Some(secrets);
     let release = std::fs::read_to_string(dir.join(RELEASE_MANIFEST_FILE)).unwrap();
-    manifest.context.release_manifest = Some(ReleaseManifest::from_json(&release).unwrap());
+    manifest.context.release_manifest = Some(DistributionManifest::from_json(&release).unwrap());
     let out = manifest
         .plan(&baseline_catalog())
         .unwrap()
