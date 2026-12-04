@@ -13,6 +13,9 @@ use std::sync::Arc;
 
 pub use olai_stack_runtime::ComposeEngine;
 pub use olai_stack_state::Store;
+/// The contracts the [`deploy`] engine takes: a release's distribution manifest and a deploy
+/// repository's `deploy.toml`.
+pub use olai_stack_topology::{DeployConfig, DistributionManifest};
 
 pub mod deploy;
 
