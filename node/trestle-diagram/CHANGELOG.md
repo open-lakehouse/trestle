@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.2](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.1...trestle-diagram-v0.16.2) - 2026-12-04
+
+### Added
+
+- show Neon Auth as the identity default on Neon (#515)
+- [**breaking**] own the distribution manifest and deploy config (#517)
+- [**breaking**] pin neon-hybrid to v0.0.7, check function requires (#504)
+
 ## [0.16.1](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.0...trestle-diagram-v0.16.1) - 2026-12-01
 
 ### Added

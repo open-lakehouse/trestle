@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.22](https://github.com/open-lakehouse/trestle/compare/olai-stack-runtime-v0.0.21...olai-stack-runtime-v0.0.22) - 2026-12-04
+
+### Added
+
+- [**breaking**] trestle init, deploy and secrets check (#521)
+- [**breaking**] own the distribution manifest and deploy config (#517)
+- [**breaking**] sign in with Neon Auth on Neon (neon-auth) (#514)
+- [**breaking**] supply the branch's Neon Auth URLs when binding (#513)
+- [**breaking**] pin neon-hybrid to v0.0.7, check function requires (#504)
+
+### Fixed
+
+- plan with the release manifest, keep function env off argv (#506)
+
 ## [0.0.21](https://github.com/open-lakehouse/trestle/compare/olai-stack-runtime-v0.0.20...olai-stack-runtime-v0.0.21) - 2026-12-01
 
 ### Added

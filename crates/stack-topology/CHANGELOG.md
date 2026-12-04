@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.31](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.30...olai-stack-topology-v0.0.31) - 2026-12-04
+
+### Added
+
+- [**breaking**] refuse a Neon Function that doesn't authenticate its callers (#525)
+- [**breaking**] release auth and callers, one deploy-repo template (#519)
+- [**breaking**] own the distribution manifest and deploy config (#517)
+- [**breaking**] sign in with Neon Auth on Neon (neon-auth) (#514)
+- [**breaking**] pin neon-hybrid to v0.0.7, check function requires (#504)
+
 ## [0.0.30](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.29...olai-stack-topology-v0.0.30) - 2026-12-01
 
 ### Added

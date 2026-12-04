@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.16](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.15...env-editor-v0.0.16) - 2026-12-04
+
+### Added
+
+- show Neon Auth as the identity default on Neon (#515)
+
 ## [0.0.15](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.14...env-editor-v0.0.15) - 2026-12-01
 
 ### Added
