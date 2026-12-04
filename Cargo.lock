@@ -3502,6 +3502,7 @@ dependencies = [
 name = "olai-trestle"
 version = "0.0.44"
 dependencies = [
+ "anyhow",
  "assert_cmd",
  "async-trait",
  "chrono",
@@ -3515,6 +3516,7 @@ dependencies = [
  "insta",
  "minijinja",
  "olai-codegen",
+ "olai-stack-host",
  "olai-stack-runtime",
  "olai-stack-state",
  "olai-stack-topology",

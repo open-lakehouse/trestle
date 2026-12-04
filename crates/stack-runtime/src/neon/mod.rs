@@ -147,7 +147,7 @@ pub enum NeonError {
     /// The plan signs users in with the branch's Neon Auth, which isn't enabled on it.
     #[error(
         "branch `{0}` has no Neon Auth enabled; deploy the environment's Neon release to it \
-         (`luminescent deploy`), or enable it with `neon neon-auth enable`"
+         (`trestle deploy`), or enable it with `neon neon-auth enable`"
     )]
     NoNeonAuth(String),
 }

@@ -993,7 +993,7 @@ async fn binding_a_neon_auth_plan_needs_neon_auth_on_the_branch() {
         matches!(&err, NeonError::NoNeonAuth(b) if b == "main"),
         "{err:?}"
     );
-    assert!(err.to_string().contains("luminescent deploy"), "{err}");
+    assert!(err.to_string().contains("trestle deploy"), "{err}");
     assert!(
         !neon
             .calls()
