@@ -116,7 +116,14 @@ added within schema 1:
   misread, so adding one bumps the schema. This is how the authz grants and
   migrations reach a deploy without trestle knowing them.
 
-One more was added within schema 1 for the deploy engine (step 2):
+Two more were added within schema 1 for the deploy engine (step 2):
+
+- `functions.<slug>.callers`: how the function authenticates its callers,
+  `neon-auth` (tokens the branch's Neon Auth issues for its `oauthResource`)
+  or `token` (a token per caller, held in its `secrets`). A Neon Function's
+  URL is reachable from the internet, so `trestle deploy` refuses a function
+  that doesn't say. There is no `public` value: adding one would be a schema
+  change.
 
 - `auth`: what the release's web pages and CLI need from a branch's Neon
   Auth. `pages` gives the sign-in and consent pages as paths under the
@@ -124,10 +131,10 @@ One more was added within schema 1 for the deploy engine (step 2):
   its scheme. `cli_client` is the public OAuth client its CLI signs in with,
   which `deploy.toml`'s `[auth] cli_client` replaces.
 
-It changes what a deploy does, so by the rule above it could have bumped the
-schema. It didn't, because no schema-1 reader set up sign-in from the manifest
-before it. A reader that ignores it misleads nobody, and readers pinned to an
-older trestle keep parsing newer releases.
+Both change what a deploy does, so by the rule above they could have bumped
+the schema. They didn't, because no schema-1 reader deployed functions or set
+up sign-in from the manifest before them. A reader that ignores them misleads
+nobody, and readers pinned to an older trestle keep parsing newer releases.
 
 A step runs only when its own function is deployed. A function that needs what
 another function's step does `requires` that function, so the step runs as the

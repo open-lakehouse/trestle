@@ -46,6 +46,21 @@
       ],
       "type": "object"
     },
+    "Callers": {
+      "description": "How a function authenticates its callers ([`DistributionFunction::callers`]).",
+      "oneOf": [
+        {
+          "const": "neon-auth",
+          "description": "Tokens the branch's Neon Auth issues for its OAuth resource\n([`oauth_resource`](DistributionFunction::oauth_resource), or the deploy config's).",
+          "type": "string"
+        },
+        {
+          "const": "token",
+          "description": "A token per caller, which it holds as [secrets](DistributionFunction::secrets).",
+          "type": "string"
+        }
+      ]
+    },
     "CliClient": {
       "description": "A public OAuth client a release's CLI signs in with.",
       "properties": {
@@ -74,6 +89,17 @@
         "asset": {
           "$ref": "#/$defs/Asset",
           "description": "The archive deployed as the function."
+        },
+        "callers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Callers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it authenticates its callers. A function's URL is reachable from the internet, so\nthe deploy engine deploys only a function that says."
         },
         "database": {
           "description": "The database it keeps its state in on the branch; created when missing.",

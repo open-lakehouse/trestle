@@ -10,10 +10,11 @@
 //! know. A change a reader would misread, such as a new [`StepPhase`] or [`StepEnv`], bumps
 //! it, and any schema but [`DISTRIBUTION_SCHEMA`] is refused.
 //!
-//! [`DistributionManifest::auth`] was added within schema 1. It changes what a deploy does,
-//! but no schema-1 reader set up sign-in from the manifest before it (the deploy engine in
-//! `olai-stack-host` is the first), so a reader that ignores it misleads nobody, and older
-//! readers keep parsing newer releases.
+//! [`DistributionManifest::auth`] and [`DistributionFunction::callers`] were added within
+//! schema 1. They change what a deploy does, but no schema-1 reader deployed functions or set
+//! up sign-in from the manifest before them (the deploy engine in `olai-stack-host` is the
+//! first), so a reader that ignores them misleads nobody, and older readers keep parsing newer
+//! releases.
 //!
 //! A step belongs to one function and runs only when that function is deployed. A function
 //! that needs what another's step does (a schema it reads) [requires](DistributionFunction::requires)
@@ -184,6 +185,21 @@ pub struct DistributionFunction {
     /// The functions (slugs) it doesn't work without: a deployment of it ships them too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// How it authenticates its callers. A function's URL is reachable from the internet, so
+    /// the deploy engine deploys only a function that says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callers: Option<Callers>,
+}
+
+/// How a function authenticates its callers ([`DistributionFunction::callers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Callers {
+    /// Tokens the branch's Neon Auth issues for its OAuth resource
+    /// ([`oauth_resource`](DistributionFunction::oauth_resource), or the deploy config's).
+    NeonAuth,
+    /// A token per caller, which it holds as [secrets](DistributionFunction::secrets).
+    Token,
 }
 
 /// A command the deploy engine runs for a function of the release: a program from the
@@ -286,6 +302,12 @@ impl DistributionManifest {
         for (slug, function) in &self.functions {
             check_slug(slug)?;
             asset(&format!("function '{slug}'"), &function.asset)?;
+            if function.callers == Some(Callers::Token) && function.secrets.is_empty() {
+                return Err(format!(
+                    "function '{slug}' authenticates its callers by token, but holds no secrets \
+                     to check them against"
+                ));
+            }
             for required in &function.requires {
                 if required == slug || !self.functions.contains_key(required) {
                     return Err(format!(
@@ -382,6 +404,7 @@ pub(crate) mod tests {
             oauth_resource: None,
             triggers: BTreeMap::new(),
             requires: Vec::new(),
+            callers: None,
         }
     }
 
@@ -499,6 +522,26 @@ pub(crate) mod tests {
         let mut value = serde_json::to_value(&base).unwrap();
         value["steps"] =
             serde_json::json!([{"phase": "later", "function": "authz", "argv": ["x"]}]);
+        assert!(DistributionManifest::from_json(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn a_function_says_how_it_authenticates_its_callers() {
+        let mut m = shipping("0.0.8", &["api", "pdp"]);
+        m.functions.get_mut("api").unwrap().callers = Some(Callers::NeonAuth);
+        let pdp = m.functions.get_mut("pdp").unwrap();
+        pdp.callers = Some(Callers::Token);
+        pdp.secrets = vec!["PDP_TOKEN_API".into()];
+        let text = json(&m);
+        assert!(text.contains(r#""callers":"neon-auth""#), "{text}");
+        assert!(text.contains(r#""callers":"token""#), "{text}");
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
+
+        m.functions.get_mut("pdp").unwrap().secrets.clear();
+        assert!(refused(&m).contains("'pdp' authenticates its callers by token"));
+        // Another way of authenticating is a schema change, so it is refused.
+        let mut value = serde_json::to_value(shipping("0.0.8", &["api"])).unwrap();
+        value["functions"]["api"]["callers"] = "public".into();
         assert!(DistributionManifest::from_json(&value.to_string()).is_err());
     }
 
