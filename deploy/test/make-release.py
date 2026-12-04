@@ -1,5 +1,5 @@
 """A fixture release for testing the deploy action: one function, `hello`,
-whose `migrate` step is a program in the release's CLI tarball that logs how
+which authenticates its callers with Neon Auth, and whose `migrate` step is a program in the release's CLI tarball that logs how
 it was run to $STEP_LOG. Writes the assets, manifest.json and SHA256SUMS to
 the directory given, for `trestle deploy --assets`.
 
@@ -52,6 +52,8 @@ def main() -> None:
                 "secrets": [],
                 "database": "neondb",
                 "migrate": True,
+                "oauthResource": "https://hello.example.com",
+                "callers": "neon-auth",
             }
         },
         "cli": {target: asset(cli)},

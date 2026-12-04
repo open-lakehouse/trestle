@@ -39,7 +39,16 @@ JSON
     fi
     ;;
   "neon-auth config oauth-server get"*)
-    echo '{"enabled": false, "resources": []}'
+    if [ -f "$dir/resource" ]; then
+      echo "{\"enabled\": false, \"resources\": [{\"identifier\": \"$(cat "$dir/resource")\"}]}"
+    else
+      echo '{"enabled": false, "resources": []}'
+    fi
+    ;;
+  "neon-auth config oauth-server update --resources "*)
+    resource=$(echo "$*" | sed -n 's/^neon-auth config oauth-server update --resources \([^ ]*\).*/\1/p')
+    printf '%s' "$resource" > "$dir/resource"
+    echo '{}'
     ;;
   "neon-auth domain list"*)
     if [ -f "$dir/domain" ]; then
