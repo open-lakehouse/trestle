@@ -1729,7 +1729,7 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
     home.ok(&["ws", "create", "demo"]);
 
     // One that doesn't fit the pin is refused up front, from a directory or beside a file.
-    let other = hybrid_copy(&home.path("other"), |m| m["version"] = "0.0.8".into());
+    let other = hybrid_copy(&home.path("other"), |m| m["version"] = "0.0.9".into());
     let err = home.fails(&[
         "env",
         "create",
@@ -1738,7 +1738,7 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
         other.to_str().unwrap(),
     ]);
     assert!(
-        err.contains("v0.0.8's") && err.contains("pins v0.0.7"),
+        err.contains("v0.0.9's") && err.contains("pins v0.0.8"),
         "{err}"
     );
     let file = other.join("env.toml");
@@ -1749,7 +1749,7 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
         "--from",
         file.to_str().unwrap(),
     ]);
-    assert!(err.contains("pins v0.0.7"), "{err}");
+    assert!(err.contains("pins v0.0.8"), "{err}");
 
     // One that fits is stored with the draft and the revision.
     let good = hybrid_copy(&home.path("good"), |_| {});
@@ -1762,10 +1762,10 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
     ]);
     home.ok(&["env", "commit", "demo/dev"]);
     let shown = home.json(&["env", "show", "demo/dev@head", "--json"], "environment");
-    assert_eq!(shown["release_manifest"], "0.0.7");
+    assert_eq!(shown["release_manifest"], "0.0.8");
 
     // A pin bump: the new release's manifest, pinned in one edit, diffed and committed.
-    let next = hybrid_copy(&home.path("next"), |m| m["version"] = "0.0.8".into());
+    let next = hybrid_copy(&home.path("next"), |m| m["version"] = "0.0.9".into());
     let manifest = next.join("neon-manifest.json");
     home.ok(&[
         "env",
@@ -1775,17 +1775,17 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
         manifest.to_str().unwrap(),
     ]);
     let shown = home.json(&["env", "show", "demo/dev", "--json"], "environment");
-    assert_eq!(shown["release_manifest"], "0.0.8");
+    assert_eq!(shown["release_manifest"], "0.0.9");
     let diff = home.ok(&["env", "diff", "demo/dev"]);
     assert!(
-        diff.contains("neon-manifest.json") && diff.contains(r#"version = "0.0.8""#),
+        diff.contains("neon-manifest.json") && diff.contains(r#"version = "0.0.9""#),
         "{diff}"
     );
     home.ok(&["env", "commit", "demo/dev"]);
     let shown = home.json(&["env", "show", "demo/dev@head", "--json"], "environment");
     assert_eq!(
         (shown["revision"].as_str(), &shown["release_manifest"]),
-        (Some("2"), &"0.0.8".into())
+        (Some("2"), &"0.0.9".into())
     );
     // The manifest alone is a change to commit.
     home.ok(&[
@@ -1797,10 +1797,16 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
     ]);
     assert!(home.ok(&["env", "commit", "demo/dev"]).contains("r3"));
 
-    // A release without one of the environment's functions is refused, the draft kept.
+    // A release without one of the environment's functions (nor its steps) is refused, the
+    // draft kept. (Not `authz`: v0.0.8's `unitycatalog` requires it, so that manifest wouldn't
+    // parse.)
     let lacking = hybrid_copy(&home.path("lacking"), |m| {
         m["version"] = "0.0.9".into();
-        m["functions"].as_object_mut().unwrap().remove("authz");
+        m["functions"].as_object_mut().unwrap().remove("headwaters");
+        m["steps"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|s| s["function"] != "headwaters");
     });
     let err = home.fails(&[
         "env",
@@ -1809,9 +1815,9 @@ fn the_release_manifest_is_stored_and_checked_with_the_environment() {
         "--manifest",
         lacking.join("neon-manifest.json").to_str().unwrap(),
     ]);
-    assert!(err.contains("no function `authz`"), "{err}");
+    assert!(err.contains("no function `headwaters`"), "{err}");
     let shown = home.json(&["env", "show", "demo/dev", "--json"], "environment");
-    assert_eq!(shown["release_manifest"], "0.0.7");
+    assert_eq!(shown["release_manifest"], "0.0.8");
 
     // So is one whose function requires another the environment doesn't run.
     let requiring = hybrid_copy(&home.path("requiring"), |m| {
@@ -1857,7 +1863,7 @@ fn every_path_plans_a_revision_with_its_release_manifest() {
         let mut draft = env.draft.clone();
         let mut manifest: Value =
             serde_json::from_str(draft.release_manifest.as_deref().unwrap()).unwrap();
-        manifest["version"] = "0.0.8".into();
+        manifest["version"] = "0.0.9".into();
         draft.release_manifest = Some(manifest.to_string());
         store.update_draft(&env.id, &draft).unwrap();
         store.commit_draft(&env.id).unwrap();
@@ -1865,7 +1871,7 @@ fn every_path_plans_a_revision_with_its_release_manifest() {
 
     let mismatch = |err: String| {
         assert!(
-            err.contains("v0.0.8's") && err.contains("pins v0.0.7"),
+            err.contains("v0.0.9's") && err.contains("pins v0.0.8"),
             "{err}"
         );
     };

@@ -6,7 +6,7 @@ schema = 1
 functions = ["headwaters", "authz", "unitycatalog"]
 
 [release]
-version = "0.0.7"
+version = "0.0.8"
 
 [web]
 origin = "https://luminescent-lakehouse.vercel.app"

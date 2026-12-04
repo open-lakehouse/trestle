@@ -1250,7 +1250,7 @@ async fn a_hybrid_instance_runs_on_its_branch() {
     let config = std::fs::read_to_string(started.dir.join("neon/deploy.toml")).unwrap();
     assert!(
         config.contains(r#"functions = ["headwaters", "authz", "unitycatalog"]"#)
-            && config.contains("version = \"0.0.7\""),
+            && config.contains("version = \"0.0.8\""),
         "{config}"
     );
     let stored = keychain.0.lock().unwrap().clone();
@@ -1301,7 +1301,7 @@ async fn a_hybrid_instance_runs_on_its_branch() {
         .neon_release
         .as_mut()
         .unwrap()
-        .version = "0.0.8".into();
+        .version = "0.0.9".into();
     store.update_draft(&environment.id, &other).unwrap();
     store.commit_draft(&environment.id).unwrap();
     let mismatched = store.create_instance(&environment.id, 2).unwrap().id;
@@ -1316,7 +1316,7 @@ async fn a_hybrid_instance_runs_on_its_branch() {
         )
         .unwrap();
     let err = instances.effective_env(&mismatched).await.unwrap_err();
-    assert!(err.to_string().contains("pins v0.0.8"), "{err}");
+    assert!(err.to_string().contains("pins v0.0.9"), "{err}");
 }
 
 fn walkdir(dir: &Path) -> Vec<PathBuf> {

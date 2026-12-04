@@ -72,7 +72,7 @@ fn the_rendered_deploy_toml_is_a_valid_deploy_config() {
     // the release, the plan's functions, `init`'s branch policy.
     let config = DeployConfig::parse(rendered).unwrap_or_else(|e| panic!("{e}\n{rendered}"));
     assert_eq!(config.schema, 1);
-    assert_eq!(config.release.version, "0.0.7");
+    assert_eq!(config.release.version, "0.0.8");
     assert_eq!(config.release.repository, None);
     assert_eq!(
         config.functions.as_deref(),
@@ -232,8 +232,8 @@ fn a_manifest_that_doesnt_fit_is_refused() {
 
     // Another release's manifest.
     let mut other = scenario(true);
-    other.context.neon_release.as_mut().unwrap().version = "0.0.8".into();
-    assert!(refused(&other).contains("pins v0.0.8"));
+    other.context.neon_release.as_mut().unwrap().version = "0.0.9".into();
+    assert!(refused(&other).contains("pins v0.0.9"));
 
     // No pin for it.
     let mut unpinned = scenario(true);
