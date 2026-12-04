@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.21](https://github.com/open-lakehouse/trestle/compare/olai-stack-state-v0.0.20...olai-stack-state-v0.0.21) - 2026-12-04
+
+### Added
+
+- [**breaking**] own the distribution manifest and deploy config (#517)
+- [**breaking**] store the release manifest with each revision (#505)
+
 ## [0.0.14](https://github.com/open-lakehouse/trestle/compare/olai-stack-state-v0.0.13...olai-stack-state-v0.0.14) - 2026-11-21
 
 ### Added

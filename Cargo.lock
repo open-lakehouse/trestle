@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "env-editor"
-version = "0.0.15"
+version = "0.0.16"
 
 [[package]]
 name = "envoy-types"
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-runtime"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "async-trait",
  "axum",
@@ -3413,7 +3413,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-state"
-version = "0.0.20"
+version = "0.0.21"
 dependencies = [
  "dirs",
  "futures",
@@ -3432,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-topology"
-version = "0.0.30"
+version = "0.0.31"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3500,7 +3500,7 @@ dependencies = [
 
 [[package]]
 name = "olai-trestle"
-version = "0.0.44"
+version = "0.0.45"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -5377,7 +5377,7 @@ dependencies = [
 
 [[package]]
 name = "stack-wasm"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "stacker"
@@ -6152,7 +6152,7 @@ dependencies = [
 
 [[package]]
 name = "trestle-diagram"
-version = "0.16.1"
+version = "0.16.2"
 
 [[package]]
 name = "triomphe"

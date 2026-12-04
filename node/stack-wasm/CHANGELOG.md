@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.12](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.11...stack-wasm-v0.0.12) - 2026-12-04
+
+### Added
+
+- [**breaking**] own the distribution manifest and deploy config (#517)
+- [**breaking**] pin neon-hybrid to v0.0.7, check function requires (#504)
+
 ## [0.0.11](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.10...stack-wasm-v0.0.11) - 2026-12-01
 
 ### Added
