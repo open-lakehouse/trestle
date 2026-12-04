@@ -1,6 +1,7 @@
 //! Command-line entry point for the `trestle` binary.
 
 pub mod config;
+pub mod deploy;
 pub mod enrich_openapi;
 pub mod env;
 pub mod env_store;
@@ -58,12 +59,16 @@ pub struct Cli {
 pub enum Commands {
     /// Scaffold a new project from a base template + zero or more apps.
     New(Box<new::NewArgs>),
-    /// Initialize `trestle.yaml` (+ `buf.gen.yaml`) via a guided interview.
-    ///
-    /// A discoverable alias for `config` aimed at bootstrapping a fresh project;
-    /// `config` remains for scripted / non-interactive updates. Same flags.
-    Init(Box<config::ConfigArgs>),
-    /// Author or update the structured project config (`trestle.yaml` + `buf.gen.yaml`).
+    /// Write a deploy repository: `deploy.toml`, `neon.ts`, `package.json`, `.gitignore` and
+    /// a workflow that runs `trestle deploy`.
+    Init(deploy::InitArgs),
+    /// Deploy the release `deploy.toml` pins to a Neon branch, created when missing.
+    Deploy(deploy::DeployArgs),
+    /// The secrets a deploy repository's functions need on a branch: `check`.
+    #[command(subcommand)]
+    Secrets(deploy::SecretsCommand),
+    /// Author or update the structured project config (`trestle.yaml` + `buf.gen.yaml`) via
+    /// a guided interview, or non-interactively with flags.
     Config(Box<config::ConfigArgs>),
     /// Generate Rust/Python/Node.js code from a proto descriptor.
     Generate(Box<generate::GenerateArgs>),
@@ -119,7 +124,10 @@ pub fn run() -> Result<()> {
     state::select_state(cli.state);
     match cli.command {
         Commands::New(args) => new::run(*args),
-        Commands::Init(args) | Commands::Config(args) => config::run(*args),
+        Commands::Init(args) => deploy::run_init(args),
+        Commands::Deploy(args) => deploy::run_deploy(args),
+        Commands::Secrets(cmd) => deploy::run_secrets(cmd),
+        Commands::Config(args) => config::run(*args),
         Commands::Generate(args) => generate::run(*args),
         Commands::EnrichOpenapi(args) => enrich_openapi::run(args),
         Commands::Env(cmd) => env::run(cmd),
@@ -180,15 +188,51 @@ mod tests {
     }
 
     #[test]
-    fn init_and_config_are_distinct_variants() {
-        assert!(matches!(
-            parse(&["trestle", "init"]).command,
-            Commands::Init(_)
-        ));
+    fn init_writes_a_deploy_repo_and_config_the_project_config() {
+        let Commands::Init(args) = parse(&["trestle", "init", "--release", "1.2.3"]).command else {
+            panic!("expected init");
+        };
+        assert_eq!(args.release.as_deref(), Some("1.2.3"));
+        assert_eq!(args.dir, std::path::PathBuf::from("."));
         assert!(matches!(
             parse(&["trestle", "config"]).command,
             Commands::Config(_)
         ));
+    }
+
+    #[test]
+    fn deploy_and_secrets_check_take_a_branch() {
+        let Commands::Deploy(args) = parse(&[
+            "trestle",
+            "deploy",
+            "preview/pr-1",
+            "-C",
+            "repo",
+            "--release",
+            "1.2.4",
+            "--assets",
+            "dist",
+            "--allow-protected",
+        ])
+        .command
+        else {
+            panic!("expected deploy");
+        };
+        assert_eq!(args.branch, "preview/pr-1");
+        assert_eq!(args.dir, std::path::PathBuf::from("repo"));
+        assert_eq!(args.release.as_deref(), Some("1.2.4"));
+        assert_eq!(args.assets.as_deref(), Some(std::path::Path::new("dist")));
+        assert!(args.allow_protected);
+        assert!(
+            Cli::try_parse_from(["trestle", "deploy"]).is_err(),
+            "the branch is required"
+        );
+        let Commands::Secrets(deploy::SecretsCommand::Check(args)) =
+            parse(&["trestle", "secrets", "check", "main"]).command
+        else {
+            panic!("expected secrets check");
+        };
+        assert_eq!(args.branch, "main");
     }
 
     #[test]

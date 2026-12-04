@@ -1,6 +1,8 @@
 # The environment host, `trestle deploy`, and the repository boundary
 
-Status: design, decided 2026-12-03. Nothing here is implemented yet.
+Status: design, decided 2026-12-03. Step 2 (`trestle deploy`) is
+implemented: `olai-stack-host`'s `deploy` module and `trestle init` /
+`deploy` / `secrets check`. The later steps are not.
 
 Trestle is the standalone platform: anyone can plan, run and deploy their own
 stack with it. Luminescent Lakehouse is one product built on it. This note

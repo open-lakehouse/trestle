@@ -5,9 +5,9 @@ framework. Published as `olai-trestle`; installs a `trestle` binary.
 
 1. **Project scaffolding**: `trestle new <name>` renders a base template plus
    optional apps (`--app`).
-2. **Config bootstrap**: `trestle init` runs a guided interview and writes
-   `trestle.yaml` (+ derived `buf.gen.yaml`); `trestle config` reconfigures an
-   existing project (both accept the same flags for non-interactive use).
+2. **Project config**: `trestle config` runs a guided interview and writes
+   `trestle.yaml` (+ derived `buf.gen.yaml`), or updates an existing one (it
+   accepts the same answers as flags for non-interactive use).
 3. **Code generation**: `trestle generate -c trestle.yaml` and
    `trestle enrich-openapi -c trestle.yaml` (see
    [`olai-codegen`](https://crates.io/crates/olai-codegen)).
@@ -16,6 +16,10 @@ framework. Published as `olai-trestle`; installs a `trestle` binary.
    `trestle up`/`down`/`ps` keep workspaces of environments, with numbered
    revisions, in the trestle state store and run them side by side (see
    [multi-env.md](https://github.com/open-lakehouse/trestle/blob/main/docs/multi-env.md)).
+5. **Deploys**: `trestle init` writes a deploy repository (`deploy.toml` pinning
+   a release, `neon.ts`, and a workflow), `trestle deploy <branch>` deploys the
+   release to a Neon branch (its migrations and grants run as the release's own
+   steps), and `trestle secrets check <branch>` lists what the functions lack.
 
 ## Install
 
