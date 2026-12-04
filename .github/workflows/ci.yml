@@ -145,6 +145,8 @@ jobs:
         run: cargo msrv verify --manifest-path crates/stack-runtime/Cargo.toml -- cargo check --locked --all-features
       - name: Verify MSRV (olai-stack-state)
         run: cargo msrv verify --manifest-path crates/stack-state/Cargo.toml -- cargo check --locked
+      - name: Verify MSRV (olai-stack-host)
+        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --all-features
       - name: Verify MSRV (olai-secret-server)
         run: cargo msrv verify --manifest-path crates/secret-server/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-key-service)

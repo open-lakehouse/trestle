@@ -3297,6 +3297,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "olai-stack-host"
+version = "0.0.1"
+dependencies = [
+ "olai-stack-runtime",
+ "olai-stack-state",
+ "olai-stack-topology",
+ "tempfile",
+]
+
+[[package]]
 name = "olai-stack-runtime"
 version = "0.0.21"
 dependencies = [
