@@ -10,10 +10,14 @@
 //! know. A change a reader would misread, such as a new [`StepPhase`] or [`StepEnv`], bumps
 //! it, and any schema but [`DISTRIBUTION_SCHEMA`] is refused.
 //!
-//! [`Step::needed_by`] and [`DistributionManifest::auth`] were added within schema 1. Both
-//! change what a deploy does, but no schema-1 reader ran steps or set up sign-in from the
-//! manifest before them (the deploy engine in `olai-stack-host` is the first), so a reader
-//! that ignores them misleads nobody, and older readers keep parsing newer releases.
+//! [`DistributionManifest::auth`] was added within schema 1. It changes what a deploy does,
+//! but no schema-1 reader set up sign-in from the manifest before it (the deploy engine in
+//! `olai-stack-host` is the first), so a reader that ignores it misleads nobody, and older
+//! readers keep parsing newer releases.
+//!
+//! A step belongs to one function and runs only when that function is deployed. A function
+//! that needs what another's step does (a schema it reads) [requires](DistributionFunction::requires)
+//! that function, so a deployment of it ships the other, and the step runs as its own.
 
 use std::collections::BTreeMap;
 
@@ -189,29 +193,15 @@ pub struct DistributionFunction {
 pub struct Step {
     /// When it runs.
     pub phase: StepPhase,
-    /// The function (slug) it belongs to: it runs when that function is deployed.
+    /// The function (slug) it belongs to: it runs only when that function is deployed.
     #[schemars(regex(pattern = "^[a-z0-9]{1,20}$"))]
     pub function: String,
-    /// Other functions (slugs) that need what it does, such as a schema they read: it also
-    /// runs when any of them is deployed without its own function.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(inner(regex(pattern = "^[a-z0-9]{1,20}$")))]
-    pub needed_by: Vec<String>,
     /// The program (a plain name, found in the release's CLI tarball) and its arguments.
     #[schemars(length(min = 1))]
     pub argv: Vec<String>,
     /// The env it is run with, by variable name: what the engine sets each one to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, StepEnv>,
-}
-
-impl Step {
-    /// Whether a deployment of the functions `deployed` runs it.
-    pub fn runs_for(&self, deployed: &[&str]) -> bool {
-        std::iter::once(&self.function)
-            .chain(&self.needed_by)
-            .any(|slug| deployed.contains(&slug.as_str()))
-    }
 }
 
 /// When a step runs.
@@ -272,8 +262,7 @@ impl DistributionManifest {
         self.version.strip_prefix('v').unwrap_or(&self.version)
     }
 
-    /// The steps of `phase` that a deployment of the functions `deployed` runs, in order: those
-    /// of a deployed function, and those a deployed function [needs](Step::needed_by).
+    /// The steps of `phase` for the functions `deployed`, in order.
     pub fn steps_for<'a>(
         &'a self,
         phase: StepPhase,
@@ -281,7 +270,7 @@ impl DistributionManifest {
     ) -> impl Iterator<Item = &'a Step> + 'a {
         self.steps
             .iter()
-            .filter(move |s| s.phase == phase && s.runs_for(deployed))
+            .filter(move |s| s.phase == phase && deployed.contains(&s.function.as_str()))
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -333,21 +322,6 @@ impl DistributionManifest {
                 return Err(format!(
                     "{at}'s env names '{name}', which is not a variable"
                 ));
-            }
-            for (j, slug) in step.needed_by.iter().enumerate() {
-                if slug == &step.function {
-                    return Err(format!(
-                        "{at} is needed by its own function '{slug}'; list only the others"
-                    ));
-                }
-                if !self.functions.contains_key(slug) {
-                    return Err(format!(
-                        "{at} is needed by '{slug}', which the release doesn't ship"
-                    ));
-                }
-                if step.needed_by[..j].contains(slug) {
-                    return Err(format!("{at} lists '{slug}' in needed_by twice"));
-                }
             }
         }
         if let Some(auth) = &self.auth {
@@ -430,7 +404,6 @@ pub(crate) mod tests {
             function: "authz".into(),
             argv: vec!["migrate".into(), "authz".into()],
             env: BTreeMap::from([("DATABASE_URL".into(), StepEnv::DirectUrl)]),
-            needed_by: Vec::new(),
         }];
         let text = json(&m);
         assert!(
@@ -499,7 +472,6 @@ pub(crate) mod tests {
             function: "authz".into(),
             argv: vec!["admin".into()],
             env: BTreeMap::new(),
-            needed_by: Vec::new(),
         };
         let mut m = base.clone();
         m.steps = vec![Step {
@@ -528,48 +500,6 @@ pub(crate) mod tests {
         value["steps"] =
             serde_json::json!([{"phase": "later", "function": "authz", "argv": ["x"]}]);
         assert!(DistributionManifest::from_json(&value.to_string()).is_err());
-    }
-
-    #[test]
-    fn a_step_runs_for_the_functions_that_need_it() {
-        let mut m = shipping("0.0.8", &["pdp", "api", "jobs"]);
-        m.steps = vec![
-            Step {
-                phase: StepPhase::Migrate,
-                function: "pdp".into(),
-                argv: vec!["migrate".into(), "pdp".into()],
-                env: BTreeMap::new(),
-                needed_by: vec!["jobs".into()],
-            },
-            Step {
-                phase: StepPhase::Migrate,
-                function: "api".into(),
-                argv: vec!["migrate".into(), "api".into()],
-                env: BTreeMap::new(),
-                needed_by: Vec::new(),
-            },
-        ];
-        let text = json(&m);
-        assert!(text.contains(r#""needed_by":["jobs"]"#), "{text}");
-        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
-        let run = |deployed: &[&str]| {
-            m.steps_for(StepPhase::Migrate, deployed)
-                .map(|s| s.function.clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(run(&["jobs"]), ["pdp"], "jobs needs pdp's step");
-        assert_eq!(run(&["api"]), ["api"]);
-        assert_eq!(run(&["api", "jobs"]), ["pdp", "api"], "manifest order");
-        assert_eq!(run(&["pdp", "jobs"]), ["pdp"], "once, however many need it");
-
-        let refused_with = |needed_by: &[&str]| {
-            let mut bad = m.clone();
-            bad.steps[0].needed_by = needed_by.iter().map(|s| s.to_string()).collect();
-            refused(&bad)
-        };
-        assert!(refused_with(&["pdp"]).contains("its own function 'pdp'"));
-        assert!(refused_with(&["web"]).contains("needed by 'web', which the release"));
-        assert!(refused_with(&["jobs", "jobs"]).contains("'jobs' in needed_by twice"));
     }
 
     #[test]

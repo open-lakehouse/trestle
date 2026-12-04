@@ -181,17 +181,9 @@
           "type": "object"
         },
         "function": {
-          "description": "The function (slug) it belongs to: it runs when that function is deployed.",
+          "description": "The function (slug) it belongs to: it runs only when that function is deployed.",
           "pattern": "^[a-z0-9]{1,20}$",
           "type": "string"
-        },
-        "needed_by": {
-          "description": "Other functions (slugs) that need what it does, such as a schema they read: it also\nruns when any of them is deployed without its own function.",
-          "items": {
-            "pattern": "^[a-z0-9]{1,20}$",
-            "type": "string"
-          },
-          "type": "array"
         },
         "phase": {
           "$ref": "#/$defs/StepPhase",
