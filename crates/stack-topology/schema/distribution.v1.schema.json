@@ -26,6 +26,48 @@
       ],
       "type": "object"
     },
+    "AuthPages": {
+      "description": "A release's sign-in and consent pages, as paths under the deployment's web origin. In\neach, `{auth}` stands for the branch's auth URL without its scheme (`<host><path>`), so one\nweb deployment serves every branch: `/a/{auth}/sign-in`.",
+      "properties": {
+        "consent": {
+          "description": "The consent page.",
+          "pattern": "^/",
+          "type": "string"
+        },
+        "login": {
+          "description": "The sign-in page.",
+          "pattern": "^/",
+          "type": "string"
+        }
+      },
+      "required": [
+        "login",
+        "consent"
+      ],
+      "type": "object"
+    },
+    "CliClient": {
+      "description": "A public OAuth client a release's CLI signs in with.",
+      "properties": {
+        "name": {
+          "description": "Its name, which a deploy finds it by.",
+          "type": "string"
+        },
+        "redirect_uris": {
+          "description": "Its redirect URIs.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "redirect_uris"
+      ],
+      "type": "object"
+    },
     "DistributionFunction": {
       "description": "A function the release ships.",
       "properties": {
@@ -92,6 +134,34 @@
       ],
       "type": "object"
     },
+    "ReleaseAuth": {
+      "description": "The sign-in setup a release brings ([`DistributionManifest::auth`]).",
+      "properties": {
+        "cli_client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliClient"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The public OAuth client its CLI signs in with. A deploy config's `[auth] cli_client`\nreplaces it."
+        },
+        "pages": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AuthPages"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its web pages sign a user in, when it ships them (its `web` asset)."
+        }
+      },
+      "type": "object"
+    },
     "Step": {
       "description": "A command the deploy engine runs for a function of the release: a program from the\nrelease's own CLI tarball (`cli`), with the env it reads. This is how\na release's migrations and grants reach a deploy without the engine knowing them.",
       "properties": {
@@ -111,9 +181,17 @@
           "type": "object"
         },
         "function": {
-          "description": "The function (slug) it belongs to: it runs only when that function is deployed.",
+          "description": "The function (slug) it belongs to: it runs when that function is deployed.",
           "pattern": "^[a-z0-9]{1,20}$",
           "type": "string"
+        },
+        "needed_by": {
+          "description": "Other functions (slugs) that need what it does, such as a schema they read: it also\nruns when any of them is deployed without its own function.",
+          "items": {
+            "pattern": "^[a-z0-9]{1,20}$",
+            "type": "string"
+          },
+          "type": "array"
         },
         "phase": {
           "$ref": "#/$defs/StepPhase",
@@ -182,6 +260,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "A release's manifest.json (olai.distribution, schema 1): what each function the release ships needs to be deployed, and the release's own deploy steps. Fields may be added within schema 1, and readers ignore the ones they don't know; anything a reader could misread bumps `schema`.",
   "properties": {
+    "auth": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReleaseAuth"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What the release's web pages and CLI need from a branch's sign-in setup, when it ships\nthem."
+    },
     "buckets": {
       "additionalProperties": true,
       "default": {},

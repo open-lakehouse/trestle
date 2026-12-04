@@ -1,5 +1,5 @@
-# The luminescent lakehouse this repository deploys (docs: https://github.com/open-lakehouse/luminescent-lakehouse/blob/main/docs/deployment.md).
-# `luminescent deploy <branch>` deploys it; bump `release.version` to upgrade.
+# The release this repository deploys to Neon.
+# `trestle deploy <branch>` deploys it; bump `release.version` to upgrade.
 # Rendered by `trestle env render` from env.toml's `[context.neon_release]`.
 
 schema = 1

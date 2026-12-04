@@ -1,26 +1,23 @@
-//! The Neon deploy repository's files (see [`neon_deploy`](crate::neon_deploy)): what
-//! `luminescent init` writes, for the plan's release and functions.
+//! A Neon deploy repository's files: what `trestle init` writes, and what the Neon renderer
+//! puts under the bundle's [`NeonDeploy::dir`] for the plan's release and functions. Both
+//! take them from [`deploy_repo_files`], so there is one copy of the templates
+//! (`templates/hosted/neon/`).
 //!
-//! `neon.ts`, `package.json`, `.gitignore` and the workflow are luminescent-lakehouse's
-//! `crates/migrate/templates/` at commit [`LUMINESCENT_COMMIT`], with `init`'s substitutions,
-//! except that the workflow's checkout doesn't persist its token (`persist-credentials: false`:
-//! the job never pushes, and `npm install` runs package scripts), and that they name the
-//! deploy config `deploy.toml`, not `luminescent.toml`; `deploy.toml` is
-//! [`NeonDeploy::deploy_config_file`]. Pure, like the rest of rendering.
+//! The repository holds a `deploy.toml` (the [deploy config](crate::deploy_config)), a
+//! `neon.ts` that spreads the `.trestle/release.ts` `trestle deploy` writes, a `package.json`
+//! pinning the Neon CLI and `@neon/config`, a `.gitignore`, and a workflow that installs
+//! trestle from its release tarball (sha256 checked) and runs `trestle deploy`. The workflow's
+//! checkout doesn't persist its token: the job never pushes, and `npm install` runs package
+//! scripts. Pure, like the rest of rendering.
 
 use crate::deploy_config::DEPLOY_CONFIG_FILE;
-use crate::neon_deploy::{DEFAULT_RELEASE_REPOSITORY, NeonDeploy};
+use crate::neon_deploy::NeonDeploy;
 use crate::render::output::OutputFile;
 
-/// The luminescent-lakehouse commit the templates, and the `neon` and `@neon/config` pins, are
-/// copied from (its `crates/migrate/templates/` and root `package.json`).
-pub const LUMINESCENT_COMMIT: &str = "9b8c882dba683c41303a55ee911f3bd68a067e40";
-
-/// The Neon CLI version `package.json` pins (luminescent-lakehouse's, at [`LUMINESCENT_COMMIT`]).
+/// The Neon CLI version `package.json` pins.
 pub const NEON_CLI_VERSION: &str = "8.16.0";
 
-/// The `@neon/config` version `package.json` pins (luminescent-lakehouse's, at
-/// [`LUMINESCENT_COMMIT`]).
+/// The `@neon/config` version `package.json` pins.
 pub const NEON_CONFIG_VERSION: &str = "1.10.0";
 
 const NEON_TS: &str = include_str!("../../templates/hosted/neon/neon.ts");
@@ -28,36 +25,62 @@ const PACKAGE_JSON: &str = include_str!("../../templates/hosted/neon/package.jso
 const GITIGNORE: &str = include_str!("../../templates/hosted/neon/gitignore");
 const WORKFLOW: &str = include_str!("../../templates/hosted/neon/deploy.yml");
 
-/// The files of `deploy`'s repository, under its [`dir`](NeonDeploy::dir); `env_name` names the
-/// npm package.
-pub fn neon_repo_files(deploy: &NeonDeploy, env_name: &str) -> Vec<OutputFile> {
-    let at = |path: &str| format!("{}/{path}", deploy.dir);
-    let repository = deploy
-        .repository
-        .as_deref()
-        .unwrap_or(DEFAULT_RELEASE_REPOSITORY);
+/// The workflow's path in a deploy repository.
+pub const DEPLOY_WORKFLOW_FILE: &str = ".github/workflows/deploy.yml";
+
+/// What a deploy repository's files are made from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeployRepo<'a> {
+    /// `deploy.toml`'s text.
+    pub config: &'a str,
+    /// A name to make the npm package's name from (see [`package_name`]).
+    pub name: &'a str,
+    /// The trestle release the workflow installs; the latest when `None`.
+    pub trestle_version: Option<&'a str>,
+}
+
+/// A deploy repository's files, as paths relative to its root and their contents:
+/// `deploy.toml`, `neon.ts`, `package.json`, `.gitignore` and the workflow.
+pub fn deploy_repo_files(repo: &DeployRepo<'_>) -> Vec<(&'static str, String)> {
     vec![
-        OutputFile::plain(at(DEPLOY_CONFIG_FILE), deploy.deploy_config_file()),
-        OutputFile::plain(at("neon.ts"), NEON_TS),
-        OutputFile::plain(
-            at("package.json"),
+        (DEPLOY_CONFIG_FILE, repo.config.to_owned()),
+        ("neon.ts", NEON_TS.to_owned()),
+        (
+            "package.json",
             PACKAGE_JSON
-                .replace("{{name}}", &package_name(env_name))
+                .replace("{{name}}", &package_name(repo.name))
                 .replace("{{neon_config}}", NEON_CONFIG_VERSION)
                 .replace("{{neon}}", NEON_CLI_VERSION),
         ),
-        OutputFile::plain(at(".gitignore"), GITIGNORE),
-        OutputFile::plain(
-            at(".github/workflows/deploy.yml"),
-            WORKFLOW.replace("{{repository}}", repository),
+        (".gitignore", GITIGNORE.to_owned()),
+        (
+            DEPLOY_WORKFLOW_FILE,
+            WORKFLOW.replace(
+                "{{trestle_version}}",
+                repo.trestle_version.unwrap_or_default(),
+            ),
         ),
     ]
 }
 
-/// An npm package name from `name`, as `luminescent init` makes one from its directory:
+/// The files of `deploy`'s repository, under its [`dir`](NeonDeploy::dir); `env_name` names the
+/// npm package.
+pub fn neon_repo_files(deploy: &NeonDeploy, env_name: &str) -> Vec<OutputFile> {
+    let config = deploy.deploy_config_file();
+    deploy_repo_files(&DeployRepo {
+        config: &config,
+        name: env_name,
+        trestle_version: deploy.trestle_version.as_deref(),
+    })
+    .into_iter()
+    .map(|(path, contents)| OutputFile::plain(format!("{}/{path}", deploy.dir), contents))
+    .collect()
+}
+
+/// An npm package name from `name` (an environment's, or a directory's):
 /// lowercased, every character but ASCII letters, digits and `-` turned into `-`, trimmed of
 /// `-`; `lakehouse` when nothing is left.
-fn package_name(name: &str) -> String {
+pub fn package_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| {
@@ -85,5 +108,42 @@ mod tests {
         assert_eq!(package_name("neon-hybrid"), "neon-hybrid");
         assert_eq!(package_name("My Lake_house"), "my-lake-house");
         assert_eq!(package_name("__"), "lakehouse");
+    }
+
+    #[test]
+    fn the_workflow_pins_trestle_when_told() {
+        let files = |trestle_version| {
+            deploy_repo_files(&DeployRepo {
+                config: "schema = 1\n",
+                name: "My Deploy",
+                trestle_version,
+            })
+        };
+        let pinned = files(Some("0.0.45"));
+        let paths: Vec<_> = pinned.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            paths,
+            [
+                "deploy.toml",
+                "neon.ts",
+                "package.json",
+                ".gitignore",
+                DEPLOY_WORKFLOW_FILE
+            ]
+        );
+        assert_eq!(pinned[0].1, "schema = 1\n");
+        assert!(pinned[2].1.contains(r#""name": "my-deploy""#));
+        let workflow = &pinned[4].1;
+        assert!(
+            workflow.contains(r#"TRESTLE_VERSION: "0.0.45""#),
+            "{workflow}"
+        );
+        assert!(
+            workflow.contains(r#"trestle deploy "$BRANCH""#),
+            "{workflow}"
+        );
+        assert!(!workflow.contains("{{trestle_version}}"), "{workflow}");
+        let latest = files(None);
+        assert!(latest[4].1.contains(r#"TRESTLE_VERSION: """#));
     }
 }

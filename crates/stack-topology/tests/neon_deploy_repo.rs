@@ -113,7 +113,7 @@ fn a_function_section_is_valid_too() {
 }
 
 #[test]
-fn the_deploy_repo_is_what_luminescent_init_writes() {
+fn the_deploy_repo_is_what_trestle_init_writes() {
     let out = plan(&scenario(true)).materialize().unwrap();
     let repo: BTreeSet<&str> = out
         .files
@@ -141,21 +141,34 @@ fn the_deploy_repo_is_what_luminescent_init_writes() {
             .all(|f| !f.sensitive)
     );
     let workflow = file(&out, "neon/.github/workflows/deploy.yml");
-    assert!(!workflow.contains("{{repository}}"));
+    assert!(!workflow.contains("{{trestle_version}}"));
+    // It deploys with trestle, from its release tarball checked against its sha256; the
+    // planner doesn't know which trestle renders, so it takes the latest.
+    assert!(
+        workflow.contains(r#"trestle deploy "$BRANCH""#),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains(r#"sha256sum -c "$target.sha256""#),
+        "{workflow}"
+    );
+    assert!(workflow.contains(r#"TRESTLE_VERSION: """#), "{workflow}");
+    assert!(!workflow.contains("luminescent"), "{workflow}");
+    assert!(file(&out, "neon/neon.ts").contains("./.trestle/release.ts"));
     // The job never pushes: its checkout keeps no token for `npm install`'s scripts to find.
     assert!(workflow.contains("persist-credentials: false"));
 
-    // One step deploys every function, with `git push` or `luminescent deploy`; the
+    // One step deploys every function, with `git push` or `trestle deploy`; the
     // per-function markdown steps are gone.
     let readme = file(&out, "README.md");
     assert!(readme.contains("Deploy the Neon Functions"), "{readme}");
-    assert!(readme.contains("luminescent deploy <branch>"));
+    assert!(readme.contains("trestle deploy <branch>"));
     assert!(readme.contains("push it as a repository of its own"));
     assert!(!readme.contains("Deploy the function (`"), "{readme}");
     assert!(!readme.contains("neon functions deploy"), "{readme}");
     let script = file(&out, "deploy/neon-deploy.sh");
     assert!(script.contains("cd 'neon'"));
-    assert!(script.contains(r#"luminescent deploy "${NEON_BRANCH:-main}""#));
+    assert!(script.contains(r#"trestle deploy "${NEON_BRANCH:-main}""#));
 }
 
 #[test]

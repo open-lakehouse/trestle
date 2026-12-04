@@ -79,15 +79,14 @@ luminescent-lakehouse v0.0.7, deployed from the repository in [`neon/`](neon/):
 `deploy.toml` pins the release, `neon.ts` applies it, and
 `.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
 workflow deploys `main` on every push, and any branch by hand; it needs the `NEON_API_KEY`
-secret and the `NEON_PROJECT_ID` variable), or deploy from here with the
-[`luminescent` CLI](https://github.com/open-lakehouse/luminescent-lakehouse/releases/tag/v0.0.7):
-`luminescent deploy <branch>` in `neon/`, which the script runs for `NEON_BRANCH`
-(default `main`). It creates the branch when missing, enables Neon Auth, migrates the
-functions' databases, applies `neon.ts`, configures Neon Auth and checks each function's
-health. A branch created later from a deployed one gets its functions.
+secret and the `NEON_PROJECT_ID` variable), or deploy from here with trestle:
+`trestle deploy <branch>` in `neon/`, which the script runs for `NEON_BRANCH`
+(default `main`). It creates the branch when missing, enables Neon Auth, creates the
+functions' databases and runs the release's migrate steps, applies `neon.ts`, configures
+Neon Auth and checks each function's health. A branch created later from a deployed one gets its functions.
 
 The functions' secrets are set once per branch, never written by trestle:
-`luminescent secrets check <branch>` lists the missing ones with the command that sets each.
+`trestle secrets check <branch>` lists the missing ones with the command that sets each.
 `trestle up --neon-branch <branch>` reads the functions' URLs from the branch and fails when
 one is missing.
 

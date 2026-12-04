@@ -116,6 +116,24 @@ added within schema 1:
   misread, so adding one bumps the schema. This is how the authz grants and
   migrations reach a deploy without trestle knowing them.
 
+Two more were added within schema 1 for the deploy engine (step 2):
+
+- `steps[].needed_by`: other functions that need what a step does. A step
+  runs when its own function or any of these is deployed. A schema every
+  function reads (luminescent's `authz`, which workgraph and unitycatalog read
+  without deploying `authz`) is one step with `needed_by`, run once.
+- `auth`: what the release's web pages and CLI need from a branch's Neon
+  Auth. `pages` gives the sign-in and consent pages as paths under the
+  deployment's web origin, where `{auth}` is the branch's auth URL without
+  its scheme. `cli_client` is the public OAuth client its CLI signs in with,
+  which `deploy.toml`'s `[auth] cli_client` replaces.
+
+Both change what a deploy does, so by the rule above they could have bumped
+the schema. They didn't, because no schema-1 reader ran steps or set up sign-in
+from the manifest before them: luminescent's CLI ordered its migrations itself,
+and v0.0.7 has no `steps`. A reader that ignores them misleads nobody, and
+readers pinned to an older trestle keep parsing newer releases.
+
 The deploy config is trestle's `deploy.toml` (`DeployConfig`, in the
 `deploy_config` module), with `luminescent.toml` schema 1's keys except
 `[[branches]] authz_reset`. That key and its legacy reset are gone: the switch

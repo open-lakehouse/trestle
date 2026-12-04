@@ -1,5 +1,5 @@
-# luminescent: the fetched release and lakehouse.ts (`luminescent fetch`).
-.luminescent/
+# trestle: the fetched release and release.ts (`trestle deploy`).
+.trestle/
 # `neon link` / `neon checkout` state.
 .neon
 node_modules/

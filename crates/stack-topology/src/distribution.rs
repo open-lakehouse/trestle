@@ -9,6 +9,11 @@
 //! Schema 1. Fields added within it don't bump it, so a reader ignores fields it doesn't
 //! know. A change a reader would misread, such as a new [`StepPhase`] or [`StepEnv`], bumps
 //! it, and any schema but [`DISTRIBUTION_SCHEMA`] is refused.
+//!
+//! [`Step::needed_by`] and [`DistributionManifest::auth`] were added within schema 1. Both
+//! change what a deploy does, but no schema-1 reader ran steps or set up sign-in from the
+//! manifest before them (the deploy engine in `olai-stack-host` is the first), so a reader
+//! that ignores them misleads nobody, and older readers keep parsing newer releases.
 
 use std::collections::BTreeMap;
 
@@ -59,6 +64,68 @@ pub struct DistributionManifest {
     /// The release's own deploy steps, in the order they run within a phase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// What the release's web pages and CLI need from a branch's sign-in setup, when it ships
+    /// them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ReleaseAuth>,
+}
+
+/// The sign-in setup a release brings ([`DistributionManifest::auth`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReleaseAuth {
+    /// Where its web pages sign a user in, when it ships them (its `web` asset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<AuthPages>,
+    /// The public OAuth client its CLI signs in with. A deploy config's `[auth] cli_client`
+    /// replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_client: Option<CliClient>,
+}
+
+/// A release's sign-in and consent pages, as paths under the deployment's web origin. In
+/// each, `{auth}` stands for the branch's auth URL without its scheme (`<host><path>`), so one
+/// web deployment serves every branch: `/a/{auth}/sign-in`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AuthPages {
+    /// The sign-in page.
+    #[schemars(regex(pattern = "^/"))]
+    pub login: String,
+    /// The consent page.
+    #[schemars(regex(pattern = "^/"))]
+    pub consent: String,
+}
+
+/// A public OAuth client a release's CLI signs in with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CliClient {
+    /// Its name, which a deploy finds it by.
+    pub name: String,
+    /// Its redirect URIs.
+    #[schemars(length(min = 1))]
+    pub redirect_uris: Vec<String>,
+}
+
+impl From<CliClient> for crate::deploy_config::CliClient {
+    fn from(c: CliClient) -> Self {
+        crate::deploy_config::CliClient {
+            name: c.name,
+            redirect_uris: c.redirect_uris,
+        }
+    }
+}
+
+impl AuthPages {
+    /// The pages' URLs under `origin` for a branch whose auth URL is `auth` (`https://` and
+    /// any trailing `/` dropped before it is put in).
+    pub fn resolve(&self, origin: &str, auth: &str) -> (String, String) {
+        let origin = origin.trim_end_matches('/');
+        let auth = auth
+            .strip_prefix("https://")
+            .unwrap_or(auth)
+            .trim_end_matches('/');
+        let at = |path: &str| format!("{origin}{}", path.replace("{auth}", auth));
+        (at(&self.login), at(&self.consent))
+    }
 }
 
 /// An upstream source a release was built from.
@@ -122,15 +189,29 @@ pub struct DistributionFunction {
 pub struct Step {
     /// When it runs.
     pub phase: StepPhase,
-    /// The function (slug) it belongs to: it runs only when that function is deployed.
+    /// The function (slug) it belongs to: it runs when that function is deployed.
     #[schemars(regex(pattern = "^[a-z0-9]{1,20}$"))]
     pub function: String,
+    /// Other functions (slugs) that need what it does, such as a schema they read: it also
+    /// runs when any of them is deployed without its own function.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = "^[a-z0-9]{1,20}$")))]
+    pub needed_by: Vec<String>,
     /// The program (a plain name, found in the release's CLI tarball) and its arguments.
     #[schemars(length(min = 1))]
     pub argv: Vec<String>,
     /// The env it is run with, by variable name: what the engine sets each one to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, StepEnv>,
+}
+
+impl Step {
+    /// Whether a deployment of the functions `deployed` runs it.
+    pub fn runs_for(&self, deployed: &[&str]) -> bool {
+        std::iter::once(&self.function)
+            .chain(&self.needed_by)
+            .any(|slug| deployed.contains(&slug.as_str()))
+    }
 }
 
 /// When a step runs.
@@ -191,7 +272,8 @@ impl DistributionManifest {
         self.version.strip_prefix('v').unwrap_or(&self.version)
     }
 
-    /// The steps of `phase` for the functions `deployed`, in order.
+    /// The steps of `phase` that a deployment of the functions `deployed` runs, in order: those
+    /// of a deployed function, and those a deployed function [needs](Step::needed_by).
     pub fn steps_for<'a>(
         &'a self,
         phase: StepPhase,
@@ -199,7 +281,7 @@ impl DistributionManifest {
     ) -> impl Iterator<Item = &'a Step> + 'a {
         self.steps
             .iter()
-            .filter(move |s| s.phase == phase && deployed.contains(&s.function.as_str()))
+            .filter(move |s| s.phase == phase && s.runs_for(deployed))
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -252,6 +334,40 @@ impl DistributionManifest {
                     "{at}'s env names '{name}', which is not a variable"
                 ));
             }
+            for (j, slug) in step.needed_by.iter().enumerate() {
+                if slug == &step.function {
+                    return Err(format!(
+                        "{at} is needed by its own function '{slug}'; list only the others"
+                    ));
+                }
+                if !self.functions.contains_key(slug) {
+                    return Err(format!(
+                        "{at} is needed by '{slug}', which the release doesn't ship"
+                    ));
+                }
+                if step.needed_by[..j].contains(slug) {
+                    return Err(format!("{at} lists '{slug}' in needed_by twice"));
+                }
+            }
+        }
+        if let Some(auth) = &self.auth {
+            if let Some(pages) = &auth.pages {
+                for (what, path) in [("login", &pages.login), ("consent", &pages.consent)] {
+                    if !path.starts_with('/') {
+                        return Err(format!(
+                            "auth.pages.{what} '{path}' is not a path (it starts with /)"
+                        ));
+                    }
+                }
+            }
+            if let Some(client) = &auth.cli_client {
+                if client.name.is_empty() {
+                    return Err("auth.cli_client.name is empty".into());
+                }
+                if client.redirect_uris.is_empty() {
+                    return Err("auth.cli_client.redirect_uris is empty".into());
+                }
+            }
         }
         Ok(())
     }
@@ -273,6 +389,7 @@ pub(crate) mod tests {
             cli: BTreeMap::new(),
             web: None,
             steps: Vec::new(),
+            auth: None,
         }
     }
 
@@ -313,6 +430,7 @@ pub(crate) mod tests {
             function: "authz".into(),
             argv: vec!["migrate".into(), "authz".into()],
             env: BTreeMap::from([("DATABASE_URL".into(), StepEnv::DirectUrl)]),
+            needed_by: Vec::new(),
         }];
         let text = json(&m);
         assert!(
@@ -381,6 +499,7 @@ pub(crate) mod tests {
             function: "authz".into(),
             argv: vec!["admin".into()],
             env: BTreeMap::new(),
+            needed_by: Vec::new(),
         };
         let mut m = base.clone();
         m.steps = vec![Step {
@@ -409,5 +528,91 @@ pub(crate) mod tests {
         value["steps"] =
             serde_json::json!([{"phase": "later", "function": "authz", "argv": ["x"]}]);
         assert!(DistributionManifest::from_json(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn a_step_runs_for_the_functions_that_need_it() {
+        let mut m = shipping("0.0.8", &["pdp", "api", "jobs"]);
+        m.steps = vec![
+            Step {
+                phase: StepPhase::Migrate,
+                function: "pdp".into(),
+                argv: vec!["migrate".into(), "pdp".into()],
+                env: BTreeMap::new(),
+                needed_by: vec!["jobs".into()],
+            },
+            Step {
+                phase: StepPhase::Migrate,
+                function: "api".into(),
+                argv: vec!["migrate".into(), "api".into()],
+                env: BTreeMap::new(),
+                needed_by: Vec::new(),
+            },
+        ];
+        let text = json(&m);
+        assert!(text.contains(r#""needed_by":["jobs"]"#), "{text}");
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
+        let run = |deployed: &[&str]| {
+            m.steps_for(StepPhase::Migrate, deployed)
+                .map(|s| s.function.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(&["jobs"]), ["pdp"], "jobs needs pdp's step");
+        assert_eq!(run(&["api"]), ["api"]);
+        assert_eq!(run(&["api", "jobs"]), ["pdp", "api"], "manifest order");
+        assert_eq!(run(&["pdp", "jobs"]), ["pdp"], "once, however many need it");
+
+        let refused_with = |needed_by: &[&str]| {
+            let mut bad = m.clone();
+            bad.steps[0].needed_by = needed_by.iter().map(|s| s.to_string()).collect();
+            refused(&bad)
+        };
+        assert!(refused_with(&["pdp"]).contains("its own function 'pdp'"));
+        assert!(refused_with(&["web"]).contains("needed by 'web', which the release"));
+        assert!(refused_with(&["jobs", "jobs"]).contains("'jobs' in needed_by twice"));
+    }
+
+    #[test]
+    fn release_auth_round_trips_and_resolves_its_pages() {
+        let mut m = shipping("0.0.8", &["api"]);
+        m.auth = Some(ReleaseAuth {
+            pages: Some(AuthPages {
+                login: "/a/{auth}/sign-in".into(),
+                consent: "/a/{auth}/consent".into(),
+            }),
+            cli_client: Some(CliClient {
+                name: "example CLI".into(),
+                redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
+            }),
+        });
+        let text = json(&m);
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
+        let pages = m.auth.as_ref().unwrap().pages.as_ref().unwrap();
+        assert_eq!(
+            pages.resolve(
+                "https://app.example.com/",
+                "https://ep-1.neonauth.example.com/neondb/auth/"
+            ),
+            (
+                "https://app.example.com/a/ep-1.neonauth.example.com/neondb/auth/sign-in".into(),
+                "https://app.example.com/a/ep-1.neonauth.example.com/neondb/auth/consent".into(),
+            )
+        );
+
+        let mut bad = m.clone();
+        bad.auth.as_mut().unwrap().pages.as_mut().unwrap().login = "sign-in".into();
+        assert!(refused(&bad).contains("auth.pages.login 'sign-in' is not a path"));
+        let mut bad = m.clone();
+        bad.auth
+            .as_mut()
+            .unwrap()
+            .cli_client
+            .as_mut()
+            .unwrap()
+            .redirect_uris = vec![];
+        assert!(refused(&bad).contains("redirect_uris is empty"));
+        let mut bad = m;
+        bad.auth.as_mut().unwrap().cli_client.as_mut().unwrap().name = String::new();
+        assert!(refused(&bad).contains("auth.cli_client.name is empty"));
     }
 }

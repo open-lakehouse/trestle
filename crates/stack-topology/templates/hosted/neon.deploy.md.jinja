@@ -4,15 +4,14 @@ luminescent-lakehouse v{{ d.version }}{% if d.repository %} (`{{ d.repository }}
 `deploy.toml` pins the release, `neon.ts` applies it, and
 `.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
 workflow deploys `main` on every push, and any branch by hand; it needs the `NEON_API_KEY`
-secret and the `NEON_PROJECT_ID` variable), or deploy from here with the
-[`luminescent` CLI](https://github.com/{{ d.repository or "open-lakehouse/luminescent-lakehouse" }}/releases/tag/v{{ d.version }}):
-`luminescent deploy <branch>` in `{{ d.dir }}/`, which the script runs for `NEON_BRANCH`
-(default `main`). It creates the branch when missing, enables Neon Auth, migrates the
-functions' databases, applies `neon.ts`, configures Neon Auth and checks each function's
-health. A branch created later from a deployed one gets its functions.
+secret and the `NEON_PROJECT_ID` variable), or deploy from here with trestle:
+`trestle deploy <branch>` in `{{ d.dir }}/`, which the script runs for `NEON_BRANCH`
+(default `main`). It creates the branch when missing, enables Neon Auth, creates the
+functions' databases and runs the release's migrate steps, applies `neon.ts`, configures
+Neon Auth and checks each function's health. A branch created later from a deployed one gets its functions.
 
 The functions' secrets are set once per branch, never written by trestle:
-`luminescent secrets check <branch>` lists the missing ones with the command that sets each.
+`trestle secrets check <branch>` lists the missing ones with the command that sets each.
 {%- if d.secrets %} This environment also needs {% for slug, names in d.secrets | items %}{% for name in names %}`{{ name }}`{% if not loop.last %}, {% endif %}{% endfor %} on `{{ slug }}`{% if not loop.last %}; {% endif %}{% endfor %}, which the release doesn't list: set {% if d.secrets | length == 1 and (d.secrets | items | first)[1] | length == 1 %}it{% else %}them{% endif %} the same way.
 {%- endif %}
 `trestle up --neon-branch <branch>` reads the functions' URLs from the branch and fails when
