@@ -4,8 +4,8 @@
 //! regenerates them.
 //!
 //! The distribution manifest is also checked against a real release's:
-//! luminescent-lakehouse v0.0.7's `manifest.json`, which is the `neon-hybrid` scenario's
-//! `neon-manifest.json` (`gh release download v0.0.7 --repo open-lakehouse/luminescent-lakehouse
+//! luminescent-lakehouse v0.0.8's `manifest.json`, which is the `neon-hybrid` scenario's
+//! `neon-manifest.json` (`gh release download v0.0.8 --repo open-lakehouse/luminescent-lakehouse
 //! -p manifest.json`; its sha256 is the one that release's `SHA256SUMS` lists).
 
 use std::path::{Path, PathBuf};
@@ -16,8 +16,8 @@ use olai_stack_topology::{
 };
 use sha2::{Digest, Sha256};
 
-/// v0.0.7's `manifest.json`, as its `SHA256SUMS` lists it.
-const V007_SHA256: &str = "eed35b18d47812c8bf4d833c40ac8b59ded82fe0c474753c0ea03d855a4badbd";
+/// v0.0.8's `manifest.json`, as its `SHA256SUMS` lists it.
+const V008_SHA256: &str = "b7b851b849b1199b4570ff667a266e84007040426f3e3b6226f57caa0ea14060";
 
 const BASE_ID: &str = "https://github.com/open-lakehouse/trestle/crates/stack-topology/schema";
 
@@ -25,7 +25,7 @@ fn crate_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn v007() -> String {
+fn v008() -> String {
     let path = crate_dir().join("../../test/scenarios/neon-hybrid/neon-manifest.json");
     std::fs::read_to_string(path).unwrap()
 }
@@ -111,15 +111,15 @@ fn the_checked_in_schemas_are_the_generated_ones() {
 }
 
 #[test]
-fn v0_0_7s_manifest_parses_round_trips_and_validates() {
-    let text = v007();
+fn v0_0_8s_manifest_parses_round_trips_and_validates() {
+    let text = v008();
     assert_eq!(
         hex(&Sha256::digest(text.as_bytes())),
-        V007_SHA256,
-        "the fixture is not v0.0.7's manifest.json"
+        V008_SHA256,
+        "the fixture is not v0.0.8's manifest.json"
     );
     let manifest = DistributionManifest::from_json(&text).unwrap();
-    assert_eq!(manifest.version(), "0.0.7");
+    assert_eq!(manifest.version(), "0.0.8");
     assert_eq!(
         manifest
             .functions
@@ -137,13 +137,36 @@ fn v0_0_7s_manifest_parses_round_trips_and_validates() {
     assert_eq!(manifest.functions["authz"].oauth_resource, None);
     assert!(manifest.cli.contains_key("aarch64-apple-darwin"));
     assert!(manifest.web.is_some());
-    // v0.0.7 predates `requires` and `steps`.
-    assert!(manifest.functions.values().all(|f| f.requires.is_empty()));
-    assert!(manifest.steps.is_empty());
+    // v0.0.8 is the first with `requires` and `steps`: Unity Catalog needs `authz`, and each
+    // function's migrations run before the apply.
+    assert_eq!(manifest.functions["unitycatalog"].requires, ["authz"]);
+    assert!(manifest.functions["headwaters"].requires.is_empty());
+    assert_eq!(
+        manifest
+            .steps
+            .iter()
+            .map(|s| s.function.as_str())
+            .collect::<Vec<_>>(),
+        ["authz", "headwaters", "workgraph", "unitycatalog"]
+    );
+    assert!(
+        manifest
+            .steps
+            .iter()
+            .all(|s| s.phase == StepPhase::Migrate && s.env["DATABASE_URL"] == StepEnv::DirectUrl)
+    );
 
-    // Field for field: nothing of it is dropped, and nothing added.
+    // Field for field: nothing of it is dropped, and nothing added. The release writes an empty
+    // `requires` that the type, for which empty and absent are the same, leaves out.
     let original: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(serde_json::to_value(&manifest).unwrap(), original);
+    let mut written = original.clone();
+    for function in written["functions"].as_object_mut().unwrap().values_mut() {
+        let function = function.as_object_mut().unwrap();
+        if function.get("requires") == Some(&serde_json::json!([])) {
+            function.remove("requires");
+        }
+    }
+    assert_eq!(serde_json::to_value(&manifest).unwrap(), written);
 
     let validator = validator(&crate_dir().join("schema/distribution.v1.schema.json"));
     let errs = errors(&validator, &original);
@@ -153,7 +176,7 @@ fn v0_0_7s_manifest_parses_round_trips_and_validates() {
 #[test]
 fn the_distribution_schema_checks_steps_and_requires() {
     let validator = validator(&crate_dir().join("schema/distribution.v1.schema.json"));
-    let mut value: serde_json::Value = serde_json::from_str(&v007()).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&v008()).unwrap();
     value["functions"]["unitycatalog"]["requires"] = serde_json::json!(["authz"]);
     value["steps"] = serde_json::json!([
         {"phase": "migrate", "function": "authz", "argv": ["migrate", "authz"],
@@ -206,7 +229,7 @@ fn the_rendered_deploy_toml_validates_against_the_deploy_config_schema() {
     )
     .unwrap();
     let mut manifest = manifest;
-    manifest.context.release_manifest = Some(DistributionManifest::from_json(&v007()).unwrap());
+    manifest.context.release_manifest = Some(DistributionManifest::from_json(&v008()).unwrap());
     let plan: Plan = manifest
         .plan(&olai_stack_topology::baseline_catalog())
         .unwrap();

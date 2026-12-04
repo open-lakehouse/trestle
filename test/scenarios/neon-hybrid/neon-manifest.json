@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.0.7",
-  "commit": "a4558dbcd8d43b986c8992ac92bb2b37a7ee1dbb",
+  "version": "0.0.8",
+  "commit": "bd73d2748b7c9dbc13780f11a752c12acfc69e9e",
   "upstreams": {
     "headwaters": {
       "git": "https://github.com/open-lakehouse/headwaters",
@@ -22,15 +22,19 @@
     },
     "olai-stack-runtime": {
       "git": "https://github.com/open-lakehouse/trestle",
-      "rev": "72f1a523ed9b2d73660347c1fc41b56ed96ed692"
+      "rev": "e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5"
+    },
+    "olai-stack-topology": {
+      "git": "https://github.com/open-lakehouse/trestle",
+      "rev": "e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5"
     }
   },
   "functions": {
     "headwaters": {
       "name": "headwaters (OpenLineage)",
       "asset": {
-        "name": "headwaters-0.0.7-linux-arm64.zip",
-        "sha256": "a944e4f9bd0755f59ed88e4e09be374986c033691409c3183a7edc013b9cb974",
+        "name": "headwaters-0.0.8-linux-arm64.zip",
+        "sha256": "a36352181aeb287d2e5c39dce0d01d12f514365a51c79df38c64321c7a6db53b",
         "size": 3617310
       },
       "env": {},
@@ -45,13 +49,14 @@
           "cron": "*/10 * * * *",
           "functionPath": "/internal/projection/run"
         }
-      }
+      },
+      "requires": []
     },
     "authz": {
       "name": "authz (Cedar PDP)",
       "asset": {
-        "name": "authz-0.0.7-linux-arm64.zip",
-        "sha256": "95656529686ba06265dc7e6aa679819aecee3da07299fe1a507fa76086fa7c83",
+        "name": "authz-0.0.8-linux-arm64.zip",
+        "sha256": "24d6f9b5ff7e77aedd41e6bbf6362bcd7b997c53c0cc7bd9269aa69239cedc39",
         "size": 4095141
       },
       "env": {},
@@ -60,13 +65,14 @@
       ],
       "database": "neondb",
       "migrate": true,
-      "triggers": {}
+      "triggers": {},
+      "requires": []
     },
     "workgraph": {
       "name": "workgraph (factory MCP)",
       "asset": {
-        "name": "workgraph-0.0.7-linux-arm64.zip",
-        "sha256": "2326e211d6f6944e80564e67b7c313b1f89212aeb5e31278f60a9787d7cb2eff",
+        "name": "workgraph-0.0.8-linux-arm64.zip",
+        "sha256": "984e24ded158fd44659c6f9b9dea97ceaa2e495f71f7fe64ae776bf89c31b223",
         "size": 7106990
       },
       "env": {
@@ -81,13 +87,14 @@
       "database": "workgraph",
       "migrate": true,
       "oauthResource": "https://workgraph.luminescent-lakehouse.dev",
-      "triggers": {}
+      "triggers": {},
+      "requires": []
     },
     "unitycatalog": {
       "name": "Unity Catalog",
       "asset": {
-        "name": "unitycatalog-0.0.7-linux-arm64.zip",
-        "sha256": "d135b0297b48878c5a13260bcde95ac775deeb804ea63e600ea8992c47d930c5",
+        "name": "unitycatalog-0.0.8-linux-arm64.zip",
+        "sha256": "0063569afc8d832835450f594d274edb1f9a0dccae9a6f92157570db047ad2a1",
         "size": 8147900
       },
       "env": {
@@ -102,32 +109,81 @@
       "database": "unitycatalog",
       "migrate": true,
       "oauthResource": "https://unitycatalog.luminescent-lakehouse.dev",
-      "triggers": {}
+      "triggers": {},
+      "requires": [
+        "authz"
+      ]
     }
   },
   "buckets": {
     "lakehouse": {}
   },
   "cli": {
-    "aarch64-unknown-linux-gnu": {
-      "name": "luminescent-0.0.7-aarch64-unknown-linux-gnu.tar.gz",
-      "sha256": "133ae652960b4ada40f9dfba6f822b1113356d038fcd9d16ceac691ceb429d75",
-      "size": 14366078
+    "x86_64-unknown-linux-gnu": {
+      "name": "luminescent-0.0.8-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "227476ebd6046b0eddf331d931eae9ec07d7ec6ba8a599b4ae8b1accde56f002",
+      "size": 15947568
     },
     "aarch64-apple-darwin": {
-      "name": "luminescent-0.0.7-aarch64-apple-darwin.tar.gz",
-      "sha256": "a7e2e04a92a954f60d3f767415e66d7b156ad82da89c43d9e6cad2f5a3768222",
-      "size": 12714801
+      "name": "luminescent-0.0.8-aarch64-apple-darwin.tar.gz",
+      "sha256": "5032ecabdec665b73606aafa469bd5a9bb85a3be620e88539fb3fc8a2db52a62",
+      "size": 12774499
     },
-    "x86_64-unknown-linux-gnu": {
-      "name": "luminescent-0.0.7-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "0c36ca32a317a4fdba6788053f0773d6069ee1368d632033fff7188e0708da32",
-      "size": 15716841
+    "aarch64-unknown-linux-gnu": {
+      "name": "luminescent-0.0.8-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "3bc4e449d5fada6224c3cf8e77d8f07fea963c50dc79866bed9ebdf8d02df5ed",
+      "size": 14616571
     }
   },
   "web": {
-    "name": "luminescent-web-0.0.7.tar.gz",
-    "sha256": "c85f738cb47dfcdcbbcfafd12a2a7dc94bc22e82c8489adb54644ff51b96e98a",
-    "size": 142684
-  }
+    "name": "luminescent-web-0.0.8.tar.gz",
+    "sha256": "ca457a813d75e9ed00f9f15c8f930ce65b41b153a6715bfbb55beb8d4a6778b5",
+    "size": 142685
+  },
+  "steps": [
+    {
+      "phase": "migrate",
+      "function": "authz",
+      "argv": [
+        "luminescent-migrate",
+        "authz"
+      ],
+      "env": {
+        "DATABASE_URL": "direct-url"
+      }
+    },
+    {
+      "phase": "migrate",
+      "function": "headwaters",
+      "argv": [
+        "luminescent-migrate",
+        "headwaters"
+      ],
+      "env": {
+        "DATABASE_URL": "direct-url"
+      }
+    },
+    {
+      "phase": "migrate",
+      "function": "workgraph",
+      "argv": [
+        "luminescent-migrate",
+        "workgraph"
+      ],
+      "env": {
+        "DATABASE_URL": "direct-url"
+      }
+    },
+    {
+      "phase": "migrate",
+      "function": "unitycatalog",
+      "argv": [
+        "luminescent-migrate",
+        "unitycatalog"
+      ],
+      "env": {
+        "DATABASE_URL": "direct-url"
+      }
+    }
+  ]
 }
