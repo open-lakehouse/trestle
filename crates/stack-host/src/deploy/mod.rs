@@ -11,6 +11,8 @@
 //!
 //! 1. [`fetch()`]: the release into `.trestle/`, checked against its sums and manifest, and
 //!    `.trestle/release.ts`, which the repository's neon.ts spreads;
+//!    Every deployed function must say how it authenticates its callers ([`check_callers`]):
+//!    a Neon Function's URL is reachable from the internet;
 //! 2. the branch, created when missing (from `--parent` or its rule's `parent`, with its
 //!    `ttl`), owned by trestle's annotation. `--allow-protected` is for the project's default
 //!    branch only;
@@ -48,8 +50,8 @@ use anyhow::{Context, bail, ensure};
 use async_trait::async_trait;
 use olai_stack_runtime::SecretValue;
 use olai_stack_runtime::neon::{self, Connection, DeployOptions, NeonControl, NeonError};
-use olai_stack_topology::DeployConfig;
-use olai_stack_topology::distribution::{StepEnv, StepPhase};
+use olai_stack_topology::distribution::{Callers, StepEnv, StepPhase};
+use olai_stack_topology::{DeployConfig, DistributionManifest};
 
 pub use auth_setup::auth_setup;
 pub use release::{DirRelease, Fetched, GithubRelease, Got, ReleaseSource, fetch, release_source};
@@ -196,6 +198,41 @@ pub fn project_id(config: &DeployConfig, explicit: Option<&str>) -> anyhow::Resu
         )
 }
 
+/// Refuse to deploy a function of `manifest` that doesn't say how it authenticates its callers
+/// ([`callers`](olai_stack_topology::distribution::DistributionFunction::callers)), or one that
+/// authenticates them with Neon Auth but has no OAuth resource to accept tokens for. A Neon
+/// Function's URL is reachable from the internet, so there is no opt-out.
+pub fn check_callers(config: &DeployConfig, manifest: &DistributionManifest) -> anyhow::Result<()> {
+    let mut problems = Vec::new();
+    for slug in config.deployed(manifest)? {
+        let function = &manifest.functions[slug];
+        match function.callers {
+            None => problems.push(format!(
+                "`{slug}` doesn't say how it authenticates its callers (`callers` in the \
+                 release's manifest.json)"
+            )),
+            Some(Callers::NeonAuth)
+                if config.settings(slug).oauth_resource.is_none()
+                    && function.oauth_resource.is_none() =>
+            {
+                problems.push(format!(
+                    "`{slug}` authenticates its callers with Neon Auth, but has no OAuth \
+                     resource to accept tokens for (`oauthResource` in the manifest, or \
+                     deploy.toml's `[function.{slug}] oauth_resource`)"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    ensure!(
+        problems.is_empty(),
+        "release v{} can't be deployed: a Neon Function is reachable from the internet, and {}",
+        manifest.version(),
+        problems.join("; ")
+    );
+    Ok(())
+}
+
 /// Deploy `config`'s release to the branch `name` of `project`, from the deploy repository at
 /// `root` (see the [module docs](self)).
 pub async fn deploy(
@@ -231,6 +268,7 @@ pub async fn deploy(
         };
         log(&format!("  {slug}: {how} ({})", fetched.sources[slug]));
     }
+    check_callers(config, &fetched.manifest)?;
     events.push(Event::Fetched);
 
     let refuse_protected = |branch: &str| {

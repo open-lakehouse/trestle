@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use olai_stack_runtime::neon::{CreateBranch, FakeNeon, NeonCall};
 use olai_stack_topology::DistributionManifest;
 use olai_stack_topology::distribution::{
-    Asset, AuthPages, CliClient, DISTRIBUTION_FILE, DISTRIBUTION_SCHEMA, DistributionFunction,
-    ReleaseAuth, Step,
+    Asset, AuthPages, Callers, CliClient, DISTRIBUTION_FILE, DISTRIBUTION_SCHEMA,
+    DistributionFunction, ReleaseAuth, Step,
 };
 
 use super::release::{HOST_TARGET, SUMS_FILE, parse_sums, sha256_hex, unpack_tar_gz, verify};
@@ -135,8 +135,14 @@ fn release(version: &str) -> MemRelease {
             oauth_resource: None,
             triggers: BTreeMap::new(),
             requires: Vec::new(),
+            callers: Some(Callers::NeonAuth),
         };
         match slug {
+            "pdp" => {
+                // Its callers present their own tokens.
+                f.callers = Some(Callers::Token);
+                f.secrets = vec!["PDP_TOKEN_API".into()];
+            }
             "api" => {
                 f.oauth_resource = Some("https://api.example.com".into());
                 f.env
@@ -289,7 +295,7 @@ struct Harness {
 impl Harness {
     fn new(release: MemRelease) -> Self {
         let neon = Arc::new(FakeNeon::new("p"));
-        neon.on_deploy(&[("api", &[]), ("jobs", &[]), ("pdp", &[])]);
+        neon.on_deploy(&[("api", &[]), ("jobs", &[]), ("pdp", &["PDP_TOKEN_API"])]);
         Harness {
             neon,
             release,
@@ -620,6 +626,68 @@ async fn a_deployment_must_ship_what_its_functions_require() {
     assert!(e.to_string().contains("jobs requires pdp"), "{e}");
     assert!(h.neon.calls().is_empty(), "{:?}", h.neon.calls());
     assert!(h.steps.ran().is_empty());
+}
+
+/// The release with `edit` applied to its manifest, its sums kept right.
+fn edited(edit: impl FnOnce(&mut DistributionManifest)) -> MemRelease {
+    let mut rel = release("1.2.3");
+    let mut manifest: DistributionManifest =
+        serde_json::from_slice(&rel.assets[DISTRIBUTION_FILE]).unwrap();
+    edit(&mut manifest);
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    let sums: String = String::from_utf8(rel.assets[SUMS_FILE].clone())
+        .unwrap()
+        .lines()
+        .map(|l| {
+            if l.ends_with(DISTRIBUTION_FILE) {
+                format!("{}  {DISTRIBUTION_FILE}\n", sha256_hex(&bytes))
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    rel.assets.insert(DISTRIBUTION_FILE.into(), bytes);
+    rel.assets.insert(SUMS_FILE.into(), sums.into_bytes());
+    rel
+}
+
+#[tokio::test]
+async fn a_function_that_doesnt_authenticate_its_callers_is_never_deployed() {
+    let root = repo();
+    let h = Harness::new(edited(|m| {
+        m.functions.get_mut("api").unwrap().callers = None;
+        m.functions.get_mut("jobs").unwrap().oauth_resource = None;
+    }));
+    let e = h
+        .deploy(root.path(), "main", &config(), &Options::default())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("reachable from the internet"), "{e}");
+    assert!(e.contains("`api` doesn't say how it authenticates"), "{e}");
+    assert!(
+        e.contains("`jobs` authenticates its callers with Neon Auth, but has no OAuth resource"),
+        "{e}"
+    );
+    assert!(!e.contains("`pdp`"), "pdp's callers bring tokens: {e}");
+    assert!(h.neon.calls().is_empty(), "{:?}", h.neon.calls());
+    assert!(h.steps.ran().is_empty());
+
+    // deploy.toml may name the resource.
+    let h = Harness::new(edited(|m| {
+        m.functions.get_mut("jobs").unwrap().oauth_resource = None;
+    }));
+    let mut config = config();
+    config.function.insert(
+        "jobs".into(),
+        olai_stack_topology::deploy_config::FunctionSettings {
+            oauth_resource: Some("https://work.example.com".into()),
+            ..Default::default()
+        },
+    );
+    h.deploy(root.path(), "main", &config, &Options::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
