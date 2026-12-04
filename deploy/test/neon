@@ -1,0 +1,72 @@
+#!/bin/sh
+# A stand-in for the Neon CLI, for testing the deploy action without a Neon
+# project: it answers what `trestle deploy` asks, in the CLI's JSON shapes, with
+# one project whose default branch is `main`. NEON_STUB_DIR holds its state and
+# its call log (calls.log); a deployed function's URL is a local server on
+# NEON_STUB_HEALTH_PORT.
+set -eu
+dir="${NEON_STUB_DIR:?set NEON_STUB_DIR}"
+port="${NEON_STUB_HEALTH_PORT:-8787}"
+echo "$*" >> "$dir/calls.log"
+role=neondb_owner
+secret=stub-password
+host=ep-stub.example.com
+case "$*" in
+  "api /projects/"*"/branches"*)
+    cat <<JSON
+{"branches": [{"id": "br-main", "name": "main", "default": true, "protected": false}], "annotations": {}}
+JSON
+    ;;
+  "connection-string"*)
+    printf '{"connection_string": "postgresql://%s:%s@%s/neondb?sslmode=require", "host": "%s", "role": "%s", "password": "%s", "database": "neondb", "options": "sslmode=require"}\n' \
+      "$role" "$secret" "$host" "$host" "$role" "$secret"
+    ;;
+  "databases list"*)
+    echo '[{"id": 1, "branch_id": "br-main", "name": "neondb", "owner_name": "neondb_owner"}]'
+    ;;
+  "neon-auth status"*)
+    echo '{"branch_id": "br-main", "db_name": "neondb", "base_url": "https://ep-stub.neonauth.example.com/neondb/auth", "jwks_url": "https://ep-stub.neonauth.example.com/neondb/auth/.well-known/jwks.json"}'
+    ;;
+  "deploy "*)
+    touch "$dir/deployed"
+    echo '{"applied": []}'
+    ;;
+  "functions list"*)
+    if [ -f "$dir/deployed" ]; then
+      echo "[{\"slug\": \"hello\", \"invocation_url\": \"http://127.0.0.1:$port/\"}]"
+    else
+      echo '[]'
+    fi
+    ;;
+  "neon-auth config oauth-server get"*)
+    if [ -f "$dir/resource" ]; then
+      echo "{\"enabled\": false, \"resources\": [{\"identifier\": \"$(cat "$dir/resource")\"}]}"
+    else
+      echo '{"enabled": false, "resources": []}'
+    fi
+    ;;
+  "neon-auth config oauth-server update --resources "*)
+    resource=$(echo "$*" | sed -n 's/^neon-auth config oauth-server update --resources \([^ ]*\).*/\1/p')
+    printf '%s' "$resource" > "$dir/resource"
+    echo '{}'
+    ;;
+  "neon-auth domain list"*)
+    if [ -f "$dir/domain" ]; then
+      echo "[{\"domain\": \"$(cat "$dir/domain")\", \"auth_provider\": \"better_auth\"}]"
+    else
+      echo '[]'
+    fi
+    ;;
+  "neon-auth domain add "*)
+    domain=$(echo "$*" | sed -n 's/^neon-auth domain add \([^ ]*\).*/\1/p')
+    printf '%s' "$domain" > "$dir/domain"
+    echo "Domain \"$domain\" added"
+    ;;
+  "neon-auth oauth-provider list"*)
+    echo '[]'
+    ;;
+  *)
+    echo "neon stub: unexpected: $*" >&2
+    exit 2
+    ;;
+esac

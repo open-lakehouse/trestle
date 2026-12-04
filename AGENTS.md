@@ -52,7 +52,9 @@ Multi-crate Rust workspace (edition and MSRV in the workspace `Cargo.toml`):
   unpublished)
 - `node/`: Bun workspace: env editor, diagram package
   (`@open-lakehouse/trestle-diagram`), UI kit · `examples/`: standalone example
-  workspaces · `test/`: env scenarios and golden fixtures
+  workspaces · `test/`: env scenarios and golden fixtures · `deploy/`: the
+  reusable deploy action (`open-lakehouse/trestle/deploy`), tested in CI's
+  `deploy-action` job against a stub `neon`
 
 `trestle new <name> --app databricks-app-rust` scaffolds a project with three Rust
 crates (`common`, `server`, `client`) and a `proto/` directory. Generated code lives

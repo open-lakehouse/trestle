@@ -532,3 +532,60 @@ jobs:
         run: |
           cargo build --workspace
           cargo clippy --all-targets -- -D warnings
+
+  # The deploy action (deploy/action.yml), against a trestle built from this
+  # change: packed like a release and installed through the action's own sha256
+  # check, deploying a fixture release to a stub `neon` (deploy/test/) twice. The
+  # second run must change nothing. A real Neon project is the live check's.
+  deploy-action:
+    name: Deploy action
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build trestle
+        run: cargo build --locked -p olai-trestle --bin trestle
+      - name: Pack it like a release, with a fixture release and deploy repository
+        run: |
+          {
+            echo "NEON_CLI=$GITHUB_WORKSPACE/deploy/test/neon"
+            echo "NEON_STUB_DIR=$RUNNER_TEMP/neon-stub"
+            echo "STEP_LOG=$RUNNER_TEMP/steps.log"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/neon-stub" "$RUNNER_TEMP/health"
+          : > "$RUNNER_TEMP/steps.log"
+          echo ok > "$RUNNER_TEMP/health/health"
+          deploy/test/pack-trestle.sh target/debug/trestle "$RUNNER_TEMP/trestle-assets"
+          python3 -I deploy/test/make-release.py "$RUNNER_TEMP/release"
+          target/debug/trestle init -C "$RUNNER_TEMP/repo" --release 0.0.1 \
+            --repository example/release --web-origin https://app.example.com \
+            --project-id test-project
+      - name: Serve the functions' /health
+        run: |
+          nohup python3 -I -m http.server 8787 --bind 127.0.0.1 \
+            --directory "$RUNNER_TEMP/health" > /dev/null 2>&1 &
+      - name: Deploy
+        uses: $/deploy
+        with:
+          branch: main
+          trestle-assets: ${{ runner.temp }}/trestle-assets
+          assets: ${{ runner.temp }}/release
+          working-directory: ${{ runner.temp }}/repo
+      - name: Deploy again
+        uses: $/deploy
+        with:
+          branch: main
+          trestle-assets: ${{ runner.temp }}/trestle-assets
+          assets: ${{ runner.temp }}/release
+          working-directory: ${{ runner.temp }}/repo
+          install: "false"
+      - name: Check what the deploys did
+        run: deploy/test/check.sh
