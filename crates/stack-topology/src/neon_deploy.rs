@@ -1,10 +1,10 @@
 //! The Neon deploy repository of an environment with Neon-hosted functions (#364).
 //!
-//! The functions an environment runs on a Neon branch come from a release of
-//! [luminescent-lakehouse](https://github.com/open-lakehouse/luminescent-lakehouse), deployed
-//! with its `luminescent` CLI from a repository of the deployer's own: a `deploy.toml`
+//! The functions an environment runs on a Neon branch come from a release (by default one of
+//! [luminescent-lakehouse](https://github.com/open-lakehouse/luminescent-lakehouse)), deployed
+//! with `trestle deploy` from a repository of the deployer's own: a `deploy.toml`
 //! ([`DeployConfig`]) pinning the release, a `neon.ts`, a `package.json`, a `.gitignore` and a
-//! deploy workflow (what `luminescent init` writes). Given the release pin
+//! deploy workflow (what `trestle init` writes). Given the release pin
 //! ([`PlanCtx::neon_release`]) and that release's [distribution manifest](crate::distribution)
 //! ([`PlanCtx::release_manifest`], passed in as data: the
 //! planner does no I/O), the plan carries a [`NeonDeploy`] and the bundle gets that repository
@@ -78,12 +78,17 @@ pub struct NeonDeploy {
     /// The env the plan sets on a function beyond (or over) its release's, by slug: where its
     /// active integrations reach their providers. `deploy.toml`'s `[function.<slug>] env`.
     pub env: BTreeMap<String, BTreeMap<String, String>>,
-    /// The secrets the plan needs on a function beyond its release's, by slug. The release's
-    /// `luminescent secrets check` doesn't know them, so the deploy step names them.
+    /// The secrets the plan needs on a function beyond its release's, by slug. `trestle secrets
+    /// check` reads the release's only, so the deploy step names them.
     pub secrets: BTreeMap<String, Vec<String>>,
     /// Origins each branch's Neon Auth must trust besides the web origin: the stack gateway's,
     /// when it signs users in with Neon Auth. `deploy.toml`'s `[auth] trusted_domains`.
     pub trusted_domains: Vec<String>,
+    /// The trestle release the repository's workflow installs to deploy. The planner leaves it
+    /// unset (it doesn't know which trestle renders), and the CLI sets its own version before
+    /// rendering; unset, the workflow takes the latest trestle release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trestle_version: Option<String>,
 }
 
 impl NeonDeploy {
@@ -190,6 +195,7 @@ pub(crate) fn resolve(
         env: BTreeMap::new(),
         secrets: BTreeMap::new(),
         trusted_domains: Vec::new(),
+        trestle_version: None,
     }))
 }
 
@@ -202,7 +208,7 @@ fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
 
 impl NeonDeploy {
     /// The deploy repository's `deploy.toml`: the release and functions, the plan's env and
-    /// trusted domains, and `luminescent init`'s starter branch policy (the default branch
+    /// trusted domains, and `trestle init`'s starter branch policy (the default branch
     /// protected, `preview/*` expiring after 7 days). The Neon project comes from
     /// `NEON_PROJECT_ID`.
     pub fn deploy_config(&self) -> DeployConfig {
@@ -251,13 +257,12 @@ impl NeonDeploy {
         }
     }
 
-    /// [`deploy_config`](Self::deploy_config) as the file, with `luminescent init`'s header.
+    /// [`deploy_config`](Self::deploy_config) as the file, with a header.
     pub fn deploy_config_file(&self) -> String {
         let body = self.deploy_config().to_toml();
         format!(
-            "# The luminescent lakehouse this repository deploys (docs: \
-             https://github.com/{DEFAULT_RELEASE_REPOSITORY}/blob/main/docs/deployment.md).\n\
-             # `luminescent deploy <branch>` deploys it; bump `release.version` to upgrade.\n\
+            "# The release this repository deploys to Neon.\n\
+             # `trestle deploy <branch>` deploys it; bump `release.version` to upgrade.\n\
              # Rendered by `trestle env render` from env.toml's `[context.neon_release]`.\n\n\
              {body}"
         )

@@ -148,7 +148,7 @@ pub use render::deploy::{
 };
 pub use render::envoy::render_envoy;
 pub use render::launch_env::{LaunchEnv, LaunchEnvError};
-pub use render::neon_repo::{LUMINESCENT_COMMIT, neon_repo_files};
+pub use render::neon_repo::{DeployRepo, deploy_repo_files, neon_repo_files};
 pub use render::output::{
     CLIENT_CONTAINER_ENV_PATH, CLIENT_HOST_ENV_PATH, MaterializedOutput, OutputFile,
 };

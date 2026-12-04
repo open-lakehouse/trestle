@@ -1,9 +1,9 @@
-# Deploys the lakehouse to a Neon branch: on a push to main, the project's
-# default branch; by hand, any branch (created when missing).
+# Deploys the release deploy.toml pins to a Neon branch: on a push to main, the
+# project's default branch; by hand, any branch (created when missing).
 #
 # Needs NEON_API_KEY (a secret) and NEON_PROJECT_ID (a variable, unless
 # deploy.toml sets `neon.project_id`), which the Neon GitHub integration
-# writes. Function secrets stay on Neon: `luminescent secrets check <branch>`.
+# writes. Function secrets stay on Neon: `trestle secrets check <branch>`.
 name: deploy
 
 on:
@@ -25,6 +25,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
@@ -38,16 +39,23 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-audit --no-fund
-      # The CLI of the release deploy.toml pins, checked against its sums.
-      - name: Install luminescent
+      # trestle's release tarball, checked against its sha256. TRESTLE_VERSION
+      # pins it; when empty, the latest trestle release is taken.
+      - name: Install trestle
+        env:
+          TRESTLE_VERSION: "{{trestle_version}}"
         run: |
-          version=$(sed -n 's/^version = "v\{0,1\}\([^"]*\)"/\1/p' deploy.toml | head -n1)
-          repo=$(sed -n 's/^repository = "\([^"]*\)"/\1/p' deploy.toml | head -n1)
-          repo=${repo:-{{repository}}}
-          tarball="luminescent-$version-x86_64-unknown-linux-gnu.tar.gz"
-          mkdir -p "$RUNNER_TEMP/luminescent" && cd "$RUNNER_TEMP/luminescent"
-          gh release download "v$version" -R "$repo" -p "$tarball" -p SHA256SUMS
-          grep "  $tarball\$" SHA256SUMS | sha256sum -c -
-          tar -xzf "$tarball" --strip-components=1
-          echo "$RUNNER_TEMP/luminescent" >> "$GITHUB_PATH"
-      - run: luminescent deploy "$BRANCH"
+          if [ -n "$TRESTLE_VERSION" ]; then
+            tag="olai-trestle-v$TRESTLE_VERSION"
+          else
+            tag=$(gh release list -R open-lakehouse/trestle --limit 100 --json tagName \
+              -q '[.[].tagName | select(startswith("olai-trestle-v"))][0]')
+          fi
+          target=trestle-x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/trestle" && cd "$RUNNER_TEMP/trestle"
+          gh release download "$tag" -R open-lakehouse/trestle -p "$target.tar.gz" -p "$target.sha256"
+          sha256sum -c "$target.sha256"
+          tar -xzf "$target.tar.gz" --strip-components=1
+          echo "$RUNNER_TEMP/trestle" >> "$GITHUB_PATH"
+      - run: trestle deploy "$BRANCH"
+      - run: trestle secrets check "$BRANCH"

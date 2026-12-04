@@ -9,6 +9,16 @@
 //! Schema 1. Fields added within it don't bump it, so a reader ignores fields it doesn't
 //! know. A change a reader would misread, such as a new [`StepPhase`] or [`StepEnv`], bumps
 //! it, and any schema but [`DISTRIBUTION_SCHEMA`] is refused.
+//!
+//! [`DistributionManifest::auth`] and [`DistributionFunction::callers`] were added within
+//! schema 1. They change what a deploy does, but no schema-1 reader deployed functions or set
+//! up sign-in from the manifest before them (the deploy engine in `olai-stack-host` is the
+//! first), so a reader that ignores them misleads nobody, and older readers keep parsing newer
+//! releases.
+//!
+//! A step belongs to one function and runs only when that function is deployed. A function
+//! that needs what another's step does (a schema it reads) [requires](DistributionFunction::requires)
+//! that function, so a deployment of it ships the other, and the step runs as its own.
 
 use std::collections::BTreeMap;
 
@@ -59,6 +69,68 @@ pub struct DistributionManifest {
     /// The release's own deploy steps, in the order they run within a phase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// What the release's web pages and CLI need from a branch's sign-in setup, when it ships
+    /// them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ReleaseAuth>,
+}
+
+/// The sign-in setup a release brings ([`DistributionManifest::auth`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReleaseAuth {
+    /// Where its web pages sign a user in, when it ships them (its `web` asset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<AuthPages>,
+    /// The public OAuth client its CLI signs in with. A deploy config's `[auth] cli_client`
+    /// replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_client: Option<CliClient>,
+}
+
+/// A release's sign-in and consent pages, as paths under the deployment's web origin. In
+/// each, `{auth}` stands for the branch's auth URL without its scheme (`<host><path>`), so one
+/// web deployment serves every branch: `/a/{auth}/sign-in`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AuthPages {
+    /// The sign-in page.
+    #[schemars(regex(pattern = "^/"))]
+    pub login: String,
+    /// The consent page.
+    #[schemars(regex(pattern = "^/"))]
+    pub consent: String,
+}
+
+/// A public OAuth client a release's CLI signs in with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CliClient {
+    /// Its name, which a deploy finds it by.
+    pub name: String,
+    /// Its redirect URIs.
+    #[schemars(length(min = 1))]
+    pub redirect_uris: Vec<String>,
+}
+
+impl From<CliClient> for crate::deploy_config::CliClient {
+    fn from(c: CliClient) -> Self {
+        crate::deploy_config::CliClient {
+            name: c.name,
+            redirect_uris: c.redirect_uris,
+        }
+    }
+}
+
+impl AuthPages {
+    /// The pages' URLs under `origin` for a branch whose auth URL is `auth` (`https://` and
+    /// any trailing `/` dropped before it is put in).
+    pub fn resolve(&self, origin: &str, auth: &str) -> (String, String) {
+        let origin = origin.trim_end_matches('/');
+        let auth = auth
+            .strip_prefix("https://")
+            .unwrap_or(auth)
+            .trim_end_matches('/');
+        let at = |path: &str| format!("{origin}{}", path.replace("{auth}", auth));
+        (at(&self.login), at(&self.consent))
+    }
 }
 
 /// An upstream source a release was built from.
@@ -113,6 +185,21 @@ pub struct DistributionFunction {
     /// The functions (slugs) it doesn't work without: a deployment of it ships them too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// How it authenticates its callers. A function's URL is reachable from the internet, so
+    /// the deploy engine deploys only a function that says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callers: Option<Callers>,
+}
+
+/// How a function authenticates its callers ([`DistributionFunction::callers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Callers {
+    /// Tokens the branch's Neon Auth issues for its OAuth resource
+    /// ([`oauth_resource`](DistributionFunction::oauth_resource), or the deploy config's).
+    NeonAuth,
+    /// A token per caller, which it holds as [secrets](DistributionFunction::secrets).
+    Token,
 }
 
 /// A command the deploy engine runs for a function of the release: a program from the
@@ -215,6 +302,12 @@ impl DistributionManifest {
         for (slug, function) in &self.functions {
             check_slug(slug)?;
             asset(&format!("function '{slug}'"), &function.asset)?;
+            if function.callers == Some(Callers::Token) && function.secrets.is_empty() {
+                return Err(format!(
+                    "function '{slug}' authenticates its callers by token, but holds no secrets \
+                     to check them against"
+                ));
+            }
             for required in &function.requires {
                 if required == slug || !self.functions.contains_key(required) {
                     return Err(format!(
@@ -253,6 +346,25 @@ impl DistributionManifest {
                 ));
             }
         }
+        if let Some(auth) = &self.auth {
+            if let Some(pages) = &auth.pages {
+                for (what, path) in [("login", &pages.login), ("consent", &pages.consent)] {
+                    if !path.starts_with('/') {
+                        return Err(format!(
+                            "auth.pages.{what} '{path}' is not a path (it starts with /)"
+                        ));
+                    }
+                }
+            }
+            if let Some(client) = &auth.cli_client {
+                if client.name.is_empty() {
+                    return Err("auth.cli_client.name is empty".into());
+                }
+                if client.redirect_uris.is_empty() {
+                    return Err("auth.cli_client.redirect_uris is empty".into());
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -273,6 +385,7 @@ pub(crate) mod tests {
             cli: BTreeMap::new(),
             web: None,
             steps: Vec::new(),
+            auth: None,
         }
     }
 
@@ -291,6 +404,7 @@ pub(crate) mod tests {
             oauth_resource: None,
             triggers: BTreeMap::new(),
             requires: Vec::new(),
+            callers: None,
         }
     }
 
@@ -409,5 +523,69 @@ pub(crate) mod tests {
         value["steps"] =
             serde_json::json!([{"phase": "later", "function": "authz", "argv": ["x"]}]);
         assert!(DistributionManifest::from_json(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn a_function_says_how_it_authenticates_its_callers() {
+        let mut m = shipping("0.0.8", &["api", "pdp"]);
+        m.functions.get_mut("api").unwrap().callers = Some(Callers::NeonAuth);
+        let pdp = m.functions.get_mut("pdp").unwrap();
+        pdp.callers = Some(Callers::Token);
+        pdp.secrets = vec!["PDP_TOKEN_API".into()];
+        let text = json(&m);
+        assert!(text.contains(r#""callers":"neon-auth""#), "{text}");
+        assert!(text.contains(r#""callers":"token""#), "{text}");
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
+
+        m.functions.get_mut("pdp").unwrap().secrets.clear();
+        assert!(refused(&m).contains("'pdp' authenticates its callers by token"));
+        // Another way of authenticating is a schema change, so it is refused.
+        let mut value = serde_json::to_value(shipping("0.0.8", &["api"])).unwrap();
+        value["functions"]["api"]["callers"] = "public".into();
+        assert!(DistributionManifest::from_json(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn release_auth_round_trips_and_resolves_its_pages() {
+        let mut m = shipping("0.0.8", &["api"]);
+        m.auth = Some(ReleaseAuth {
+            pages: Some(AuthPages {
+                login: "/a/{auth}/sign-in".into(),
+                consent: "/a/{auth}/consent".into(),
+            }),
+            cli_client: Some(CliClient {
+                name: "example CLI".into(),
+                redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
+            }),
+        });
+        let text = json(&m);
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
+        let pages = m.auth.as_ref().unwrap().pages.as_ref().unwrap();
+        assert_eq!(
+            pages.resolve(
+                "https://app.example.com/",
+                "https://ep-1.neonauth.example.com/neondb/auth/"
+            ),
+            (
+                "https://app.example.com/a/ep-1.neonauth.example.com/neondb/auth/sign-in".into(),
+                "https://app.example.com/a/ep-1.neonauth.example.com/neondb/auth/consent".into(),
+            )
+        );
+
+        let mut bad = m.clone();
+        bad.auth.as_mut().unwrap().pages.as_mut().unwrap().login = "sign-in".into();
+        assert!(refused(&bad).contains("auth.pages.login 'sign-in' is not a path"));
+        let mut bad = m.clone();
+        bad.auth
+            .as_mut()
+            .unwrap()
+            .cli_client
+            .as_mut()
+            .unwrap()
+            .redirect_uris = vec![];
+        assert!(refused(&bad).contains("redirect_uris is empty"));
+        let mut bad = m;
+        bad.auth.as_mut().unwrap().cli_client.as_mut().unwrap().name = String::new();
+        assert!(refused(&bad).contains("auth.cli_client.name is empty"));
     }
 }

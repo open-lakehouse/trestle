@@ -59,13 +59,13 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
   rendered environment and its download bundle get a deploy repository under
   `neon/` (the bundle also carries `neon-manifest.json`):
   `deploy.toml` (the deploy config, schema 1: `deploy_config`), `neon.ts`,
-  `package.json`, `.gitignore` and the deploy workflow, as `luminescent init`
+  `package.json`, `.gitignore` and the deploy workflow, as `trestle init`
   writes them (`neon_deploy`, `render/neon_repo.rs`). The release manifest is
   read as a distribution manifest (`distribution`). One step deploys every function, with `git push` or
-  `luminescent deploy <branch>`. Without a manifest, each function's deploy step
-  is markdown that tells the user to run `neon functions deploy`. Trestle only
-  renders these files and bundles them; fetching the release, running the deploy
-  and testing it end to end belong to the host (luminescent-lakehouse).
+  `trestle deploy <branch>`. Without a manifest, each function's deploy step
+  is markdown that tells the user to run `neon functions deploy`. Rendering
+  only writes these files and bundles them; fetching the release and running
+  the deploy are `trestle deploy`'s (the deploy engine in `olai-stack-host`).
 - **Addressing.** The resolver maps a caller's `Vantage` (`InProcess`, `Host`,
   `Container`, `Remote { site }`) and a callee's `Placement` to an address
   (`address/mod.rs`, `direct_target`). `Remote` is a caller on a site, outside
@@ -234,7 +234,7 @@ and nothing on Neon can call back into a local Authelia.
   `olai-pdp` serves no `ext_authz`, so the gateway has no policy engine, and
   Unity Catalog asks the decision point about the caller olai-auth built from
   the forwarded token.
-- **Setup.** The release deploy (`luminescent deploy`) enables Neon Auth and its
+- **Setup.** The release deploy (`trestle deploy`) enables Neon Auth and its
   OAuth server (sign-in and consent pages on the web origin, the functions'
   resources), and adds the gateway's origin, which trestle renders into
   `deploy.toml`'s `[auth] trusted_domains`. The `neon-auth` deploy step
@@ -281,7 +281,7 @@ instructions always match the files next to them.
 |---|---|---|
 | Compose (exists) | `compose.yaml`, `modules/*`, `.env`, Envoy | `trestle up` |
 | Kubernetes | Helm values for one umbrella chart per environment (one subchart per module), or plain manifests; the Envoy bootstrap as a ConfigMap | `trestle up` with a kube context; `helm upgrade --install` by hand |
-| Neon branch | the functions' deploy repository (exists, for a pinned release): `deploy.toml`, `neon.ts`, `package.json`, the workflow, with env and secrets from the release's manifest (#364) | `luminescent deploy <branch>`, or a push to the repository |
+| Neon branch | the functions' deploy repository (exists, for a pinned release): `deploy.toml`, `neon.ts`, `package.json`, the workflow, with env and secrets from the release's manifest (#364) | `trestle deploy <branch>`, or a push to the repository |
 | Databricks workspace | an asset bundle (exists): `databricks.yml` with one `apps` resource per app-placed module, its `app.yaml`, and the Lakebase/volume resources it binds | `databricks bundle deploy` |
 | Cloud | Terraform modules for the hosted resources, in place of `deploy/*.sh` | `terraform apply` |
 

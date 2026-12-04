@@ -958,7 +958,7 @@ const NEON_AUTH_COOKIE_KEY_VAR: &str = "NEON_AUTH_COOKIE_KEY";
 /// JWKS, and forwards the token, so a service behind it calls a function as the same user.
 ///
 /// The OAuth server, its sign-in and consent pages and the functions' resources come with the
-/// branch's release deploy (`luminescent deploy`); the module's deploy step registers the
+/// branch's release deploy (`trestle deploy`); the module's deploy step registers the
 /// gateway's client. Binding the branch (`trestle up --neon-branch`) supplies its Neon Auth's
 /// URLs. The identity provider of an environment that runs partly on Neon unless another is
 /// chosen.
