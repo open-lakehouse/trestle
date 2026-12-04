@@ -1,6 +1,8 @@
 //! The `puppygraph` graph module: what it pulls into a stack, how its UI and query ports are
 //! reached, and how its catalog connection to Unity Catalog and the object store is rendered.
 
+mod support;
+
 use olai_stack_topology::projection::{TopologyEdgeDto, graph_dto};
 use olai_stack_topology::{
     ClientSelection, HostedConnection, HostedResource, HostedVendor, ModuleId, Plan, PlanCtx,
@@ -13,9 +15,9 @@ fn plan_in(modules: &[&str], ctx: PlanCtx) -> Plan {
         python: true,
         examples: true,
     };
-    baseline_catalog()
-        .plan(&selection, &ctx)
-        .expect("plan should succeed")
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(ctx, &selection, &catalog);
+    catalog.plan(&selection, &ctx).expect("plan should succeed")
 }
 
 fn plan(modules: &[&str]) -> Plan {
@@ -322,9 +324,9 @@ fn plan_on_uc_function(uc_url: Option<&str>) -> Plan {
         secrets: Some(secrets),
         ..PlanCtx::default()
     };
-    baseline_catalog()
-        .plan(&selection, &ctx)
-        .expect("plan should succeed")
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(ctx, &selection, &catalog);
+    catalog.plan(&selection, &ctx).expect("plan should succeed")
 }
 
 /// The `puppygraph-schema` one-shot's `depends_on` keys.
@@ -351,8 +353,8 @@ fn a_catalog_run_as_a_function_is_reached_at_its_url() {
         "the function renders nothing"
     );
     assert_eq!(schema_upload_waits_for(&p), ["puppygraph"]);
-    // The function's URL, without the trailing slash the metastore client would double. Still
-    // no token: mangrove's server is anonymous as a function too.
+    // The function's URL, without the trailing slash the metastore client would double. The
+    // token is the placeholder it is in the stack too.
     let metastore = &catalog(&p)[0]["metastore"];
     assert_eq!(
         metastore["host"].as_str(),

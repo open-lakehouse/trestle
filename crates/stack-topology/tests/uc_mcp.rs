@@ -1,6 +1,8 @@
 //! The `uc-mcp` module: mangrove's `uc mcp serve` behind the gateway. What it pulls into a
 //! stack, how it is routed, where clients find it, and which `Host` values it accepts.
 
+mod support;
+
 use olai_stack_topology::{
     GatewaySettings, HostedConnection, HostedResource, HostedVendor, ModuleId, Plan, PlanCtx,
     PlanError, Secrets, Selection, Vantage, baseline_catalog,
@@ -10,10 +12,11 @@ fn selection() -> Selection {
     Selection::modules(["envoy", "uc-mcp"])
 }
 
+/// Plans on the release the tests pin when a function is hosted (see [`support::on_release`]).
 fn plan(selection: Selection, ctx: PlanCtx) -> Plan {
-    baseline_catalog()
-        .plan(&selection, &ctx)
-        .expect("plan should succeed")
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(ctx, &selection, &catalog);
+    catalog.plan(&selection, &ctx).expect("plan should succeed")
 }
 
 fn with_auth(mut selection: Selection) -> Selection {

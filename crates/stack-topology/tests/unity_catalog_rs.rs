@@ -3,6 +3,8 @@
 //! server's key service, holding no key-encryption key; a Neon Function with a local one read
 //! from `UC_SERVER_KEK`. No key material is ever rendered.
 
+mod support;
+
 use olai_stack_topology::{
     HostedConnection, HostedResource, HostedVendor, KeyImport, MaterializedOutput, ModuleId, Plan,
     PlanCtx, Selection, Vantage, baseline_catalog,
@@ -13,10 +15,11 @@ const KEK_REF: &str = "key: { env: UC_SERVER_KEK }";
 /// The variable holding the container's keyring, on the secret server alone.
 const KEYRING_VAR: &str = "TRESTLE_KEYRING_UNITY_CATALOG_RS__SERVER_KEK";
 
+/// Plans `selection` on the release the tests pin: a function deploys from it.
 fn plan(selection: &Selection) -> Plan {
-    baseline_catalog()
-        .plan(selection, &PlanCtx::default())
-        .expect("plans")
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(PlanCtx::default(), selection, &catalog);
+    catalog.plan(selection, &ctx).expect("plans")
 }
 
 fn local() -> Plan {
@@ -259,13 +262,12 @@ fn as_a_function_it_keeps_a_local_kek() {
                 || f.path == "modules/egress-gateway/consumers/unity-catalog-rs.yaml"),
         "nothing of it renders"
     );
+    // The function deploys from the release's repository, which carries its configuration
+    // and whose secrets `trestle secrets check` lists; the KEK it reads is the function's.
+    assert!(deployed.contains(KEK_REF), "{deployed}");
     let readme = file(&out, "README.md");
-    assert!(readme.contains("`UC_SERVER_CONFIG_YAML`"), "{readme}");
-    assert!(readme.contains(KEK_REF), "{readme}");
-    assert!(
-        readme.contains("Set `UC_SERVER_KEK` on the deployment"),
-        "{readme}"
-    );
+    assert!(readme.contains("`neon/`"), "{readme}");
+    assert!(readme.contains("trestle secrets check"), "{readme}");
     // The container's keyring step is not the function's.
     assert!(
         !readme.contains("Give Unity Catalog's key a keyring"),

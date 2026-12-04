@@ -282,6 +282,21 @@ pub(super) fn settle(
         &slugs,
     )
     .map_err(PlanError::NeonRelease)?;
+    // A function's URL is reachable from the internet. Outside a release (whose manifest says
+    // how each function authenticates its callers, which `trestle deploy` checks), a module
+    // runs as a function only when its own deployment authenticates them.
+    if stack_facts.neon_deploy.is_none() {
+        let open: Vec<ModuleId> = graph
+            .nodes
+            .iter()
+            .filter(|m| stack_facts.functions.contains_key(m.id().as_str()))
+            .filter(|m| m.provides().function_callers.is_none())
+            .map(|m| m.id().clone())
+            .collect();
+        if !open.is_empty() {
+            return Err(PlanError::UnauthenticatedFunction { modules: open });
+        }
+    }
     for module in &graph.nodes {
         module
             .check_stack(&knobs[module.id()], &stack_facts)

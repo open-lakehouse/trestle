@@ -194,53 +194,33 @@ fn the_functions_env_and_secrets_come_from_the_manifest() {
     let authz = req.functions.iter().find(|f| f.slug == "authz").unwrap();
     assert_eq!(authz.env, release_manifest().functions["authz"].env);
     assert_eq!(authz.secrets, ["AUTHZ_TOKEN_UNITYCATALOG"]);
-
-    // Without one, trestle's own configuration: the decision point runs on the branch, but
-    // nothing of the plan wires Unity Catalog to it (the release does).
-    let req = plan(&scenario(false)).neon_requirements();
-    let uc = req
-        .functions
-        .iter()
-        .find(|f| f.slug == "unitycatalog")
-        .unwrap();
-    assert_eq!(uc.secrets, ["UC_SERVER_KEK"]);
-    assert!(!uc.env.contains_key("AUTHZ_URL"));
-    let authz = req.functions.iter().find(|f| f.slug == "authz").unwrap();
-    assert_eq!(authz.env["PDP_CALLERS"], "UNITYCATALOG=UnityCatalog");
 }
 
 #[test]
-fn without_a_manifest_the_environment_renders_as_before() {
-    let manifest = scenario(false);
-    assert!(manifest.context.neon_release.is_some());
-    let pinned = plan(&manifest).materialize().unwrap();
-    // The pin alone changes nothing: the same files as with no pin at all.
-    let mut unpinned = manifest.clone();
-    unpinned.context.neon_release = None;
-    let unpinned = plan(&unpinned).materialize().unwrap();
-    let files = |out: &MaterializedOutput| {
-        out.files
-            .iter()
-            .map(|f| (f.path.clone(), f.contents.clone()))
-            .collect::<Vec<_>>()
+fn without_a_manifest_the_functions_are_refused() {
+    // Headwaters and Unity Catalog run as Neon Functions, whose URLs are public, and their
+    // deployments don't authenticate their callers: without the release's manifest (which says
+    // how each function does), the plan refuses them. A pin alone is no release.
+    let refused = |manifest: &EnvManifest| match manifest.plan(&baseline_catalog()) {
+        Err(PlanError::UnauthenticatedFunction { modules }) => {
+            let mut names: Vec<String> = modules.iter().map(|m| m.to_string()).collect();
+            names.sort();
+            names
+        }
+        other => panic!(
+            "expected UnauthenticatedFunction, got {:?}",
+            other.map(|_| ())
+        ),
     };
-    assert_eq!(files(&pinned), files(&unpinned));
-
-    assert!(pinned.files.iter().all(|f| !f.path.starts_with("neon/")));
-    assert!(
-        pinned
-            .files
-            .iter()
-            .all(|f| f.path != "deploy/neon-deploy.sh")
-    );
-    let readme = file(&pinned, "README.md");
-    for module in ["headwaters", "unity-catalog-rs"] {
-        assert!(
-            readme.contains(&format!("Deploy the function (`{module}`)")),
-            "{readme}"
-        );
-    }
-    assert!(readme.contains("neon functions deploy"));
+    let pinned = scenario(false);
+    assert!(pinned.context.neon_release.is_some());
+    let names = refused(&pinned);
+    assert_eq!(names, ["headwaters", "unity-catalog-rs"]);
+    let mut unpinned = pinned.clone();
+    unpinned.context.neon_release = None;
+    assert_eq!(refused(&unpinned), names);
+    // With the manifest, the same selection plans, and its functions deploy from the repo.
+    assert!(plan(&scenario(true)).stack_facts.neon_deploy.is_some());
 }
 
 #[test]

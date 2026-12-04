@@ -369,6 +369,10 @@ placements share one configuration document except for how the server seals what
   key-encryption key (`encryption.active`, `kek-1`), read from `UC_SERVER_KEK`, which the
   function's deployment sets (`function_secrets`).
 
+Its deployment doesn't authenticate its callers, and a function's URL is public, so as a Neon
+Function it runs only from a release (`[context.neon_release]`), whose manifest says how each
+function authenticates its callers (`callers`). Outside a release the plan refuses it.
+
 mangrove's admin API sweeps and counts the sealed values: `POST /api/admin/v1/encryption/rewrap`
 and `GET /api/admin/v1/encryption/kek-usage`. The local server is anonymous with an allow-all
 policy, so any caller on the environment's network may use them. The gateway doesn't route them.

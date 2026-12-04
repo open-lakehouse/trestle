@@ -269,8 +269,10 @@ function's edge routes on its own host name. A function serves at its root what
 its container serves under its base path, so a route cuts the base path
 (`/lineage/…` → `/…`). Envoy can only front a function whose URL is an origin
 with no path. One with a path is reached at its URL only. Fronting hides
-nothing: function URLs are public, so each function checks the caller's Neon
-Auth token itself either way.
+nothing: function URLs are public, so each function authenticates its callers
+itself either way. A function whose deployment doesn't (Unity Catalog and
+Headwaters, today) runs only from a release, whose manifest says how each
+function does; outside one the plan refuses it.
 
 **A function reaches only what is hosted too.** It runs outside the stack's
 network, so it can't call a container, a host process or the local gateway. The

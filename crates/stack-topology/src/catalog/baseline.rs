@@ -3818,6 +3818,8 @@ fn olai_pdp() -> Arc<dyn Module> {
                 .minted(),
             ],
             function: Some("authz".into()),
+            // Each caller presents its own token (`PDP_CALLERS`), held as a function secret.
+            function_callers: Some(crate::distribution::Callers::Token),
             function_env: [("PDP_CALLERS".to_string(), OLAI_PDP_CALLERS.to_string())].into(),
             function_secrets: vec![OLAI_PDP_UNITY_CATALOG_TOKEN.into()],
             ..Provides::default()

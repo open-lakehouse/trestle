@@ -9,7 +9,8 @@
 //! ([`PlanCtx::release_manifest`], passed in as data: the
 //! planner does no I/O), the plan carries a [`NeonDeploy`] and the bundle gets that repository
 //! under [`NEON_DEPLOY_DIR`]; each function's env and secrets then come from the manifest.
-//! Without a manifest nothing changes: each function gets a markdown deploy step.
+//! Without a manifest, each function whose deployment authenticates its callers gets a markdown
+//! deploy step, and a function that doesn't is refused (its URL is public).
 //!
 //! [`PlanCtx::neon_release`]: crate::PlanCtx::neon_release
 //! [`PlanCtx::release_manifest`]: crate::PlanCtx::release_manifest

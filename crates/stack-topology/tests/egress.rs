@@ -6,6 +6,8 @@
 //! egress`. `TRESTLE_DOCKER_TESTS=1` also runs the rendered bootstrap through
 //! `envoy --mode validate` at the pinned image.
 
+mod support;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -106,13 +108,19 @@ fn branch() -> Secrets {
     .collect()
 }
 
+/// Plans `selection` on the release the tests pin: the functions deploy from it.
 fn plan(selection: &Selection, secrets: Option<Secrets>) -> Result<Plan, PlanError> {
-    let ctx = PlanCtx {
-        env_name: "egress".into(),
-        secrets,
-        ..PlanCtx::default()
-    };
-    baseline_catalog().plan(selection, &ctx)
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(
+        PlanCtx {
+            env_name: "egress".into(),
+            secrets,
+            ..PlanCtx::default()
+        },
+        selection,
+        &catalog,
+    );
+    catalog.plan(selection, &ctx)
 }
 
 fn file<'a>(out: &'a MaterializedOutput, path: &str) -> &'a str {
@@ -1019,11 +1027,15 @@ fn sds_plan(module: DataModule, routes: Vec<EgressRoute>) -> Result<Plan, PlanEr
         );
         selection.egress.routes = routes;
     }
-    let ctx = PlanCtx {
-        env_name: "sds".into(),
-        secrets: Some(branch()),
-        ..PlanCtx::default()
-    };
+    let ctx = support::on_release(
+        PlanCtx {
+            env_name: "sds".into(),
+            secrets: Some(branch()),
+            ..PlanCtx::default()
+        },
+        &selection,
+        &catalog,
+    );
     catalog.plan(&selection, &ctx)
 }
 

@@ -161,6 +161,13 @@ pub struct Provides {
     /// [`plan::hosted`](crate::plan::hosted)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
+    /// For a module that can run as a function: how its function authenticates its callers,
+    /// when its own deployment (the [`function_env`](Self::function_env) trestle renders) does.
+    /// A function's URL is reachable from the internet, so a module that leaves it `None` runs
+    /// as a function only from a release, whose manifest says how its function does
+    /// ([`DistributionFunction::callers`](crate::distribution::DistributionFunction::callers)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_callers: Option<crate::distribution::Callers>,
     /// Set for a service module that can run as a Databricks App: how (see
     /// [`AppSpec`](crate::catalog::app::AppSpec)). A selection hosts it with a
     /// [`HostedConnection::App`](crate::HostedConnection::App) entry, and the environment's

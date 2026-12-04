@@ -2,6 +2,8 @@
 //! container or as a Neon Function, and Unity Catalog (Rust) integrating with it from either
 //! placement it can reach.
 
+mod support;
+
 use olai_stack_topology::{
     FeatureChoice, HostedConnection, HostedResource, HostedVendor, IntegrationState,
     MaterializedOutput, ModuleId, Plan, PlanCtx, PlanError, PlatformFeature, ReachEdge, Selection,
@@ -37,8 +39,18 @@ fn as_function(mut selection: Selection, id: &str) -> Selection {
     selection
 }
 
+/// Plans without a release: `olai-pdp` may run as a function on its own, as its own
+/// deployment authenticates its callers (see [`plan_released`] for Unity Catalog's functions).
 fn plan(selection: &Selection) -> Result<Plan, PlanError> {
     baseline_catalog().plan(selection, &PlanCtx::default())
+}
+
+/// Plans on the release the tests pin: a Unity Catalog function (which doesn't authenticate its
+/// callers itself) deploys from it.
+fn plan_released(selection: &Selection) -> Result<Plan, PlanError> {
+    let catalog = baseline_catalog();
+    let ctx = support::on_release(PlanCtx::default(), selection, &catalog);
+    catalog.plan(selection, &ctx)
 }
 
 fn state(plan: &Plan, module: &str, feature: PlatformFeature) -> IntegrationState {
@@ -107,7 +119,7 @@ fn both_in_the_stack_reach_each_other_on_the_network() {
 
 #[test]
 fn a_unity_catalog_function_cant_reach_a_decision_point_in_the_stack() {
-    let err = plan(&as_function(selection(), "unity-catalog-rs")).unwrap_err();
+    let err = plan_released(&as_function(selection(), "unity-catalog-rs")).unwrap_err();
     let message = err.to_string();
     let PlanError::Unreachable {
         consumer,
@@ -136,7 +148,7 @@ fn a_unity_catalog_function_cant_reach_a_decision_point_in_the_stack() {
 
 #[test]
 fn both_as_functions_the_unity_catalog_deployment_gets_the_decision_points_url() {
-    let plan = plan(&as_function(
+    let plan = plan_released(&as_function(
         as_function(selection(), "unity-catalog-rs"),
         "olai-pdp",
     ))
@@ -178,6 +190,8 @@ fn both_as_functions_the_unity_catalog_deployment_gets_the_decision_points_url()
 
 #[test]
 fn a_unity_catalog_container_reaches_a_decision_point_function() {
+    // Without a release: the decision point is the only function, and it authenticates its
+    // callers itself, so it deploys from the markdown step (no release needed).
     let plan = plan(&as_function(selection(), "olai-pdp")).unwrap();
     assert_eq!(
         state(&plan, "unity-catalog-rs", PlatformFeature::Policy),
@@ -186,6 +200,14 @@ fn a_unity_catalog_container_reaches_a_decision_point_function() {
             endpoint: Some("${AUTHZ_FUNCTION_URL}".into()),
         }
     );
+    let out = plan.materialize().unwrap();
+    let readme = file(&out, "README.md");
+    assert!(
+        readme.contains("Deploy the function (`olai-pdp`)")
+            && readme.contains("neon functions deploy"),
+        "{readme}"
+    );
+    assert!(!readme.contains("neon/deploy.toml"), "{readme}");
 }
 
 #[test]
@@ -196,7 +218,7 @@ fn opted_out_of_policy_the_unity_catalog_function_is_as_before() {
         .entry(ModuleId::from("unity-catalog-rs"))
         .or_default()
         .insert(PlatformFeature::Policy, false);
-    let plan = plan(&selection).unwrap();
+    let plan = plan_released(&selection).unwrap();
     let uc = plan
         .neon_requirements()
         .functions
@@ -226,7 +248,7 @@ fn listed_as_a_function_it_turns_no_policy_on() {
     // Beside a Unity Catalog function, wired by their release: the gateway isn't a policy
     // engine, so it needs no identity.
     let listed = Selection::modules(["unity-catalog-rs", "olai-pdp"]);
-    let plan = plan(&as_function(
+    let plan = plan_released(&as_function(
         as_function(listed.clone(), "unity-catalog-rs"),
         "olai-pdp",
     ))
