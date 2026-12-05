@@ -10,7 +10,7 @@ contributor detail (release mechanics, publishing, auth) lives in
 Multi-crate Rust workspace (edition and MSRV in the workspace `Cargo.toml`):
 
 - `crates/trestle/`: the CLI, published as `olai-trestle` (`trestle` binary):
-  `new` / `init` / `config` / `generate` / `env` / `ws` / `var` / `up` … / `enrich-openapi`,
+  `new` / `init` / `config` / `generate` / `doctor` / `env` / `ws` / `var` / `up` … / `enrich-openapi`,
   plus the embedded
   project templates in `crates/trestle/templates/` (excluded from the workspace)
 - `crates/olai-codegen/`: proto-driven code generation (REST handlers, clients,
@@ -38,7 +38,7 @@ Multi-crate Rust workspace (edition and MSRV in the workspace `Cargo.toml`):
   leases) under `TRESTLE_HOME`, behind `trestle ws` / `env create` / `var`
 - `crates/stack-host/` (`olai-stack-host`): the environment host core, the one
   `Host` a front end holds, the deploy engine behind `trestle deploy`, the toolchain
-  doctor, and Databricks profiles and their token endpoint; see
+  doctor behind `trestle doctor`, and Databricks profiles and their token endpoint; see
   [`docs/environment-host.md`](docs/environment-host.md)
 - `crates/secret-server/` (`olai-secret-server`): SDS server that hands generic
   secrets to Envoy over per-consumer Unix sockets, and the key service that wraps

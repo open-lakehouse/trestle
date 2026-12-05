@@ -206,6 +206,11 @@ trestle key show demo/dev unity-catalog-rs/server-kek [--json]
 
 ## Troubleshooting
 
+- **Is this machine ready to run environments?** `trestle doctor` reports Docker,
+  the Compose plugin and the daemon (which are required), plus the Neon CLI, the
+  Databricks CLI and its bundle support, and `kubectl`, `helm` and `kind`. It also
+  prints the `PATH` it searched. `trestle doctor --json` prints the same report as
+  JSON. The command exits non-zero when a required tool is missing.
 - **`git ... failed` when using a git template.** Git templates are cloned with
   the system `git` binary, so `git` must be on `PATH`. Install it (or use an
   embedded name / local path with `--template`) and retry.
