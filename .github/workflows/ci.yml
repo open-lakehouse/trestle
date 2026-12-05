@@ -579,10 +579,10 @@ jobs:
           trestle-assets: ${{ runner.temp }}/trestle-assets
           assets: ${{ runner.temp }}/release
           working-directory: ${{ runner.temp }}/repo
+      # Without `branch`: `@default`, which resolves to the stub's `main`.
       - name: Deploy again
         uses: $/deploy
         with:
-          branch: main
           trestle-assets: ${{ runner.temp }}/trestle-assets
           assets: ${{ runner.temp }}/release
           working-directory: ${{ runner.temp }}/repo

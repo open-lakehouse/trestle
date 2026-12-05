@@ -20,6 +20,8 @@ framework. Published as `olai-trestle`; installs a `trestle` binary.
    a release, `neon.ts`, and a workflow), `trestle deploy <branch>` deploys the
    release to a Neon branch (its migrations and grants run as the release's own
    steps), and `trestle secrets check <branch>` lists what the functions lack.
+   The branch defaults to `@default`, the project's default branch by whatever
+   name Neon gave it (`main`, `production`).
 
 ## Install
 

@@ -62,7 +62,8 @@ pub enum Commands {
     /// Write a deploy repository: `deploy.toml`, `neon.ts`, `package.json`, `.gitignore` and
     /// a workflow that runs `trestle deploy`.
     Init(deploy::InitArgs),
-    /// Deploy the release `deploy.toml` pins to a Neon branch, created when missing.
+    /// Deploy the release `deploy.toml` pins to a Neon branch (the project's default branch,
+    /// `@default`, when none is given), created when missing.
     Deploy(deploy::DeployArgs),
     /// The secrets a deploy repository's functions need on a branch: `check`.
     #[command(subcommand)]
@@ -223,16 +224,23 @@ mod tests {
         assert_eq!(args.release.as_deref(), Some("1.2.4"));
         assert_eq!(args.assets.as_deref(), Some(std::path::Path::new("dist")));
         assert!(args.allow_protected);
-        assert!(
-            Cli::try_parse_from(["trestle", "deploy"]).is_err(),
-            "the branch is required"
-        );
+        // Without one, the project's default branch, by whatever name Neon gave it.
+        let Commands::Deploy(args) = parse(&["trestle", "deploy"]).command else {
+            panic!("expected deploy");
+        };
+        assert_eq!(args.branch, "@default");
         let Commands::Secrets(deploy::SecretsCommand::Check(args)) =
             parse(&["trestle", "secrets", "check", "main"]).command
         else {
             panic!("expected secrets check");
         };
         assert_eq!(args.branch, "main");
+        let Commands::Secrets(deploy::SecretsCommand::Check(args)) =
+            parse(&["trestle", "secrets", "check"]).command
+        else {
+            panic!("expected secrets check");
+        };
+        assert_eq!(args.branch, "@default");
     }
 
     #[test]
