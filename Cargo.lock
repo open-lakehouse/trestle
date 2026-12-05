@@ -3364,7 +3364,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-host"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-runtime"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "async-trait",
  "axum",
@@ -3413,7 +3413,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-state"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "dirs",
  "futures",
@@ -3432,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-topology"
-version = "0.0.31"
+version = "0.0.32"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3500,7 +3500,7 @@ dependencies = [
 
 [[package]]
 name = "olai-trestle"
-version = "0.0.45"
+version = "0.0.46"
 dependencies = [
  "anyhow",
  "assert_cmd",
