@@ -97,10 +97,17 @@ impl FakeNeon {
     /// The project `project` with one default branch, `main` (database `neondb`, storage
     /// enabled), signed in.
     pub fn new(project: &str) -> Self {
+        Self::with_default_branch(project, "main")
+    }
+
+    /// [`new`](Self::new), with the default branch named `name` (id `br-<name>`): Neon names a
+    /// project's default branch `main` or `production`, so code that needs the default
+    /// branch must ask for it rather than assume a name.
+    pub fn with_default_branch(project: &str, name: &str) -> Self {
         let main = FakeBranch {
             branch: Branch {
-                id: "br-main".into(),
-                name: "main".into(),
+                id: format!("br-{name}"),
+                name: name.into(),
                 parent_id: None,
                 expires_at: None,
                 default: true,
