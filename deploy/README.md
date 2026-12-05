@@ -25,13 +25,12 @@ jobs:
           persist-credentials: false
       - uses: open-lakehouse/trestle/deploy@<commit> # olai-trestle-v<version>
         with:
-          branch: main
           trestle-version: <version>
 ```
 
 | Input | |
 |---|---|
-| `branch` | The Neon branch, created when missing (required) |
+| `branch` | The Neon branch, created when missing (`@default`: the project's default branch, whatever Neon named it) |
 | `trestle-version` | The trestle release to install; required unless `trestle-assets` is given |
 | `trestle-assets` | A directory with `trestle-<target>.tar.gz` and its `.sha256`, instead of a download |
 | `release` | Deploy this release instead of deploy.toml's pin |

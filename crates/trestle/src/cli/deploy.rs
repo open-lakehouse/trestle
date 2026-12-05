@@ -6,7 +6,8 @@
 //! and a workflow that runs `trestle deploy` on every push. `trestle init` writes one, from
 //! the same templates `trestle env render` puts in a rendered environment's `neon/`.
 //!
-//! `trestle deploy <branch>` deploys the release to the branch, creating it when missing: it
+//! `trestle deploy [<branch>]` deploys the release to the branch (`@default`, the project's
+//! default branch by whatever name Neon gave it, when none is given), creating it when missing: it
 //! fetches and verifies the release, runs the release's own steps (its migrations and grants),
 //! applies `neon.ts`, configures Neon Auth, and checks each function's health. Running it
 //! again changes nothing. The engine is `olai-stack-host`'s
@@ -56,7 +57,9 @@ pub struct InitArgs {
 /// `trestle deploy`: deploy the pinned release to a branch.
 #[derive(Args, Clone, Debug)]
 pub struct DeployArgs {
-    /// The Neon branch, created when missing.
+    /// The Neon branch, created when missing. `@default` is the project's default branch,
+    /// whatever Neon named it (`main`, `production`).
+    #[arg(default_value = DEFAULT_BRANCH_MATCH)]
     pub branch: String,
     /// The deploy repository.
     #[arg(short = 'C', long = "dir", default_value = ".")]
@@ -90,7 +93,8 @@ pub enum SecretsCommand {
 /// `trestle secrets check`.
 #[derive(Args, Clone, Debug)]
 pub struct CheckArgs {
-    /// The Neon branch.
+    /// The Neon branch. `@default` is the project's default branch, whatever Neon named it.
+    #[arg(default_value = DEFAULT_BRANCH_MATCH)]
     pub branch: String,
     /// The deploy repository.
     #[arg(short = 'C', long = "dir", default_value = ".")]
@@ -165,26 +169,31 @@ pub fn run_secrets(cmd: SecretsCommand) -> Result<()> {
     let project = deploy::project_id(&config, args.project_id.as_deref()).map_err(engine_err)?;
     let neon = NeonCli::new().map_err(neon_err)?;
     let release = release_source(&config, args.assets.as_deref()).map_err(engine_err)?;
-    let missing = block_on(async {
+    let (branch, missing) = block_on(async {
+        let branch = deploy::branch::resolve(&neon, &project, &args.branch)
+            .await
+            .map_err(engine_err)?;
         let (fetched, _) = fetch(&args.dir, &config, release.as_ref())
             .await
             .map_err(engine_err)?;
-        let missing = secrets::check(&neon, &project, &args.branch, &config, &fetched.manifest)
+        let missing = secrets::check(&neon, &project, &branch, &config, &fetched.manifest)
             .await
             .map_err(engine_err)?;
         let required = secrets::report(
             &missing,
             &project,
-            &args.branch,
+            &branch,
             |slug| fetched.source(slug),
             &log,
         );
-        Ok(required.then(|| missing.iter().filter(|m| !m.optional).count()))
+        Ok((
+            branch,
+            required.then(|| missing.iter().filter(|m| !m.optional).count()),
+        ))
     })?;
     match missing {
         Some(n) => Err(Error::other(format!(
-            "{n} required secret(s) missing on {}",
-            args.branch
+            "{n} required secret(s) missing on {branch}"
         ))),
         None => Ok(()),
     }

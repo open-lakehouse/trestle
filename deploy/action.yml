@@ -9,8 +9,11 @@ branding:
 
 inputs:
   branch:
-    description: The Neon branch to deploy to, created when missing.
-    required: true
+    description: >-
+      The Neon branch to deploy to, created when missing. `@default` is the
+      project's default branch, whatever Neon named it (`main`, `production`).
+    required: false
+    default: "@default"
   trestle-version:
     description: >-
       The trestle release to install (`0.0.45`), from its release tarball,
