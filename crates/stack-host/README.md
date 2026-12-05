@@ -15,8 +15,9 @@ It is built from three crates:
 
 The crate has no UI, Tauri or product dependency. Its parts move in one at a time, as
 [`docs/environment-host.md`](https://github.com/open-lakehouse/trestle/blob/main/docs/environment-host.md)
-lays out: the deploy engine behind `trestle deploy` first, then the doctor, the site
-bindings, the instance runner, models and the service directory.
+lays out: the deploy engine behind `trestle deploy` first, then the doctor and the
+Databricks binding, then the Neon binding, the instance runner, models and the service
+directory.
 
 ## The deploy engine
 
@@ -28,3 +29,29 @@ migrations and grants, programs from its CLI tarball), applies `neon.ts`, config
 Auth, checks the functions' secrets and their health. A second run changes nothing. The
 engine never names a product: what a release needs beyond functions reaches it as data in
 the manifest.
+
+## The doctor
+
+`toolchain::doctor` reports which `docker`, Compose plugin and daemon (Docker Desktop,
+OrbStack, Colima, Rancher Desktop, Podman or a plain engine) the host would use, plus the
+Neon CLI, the Databricks CLI and whether it deploys bundles, and `kubectl`, `helm` and
+`kind` for Kubernetes sites. Only Docker, Compose and a running daemon are required. An app
+launched from the Finder inherits launchd's bare `PATH`, so `toolchain::login_shell_path` and
+`merge_path` put the user's shell `PATH` first. Every probe runs through the
+`toolchain::System` trait, so the report is tested against canned output.
+
+## Databricks
+
+`databricks` lists the Databricks CLI's profiles and mints U2M tokens with
+`databricks auth token`. With the `token-endpoint` feature, `token_endpoint` serves those
+tokens to an instance's containers as the Databricks SDK's metadata service, one random path
+per instance and only for that profile's workspace. `ProfileSource` hands the URL to Compose
+as a credential, never as a stored variable.
+
+## Features
+
+| Feature | Adds |
+|---|---|
+| `token-endpoint` | `token_endpoint` (an axum listener) and `Host::token_endpoints` |
+| `specta` | `specta::Type` on the doctor's and the profiles' types (Rust 1.93+) |
+| `testing` | `testing::FakeCli`, a fake Databricks CLI |

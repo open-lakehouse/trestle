@@ -1,0 +1,85 @@
+//! Fakes for tests of code that drives the host's tools (feature `testing`).
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use crate::toolchain::{CommandOutput, System};
+
+/// A machine with the Databricks CLI (and nothing else), answering from canned output keyed
+/// by the joined arguments; it records the calls. An unanswered call fails the way the CLI
+/// does.
+#[derive(Default)]
+pub struct FakeCli {
+    /// Whether `databricks` is on the `PATH`.
+    pub installed: bool,
+    /// The answers, by joined arguments (`auth token -p work -o json`).
+    pub answers: Mutex<HashMap<String, io::Result<CommandOutput>>>,
+    /// The calls so far, as joined arguments.
+    pub calls: Mutex<Vec<String>>,
+}
+
+impl FakeCli {
+    /// An installed CLI with no answers yet.
+    pub fn new() -> Self {
+        FakeCli {
+            installed: true,
+            ..Default::default()
+        }
+    }
+
+    /// Answer `args` (joined by spaces) with `out`.
+    pub fn answer(&self, args: &str, out: io::Result<CommandOutput>) {
+        self.answers.lock().unwrap().insert(args.to_owned(), out);
+    }
+
+    /// Answer `databricks auth token -p <profile>` with `token`, expiring at `expiry`
+    /// (RFC 3339).
+    pub fn token(&self, profile: &str, token: &str, expiry: &str) {
+        self.answer(
+            &format!("auth token -p {profile} -o json"),
+            ok(&format!(
+                r#"{{"access_token":"{token}","token_type":"Bearer","expiry":"{expiry}","expires_in":86400}}"#
+            )),
+        );
+    }
+}
+
+impl System for FakeCli {
+    fn which(&self, name: &str) -> Option<PathBuf> {
+        (self.installed && name == "databricks").then(|| "/opt/homebrew/bin/databricks".into())
+    }
+
+    fn locate_neon(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn run(&self, _program: &Path, args: &[&str]) -> io::Result<CommandOutput> {
+        let key = args.join(" ");
+        self.calls.lock().unwrap().push(key.clone());
+        match self.answers.lock().unwrap().get(&key) {
+            Some(Ok(out)) => Ok(out.clone()),
+            Some(Err(e)) => Err(io::Error::new(e.kind(), e.to_string())),
+            None => Ok(failed(&format!("Error: no canned answer for {key}"))),
+        }
+    }
+}
+
+/// A command that succeeded and printed `stdout`.
+pub fn ok(stdout: &str) -> io::Result<CommandOutput> {
+    Ok(CommandOutput {
+        success: true,
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    })
+}
+
+/// A command that failed and printed `stderr`.
+pub fn failed(stderr: &str) -> CommandOutput {
+    CommandOutput {
+        success: false,
+        stdout: String::new(),
+        stderr: stderr.to_owned(),
+    }
+}

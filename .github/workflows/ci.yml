@@ -56,6 +56,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -p olai-auth --features http -- -D warnings
       - run: cargo clippy --locked --all-targets -p olai-auth --all-features -- -D warnings
       - run: cargo clippy --locked --all-targets -p olai-stack-runtime --features testing,keychain,neon,host-endpoint -- -D warnings
+      # The host's token endpoint, specta types and fakes are opt-in: lint them explicitly.
+      - run: cargo clippy --locked --all-targets -p olai-stack-host --all-features -- -D warnings
       # Shared stores on Postgres are opt-in: lint them explicitly.
       - run: cargo clippy --locked --all-targets -p olai-stack-state --features postgres -- -D warnings
       - run: cargo clippy --locked --all-targets -p olai-trestle --features test-engine -- -D warnings
@@ -146,7 +148,8 @@ jobs:
       - name: Verify MSRV (olai-stack-state)
         run: cargo msrv verify --manifest-path crates/stack-state/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-stack-host)
-        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --all-features
+        # Not `specta`: the specta release candidate it pins needs a newer Rust.
+        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --features token-endpoint,testing
       - name: Verify MSRV (olai-secret-server)
         run: cargo msrv verify --manifest-path crates/secret-server/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-key-service)
@@ -185,6 +188,8 @@ jobs:
         run: cargo test --locked --lib --tests -p olai-auth --features http,pdp-client
       - name: Run tests (olai-stack-runtime fake engine, Neon and host endpoint)
         run: cargo test --locked --lib --tests -p olai-stack-runtime --features testing,neon,host-endpoint
+      - name: Run tests (olai-stack-host token endpoint)
+        run: cargo test --locked --lib --tests -p olai-stack-host --features token-endpoint
       - name: Run tests (trestle CLI on the fake engine)
         run: cargo test --locked --lib --tests -p olai-trestle --features test-engine
       - name: Run tests (olai-vended-store protocol modules)

@@ -243,6 +243,9 @@ a pin bump. Three things keep that cheap:
    and gateways, then the service directory and proxy. The desktop switches
    after each slice, and the CLI's `up`/`down`/`ps` follow the runner. The
    Kubernetes binding (#486 step 5) goes straight into the host.
+   The first slice is in: `olai-stack-host`'s `toolchain` (the doctor, which also checks
+   `kubectl`, `helm`, `kind` and the Databricks CLI's bundles), `databricks` (CLI profiles
+   and U2M tokens) and `token_endpoint` (the metadata service for containers).
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.
