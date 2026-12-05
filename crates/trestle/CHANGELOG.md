@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.46](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.45...olai-trestle-v0.0.46) - 2026-12-05
+
+### Added
+
+- deploy and secrets check default to @default (#529)
+
 ## [0.0.45](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.44...olai-trestle-v0.0.45) - 2026-12-04
 
 ### Added

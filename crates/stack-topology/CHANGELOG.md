@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.32](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.31...olai-stack-topology-v0.0.32) - 2026-12-05
+
+### Added
+
+- optionalSecrets, schema owners and @default (#526)
+
 ## [0.0.31](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.30...olai-stack-topology-v0.0.31) - 2026-12-04
 
 ### Added
