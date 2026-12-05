@@ -297,7 +297,12 @@ struct Harness {
 
 impl Harness {
     fn new(release: MemRelease) -> Self {
-        let neon = Arc::new(FakeNeon::new("p"));
+        Self::on(FakeNeon::new("p"), release)
+    }
+
+    /// The harness on `neon`.
+    fn on(neon: FakeNeon, release: MemRelease) -> Self {
+        let neon = Arc::new(neon);
         neon.on_deploy(&[("api", &[]), ("jobs", &[]), ("pdp", &["PDP_TOKEN_API"])]);
         Harness {
             neon,
@@ -548,6 +553,86 @@ async fn the_default_branch_is_protected_by_its_rule() {
             allow_protected: true
         }),
         "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn at_default_is_the_project_s_default_branch_whatever_its_name() {
+    for name in ["main", "production"] {
+        let root = repo();
+        let h = Harness::on(FakeNeon::with_default_branch("p", name), release("1.2.3"));
+        let events = h
+            .deploy(root.path(), "@default", &config(), &Options::default())
+            .await
+            .unwrap();
+        // The branch exists: nothing is created, and its `@default` rule protects it.
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::CreatedBranch { .. })),
+            "{events:?}"
+        );
+        assert!(
+            events.contains(&Event::Deployed {
+                allow_protected: true
+            }),
+            "{events:?}"
+        );
+        let id = format!("br-{name}");
+        let calls = h.neon.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, NeonCall::Deploy(b, _) if *b == id)),
+            "{calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|c| matches!(c, NeonCall::CreateBranch(_))),
+            "{calls:?}"
+        );
+        assert_eq!(h.neon.branches("p").await.unwrap().len(), 1);
+        let lines = h.lines.lock().unwrap().clone();
+        assert!(
+            lines.contains(&format!("→ @default is {name}")),
+            "{lines:?}"
+        );
+        assert_eq!(
+            branch::resolve(h.neon.as_ref(), "p", "@default")
+                .await
+                .unwrap(),
+            name
+        );
+        // `--allow-protected` is accepted on it, as on the default branch by name.
+        let allow = Options {
+            allow_protected: true,
+            ..Options::default()
+        };
+        h.deploy(root.path(), "@default", &plain_config(), &allow)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn another_at_name_is_refused_before_anything_changes() {
+    let root = repo();
+    let h = Harness::new(release("1.2.3"));
+    let e = h
+        .deploy(root.path(), "@main", &config(), &Options::default())
+        .await
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("the only `@` name is `@default`"),
+        "{e}"
+    );
+    assert!(h.neon.calls().is_empty(), "{:?}", h.neon.calls());
+    assert!(!root.path().join(".trestle").exists());
+    // Any other name is itself, whether or not the branch exists.
+    assert_eq!(
+        branch::resolve(h.neon.as_ref(), "p", "preview/pr-1")
+            .await
+            .unwrap(),
+        "preview/pr-1"
     );
 }
 
@@ -1377,12 +1462,14 @@ async fn catches_a_missing_secret() {
                 function: "jobs".into(),
                 secret: "JOBS_KEY".into(),
                 optional: false,
+                why: None,
                 undeployed: false,
             },
             secrets::Missing {
                 function: "pdp".into(),
                 secret: "PDP_TOKEN".into(),
                 optional: true,
+                why: None,
                 undeployed: false,
             },
         ]
@@ -1405,6 +1492,72 @@ async fn catches_a_missing_secret() {
         |s| s.into(),
         &quiet
     ));
+}
+
+#[tokio::test]
+async fn a_secret_the_release_marks_optional_is_noted_with_what_needs_it() {
+    let mut manifest = manifest();
+    let api = manifest.functions.get_mut("api").unwrap();
+    api.secrets = vec!["API_KEK".into(), "VENDING_KEY".into()];
+    api.optional_secrets = BTreeMap::from([("VENDING_KEY".into(), "credential vending".into())]);
+    let config = config();
+    let neon = FakeNeon::new("p");
+    neon.on_deploy(&[
+        ("api", &[]),
+        ("jobs", &["JOBS_KEY"]),
+        ("pdp", &["PDP_TOKEN_API"]),
+    ]);
+    neon.deploy(
+        "p",
+        "main",
+        &olai_stack_runtime::neon::DeployOptions::default(),
+    )
+    .await
+    .unwrap();
+    let missing = secrets::check(&neon, "p", "main", &config, &manifest)
+        .await
+        .unwrap();
+    let vending = secrets::Missing {
+        function: "api".into(),
+        secret: "VENDING_KEY".into(),
+        optional: true,
+        why: Some("credential vending".into()),
+        undeployed: false,
+    };
+    assert_eq!(
+        missing,
+        [
+            secrets::Missing {
+                function: "api".into(),
+                secret: "API_KEK".into(),
+                optional: false,
+                why: None,
+                undeployed: false,
+            },
+            vending.clone(),
+        ]
+    );
+
+    let lines = Mutex::new(Vec::new());
+    let log = |l: &str| lines.lock().unwrap().push(l.to_owned());
+    // Only the optional one left: nothing required is missing.
+    assert!(!secrets::report(
+        &[vending],
+        "p",
+        "main",
+        |s| s.into(),
+        &log
+    ));
+    let lines = lines.into_inner().unwrap();
+    assert_eq!(
+        lines[0],
+        "  optional: api can use VENDING_KEY (only credential vending needs it)"
+    );
+    assert!(
+        lines[1].contains("--env VENDING_KEY=<value>"),
+        "the command that turns it on: {lines:?}"
+    );
+    assert_eq!(lines[2], "→ secrets on main: none missing");
 }
 
 // ---------------------------------------------------------------------------------------------
