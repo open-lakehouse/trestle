@@ -114,6 +114,7 @@ fn step(phase: StepPhase, function: &str, argv: &[&str]) -> Step {
         function: function.into(),
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         env: BTreeMap::from([("DATABASE_URL".into(), StepEnv::DirectUrl)]),
+        schemas: Vec::new(),
     }
 }
 
@@ -130,11 +131,13 @@ fn release(version: &str) -> MemRelease {
             asset: asset(name.clone(), &zip),
             env: BTreeMap::new(),
             secrets: Vec::new(),
+            optional_secrets: BTreeMap::new(),
             database: "neondb".into(),
             migrate: true,
             oauth_resource: None,
             triggers: BTreeMap::new(),
             requires: Vec::new(),
+            schemas: Vec::new(),
             callers: Some(Callers::NeonAuth),
         };
         match slug {

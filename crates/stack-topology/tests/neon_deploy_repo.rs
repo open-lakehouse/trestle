@@ -153,6 +153,15 @@ fn the_deploy_repo_is_what_trestle_init_writes() {
         "{workflow}"
     );
     assert!(workflow.contains(r#"TRESTLE_VERSION: """#), "{workflow}");
+    // A push deploys the Neon project's default branch, whatever Neon named it: the name is
+    // resolved at deploy time, never assumed to be `main`.
+    assert!(
+        workflow.contains("BRANCH: ${{ inputs.branch || '@default' }}")
+            && workflow.contains(r#"default: "@default""#),
+        "{workflow}"
+    );
+    assert!(!workflow.contains("'main'"), "{workflow}");
+    assert!(!workflow.contains("default: main"), "{workflow}");
     assert!(!workflow.contains("luminescent"), "{workflow}");
     assert!(file(&out, "neon/neon.ts").contains("./.trestle/release.ts"));
     // The job never pushes: its checkout keeps no token for `npm install`'s scripts to find.
@@ -168,7 +177,14 @@ fn the_deploy_repo_is_what_trestle_init_writes() {
     assert!(!readme.contains("neon functions deploy"), "{readme}");
     let script = file(&out, "deploy/neon-deploy.sh");
     assert!(script.contains("cd 'neon'"));
-    assert!(script.contains(r#"trestle deploy "${NEON_BRANCH:-main}""#));
+    assert!(script.contains(r#"trestle deploy "${NEON_BRANCH:-@default}""#));
+    assert!(script.contains(r#"trestle secrets check "${NEON_BRANCH:-@default}""#));
+    assert!(!script.contains(":-main"), "{script}");
+    assert!(
+        readme.contains("the Neon project's default branch"),
+        "{readme}"
+    );
+    assert!(!readme.contains("deploys `main`"), "{readme}");
 }
 
 #[test]
@@ -393,4 +409,28 @@ fn the_bundle_download_carries_the_deploy_repo_and_its_manifest() {
         file("neon/deploy.toml").contents,
         self::file(&rendered, "neon/deploy.toml")
     );
+}
+
+#[test]
+fn the_readme_names_the_release_s_optional_secrets() {
+    let mut manifest = scenario(true);
+    let mut release = release_manifest();
+    release
+        .functions
+        .get_mut("unitycatalog")
+        .unwrap()
+        .optional_secrets
+        .insert("NEON_API_KEY".into(), "credential vending".into());
+    manifest.context.release_manifest = Some(release);
+    let out = plan(&manifest).materialize().unwrap();
+    let readme = file(&out, "README.md");
+    assert!(
+        readme.contains(
+            "`NEON_API_KEY` on `unitycatalog` is optional: only credential vending needs it"
+        ),
+        "{readme}"
+    );
+    // The released manifest doesn't mark it: the README says nothing about it.
+    let plain = plan(&scenario(true)).materialize().unwrap();
+    assert!(!file(&plain, "README.md").contains("is optional"));
 }

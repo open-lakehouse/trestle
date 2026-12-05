@@ -82,6 +82,10 @@ pub struct NeonDeploy {
     /// The secrets the plan needs on a function beyond its release's, by slug. `trestle secrets
     /// check` reads the release's only, so the deploy step names them.
     pub secrets: BTreeMap<String, Vec<String>>,
+    /// The release's secrets each function runs without, by slug, each with what needs it
+    /// ([`optional_secrets`](crate::distribution::DistributionFunction::optional_secrets)):
+    /// `trestle secrets check` notes them instead of failing.
+    pub optional_secrets: BTreeMap<String, BTreeMap<String, String>>,
     /// Origins each branch's Neon Auth must trust besides the web origin: the stack gateway's,
     /// when it signs users in with Neon Auth. `deploy.toml`'s `[auth] trusted_domains`.
     pub trusted_domains: Vec<String>,
@@ -195,6 +199,12 @@ pub(crate) fn resolve(
         dir: NEON_DEPLOY_DIR.to_owned(),
         env: BTreeMap::new(),
         secrets: BTreeMap::new(),
+        optional_secrets: slugs
+            .iter()
+            .map(|slug| (slug, &manifest.functions[slug].optional_secrets))
+            .filter(|(_, optional)| !optional.is_empty())
+            .map(|(slug, optional)| (slug.clone(), optional.clone()))
+            .collect(),
         trusted_domains: Vec::new(),
         trestle_version: None,
     }))
@@ -295,6 +305,7 @@ mod tests {
             .unwrap();
         assert_eq!(deploy.version, "0.0.6");
         assert_eq!(deploy.web_origin, DEFAULT_WEB_ORIGIN);
+        assert!(deploy.optional_secrets.is_empty());
         // No functions: nothing to deploy.
         assert_eq!(
             resolve(Some(&release("0.0.6")), Some(&manifest()), &[]),
@@ -314,6 +325,31 @@ mod tests {
         assert!(
             err.contains("no function `headwaters`") && err.contains("`authz`, `unitycatalog`"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn the_release_s_optional_secrets_are_carried_for_the_planned_functions() {
+        let mut released = manifest();
+        for slug in ["authz", "unitycatalog"] {
+            let f = released.functions.get_mut(slug).unwrap();
+            f.secrets = vec!["NEON_API_KEY".into()];
+            f.optional_secrets =
+                BTreeMap::from([("NEON_API_KEY".into(), "credential vending".into())]);
+        }
+        let deploy = resolve(
+            Some(&release("0.0.6")),
+            Some(&released),
+            &["unitycatalog".to_owned()],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            deploy.optional_secrets,
+            BTreeMap::from([(
+                "unitycatalog".to_owned(),
+                BTreeMap::from([("NEON_API_KEY".to_owned(), "credential vending".to_owned())])
+            )])
         );
     }
 

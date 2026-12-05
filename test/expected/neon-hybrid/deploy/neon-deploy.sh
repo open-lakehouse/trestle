@@ -24,9 +24,10 @@ save_secret() {
 }
 
 # Needs `npm`, the `trestle` CLI on PATH, and the Neon CLI signed in (`npx neon
-# login`, or NEON_API_KEY). NEON_PROJECT_ID names the project.
+# login`, or NEON_API_KEY). NEON_PROJECT_ID names the project; NEON_BRANCH the
+# branch (`@default`, the project's default branch, when unset).
 : "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the Neon project}"
 cd 'neon'
 npm install --no-audit --no-fund
-trestle deploy "${NEON_BRANCH:-main}"
-trestle secrets check "${NEON_BRANCH:-main}"
+trestle deploy "${NEON_BRANCH:-@default}"
+trestle secrets check "${NEON_BRANCH:-@default}"

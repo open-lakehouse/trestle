@@ -178,9 +178,12 @@ fn the_distribution_schema_checks_steps_and_requires() {
     let validator = validator(&crate_dir().join("schema/distribution.v1.schema.json"));
     let mut value: serde_json::Value = serde_json::from_str(&v008()).unwrap();
     value["functions"]["unitycatalog"]["requires"] = serde_json::json!(["authz"]);
+    value["functions"]["unitycatalog"]["schemas"] = serde_json::json!(["authz", "unity_catalog"]);
+    value["functions"]["unitycatalog"]["optionalSecrets"] =
+        serde_json::json!({"NEON_API_KEY": "credential vending"});
     value["steps"] = serde_json::json!([
         {"phase": "migrate", "function": "authz", "argv": ["migrate", "authz"],
-         "env": {"DATABASE_URL": "direct-url"}},
+         "env": {"DATABASE_URL": "direct-url"}, "schemas": ["authz"]},
         {"phase": "post-apply", "function": "unitycatalog", "argv": ["admin", "seed"]},
     ]);
     let errs = errors(&validator, &value);
@@ -189,6 +192,9 @@ fn the_distribution_schema_checks_steps_and_requires() {
     assert_eq!(manifest.steps[0].phase, StepPhase::Migrate);
     assert_eq!(manifest.steps[0].env["DATABASE_URL"], StepEnv::DirectUrl);
     assert_eq!(manifest.steps[1].phase, StepPhase::PostApply);
+    assert_eq!(manifest.steps[0].schemas, ["authz"]);
+    let uc = &manifest.functions["unitycatalog"];
+    assert_eq!(uc.optional_secrets["NEON_API_KEY"], "credential vending");
 
     // An unknown field is fine, as for the reader.
     value["later"] = true.into();
@@ -205,6 +211,12 @@ fn the_distribution_schema_checks_steps_and_requires() {
         &|v| v["steps"][0]["env"]["DATABASE_URL"] = "pooled".into()
     ));
     assert!(bad(&|v| v["steps"][0]["argv"] = serde_json::json!([])));
+    assert!(bad(
+        &|v| v["steps"][0]["schemas"] = serde_json::json!(["Authz"])
+    ));
+    assert!(bad(
+        &|v| v["functions"]["unitycatalog"]["schemas"] = serde_json::json!(["1x"])
+    ));
     assert!(bad(
         &|v| v["functions"]["authz"]["asset"]["sha256"] = "x".into()
     ));

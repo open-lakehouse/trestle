@@ -48,11 +48,13 @@ pub fn on_release(mut ctx: PlanCtx, selection: &Selection, catalog: &Catalog) ->
                 },
                 env: provides.function_env.clone(),
                 secrets: provides.function_secrets.clone(),
+                optional_secrets: BTreeMap::new(),
                 database,
                 migrate: false,
                 oauth_resource: Some(format!("https://{slug}.example.com")),
                 triggers: BTreeMap::new(),
                 requires: Vec::new(),
+                schemas: Vec::new(),
                 callers: Some(Callers::NeonAuth),
             },
         );

@@ -131,9 +131,24 @@
             "null"
           ]
         },
+        "optionalSecrets": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The [secrets](Self::secrets) it runs without, each with what needs it (`\"credential\nvending\"`): a secrets check notes them instead of failing.",
+          "type": "object"
+        },
         "requires": {
           "description": "The functions (slugs) it doesn't work without: a deployment of it ships them too.",
           "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "schemas": {
+          "description": "The database schemas it reads, its own included. A schema another function's step\n[migrates](Step::schemas) must come with a [`requires`](Self::requires) of that function\n(directly or through another), or its steps wouldn't run where this one is deployed.",
+          "items": {
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$",
             "type": "string"
           },
           "type": "array"
@@ -189,7 +204,7 @@
       "type": "object"
     },
     "Step": {
-      "description": "A command the deploy engine runs for a function of the release: a program from the\nrelease's own CLI tarball (`cli`), with the env it reads. This is how\na release's migrations and grants reach a deploy without the engine knowing them.",
+      "description": "A command the deploy engine runs for a function of the release: a program from the\nrelease's own CLI tarball (`cli`), with the env it reads. This is how\na release's migrations and grants reach a deploy without the engine knowing them.\n\nA step runs only when its [`function`](Self::function) is deployed. So a function that reads\na schema another function's step migrates must [require](DistributionFunction::requires) that\nfunction: then a deployment of it ships the other, and the step runs. A release that lists\nthe step's [`schemas`](Self::schemas) and each function's\n[`schemas`](DistributionFunction::schemas) has this checked when it is parsed; one that\ndoesn't relies on the rule alone.",
       "properties": {
         "argv": {
           "description": "The program (a plain name, found in the release's CLI tarball) and its arguments.",
@@ -214,6 +229,14 @@
         "phase": {
           "$ref": "#/$defs/StepPhase",
           "description": "When it runs."
+        },
+        "schemas": {
+          "description": "The database schemas it migrates, which its function owns: no other function's step\nmay list one of them.",
+          "items": {
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
