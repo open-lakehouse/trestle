@@ -38,7 +38,8 @@ Neon CLI, the Databricks CLI and whether it deploys bundles, and `kubectl`, `hel
 `kind` for Kubernetes sites. Only Docker, Compose and a running daemon are required. An app
 launched from the Finder inherits launchd's bare `PATH`, so `toolchain::login_shell_path` and
 `merge_path` put the user's shell `PATH` first. Every probe runs through the
-`toolchain::System` trait, so the report is tested against canned output.
+`toolchain::System` trait, so the report is tested against canned output. `trestle doctor`
+prints the report, and `trestle doctor --json` prints it as JSON in the shape a desktop app reads.
 
 ## Databricks
 

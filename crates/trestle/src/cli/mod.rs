@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod deploy;
+pub mod doctor;
 pub mod enrich_openapi;
 pub mod env;
 pub mod env_store;
@@ -65,6 +66,9 @@ pub enum Commands {
     /// Deploy the release `deploy.toml` pins to a Neon branch (the project's default branch,
     /// `@default`, when none is given), created when missing.
     Deploy(deploy::DeployArgs),
+    /// Check the toolchain: Docker, Compose and the daemon, the Neon and Databricks CLIs,
+    /// `kubectl`, `helm` and `kind`, and the `PATH` they were found on.
+    Doctor(doctor::DoctorArgs),
     /// The secrets a deploy repository's functions need on a branch: `check`.
     #[command(subcommand)]
     Secrets(deploy::SecretsCommand),
@@ -127,6 +131,7 @@ pub fn run() -> Result<()> {
         Commands::New(args) => new::run(*args),
         Commands::Init(args) => deploy::run_init(args),
         Commands::Deploy(args) => deploy::run_deploy(args),
+        Commands::Doctor(args) => doctor::run(args),
         Commands::Secrets(cmd) => deploy::run_secrets(cmd),
         Commands::Config(args) => config::run(*args),
         Commands::Generate(args) => generate::run(*args),
@@ -199,6 +204,18 @@ mod tests {
             parse(&["trestle", "config"]).command,
             Commands::Config(_)
         ));
+    }
+
+    #[test]
+    fn doctor_takes_json() {
+        let Commands::Doctor(args) = parse(&["trestle", "doctor", "--json"]).command else {
+            panic!("expected doctor");
+        };
+        assert!(args.json);
+        let Commands::Doctor(args) = parse(&["trestle", "doctor"]).command else {
+            panic!("expected doctor");
+        };
+        assert!(!args.json);
     }
 
     #[test]
