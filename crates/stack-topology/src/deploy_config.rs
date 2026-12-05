@@ -138,8 +138,9 @@ pub struct FunctionSettings {
     /// `${<SLUG>_FUNCTION_URL}`, and to nothing else.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
-    /// Release secrets this deployment can do without: a secrets check notes them instead of
-    /// failing.
+    /// Release secrets this deployment can do without, beyond the ones the release itself
+    /// marks optional ([`optional_secrets`](crate::distribution::DistributionFunction::optional_secrets)):
+    /// a secrets check notes them instead of failing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optional_secrets: Vec<String>,
 }

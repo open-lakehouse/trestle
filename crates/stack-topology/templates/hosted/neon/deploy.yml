@@ -1,5 +1,6 @@
 # Deploys the release deploy.toml pins to a Neon branch: on a push to main, the
-# project's default branch; by hand, any branch (created when missing).
+# Neon project's default branch (`@default`, whatever Neon named it, `main` or
+# `production`); by hand, any branch (created when missing).
 #
 # Needs NEON_API_KEY (a secret) and NEON_PROJECT_ID (a variable, unless
 # deploy.toml sets `neon.project_id`), which the Neon GitHub integration
@@ -14,10 +15,10 @@ on:
       branch:
         description: Neon branch
         required: true
-        default: main
+        default: "@default"
 
 concurrency:
-  group: deploy-${{ inputs.branch || 'main' }}
+  group: deploy-${{ inputs.branch || '@default' }}
 
 permissions:
   contents: read
@@ -29,7 +30,7 @@ jobs:
     env:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
-      BRANCH: ${{ inputs.branch || 'main' }}
+      BRANCH: ${{ inputs.branch || '@default' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

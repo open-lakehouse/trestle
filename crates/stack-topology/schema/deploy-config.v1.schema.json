@@ -142,7 +142,7 @@
           ]
         },
         "optional_secrets": {
-          "description": "Release secrets this deployment can do without: a secrets check notes them instead of\nfailing.",
+          "description": "Release secrets this deployment can do without, beyond the ones the release itself\nmarks optional ([`optional_secrets`](crate::distribution::DistributionFunction::optional_secrets)):\na secrets check notes them instead of failing.",
           "items": {
             "type": "string"
           },

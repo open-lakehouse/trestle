@@ -16,11 +16,19 @@
 //! first), so a reader that ignores them misleads nobody, and older readers keep parsing newer
 //! releases.
 //!
+//! [`DistributionFunction::optional_secrets`], [`DistributionFunction::schemas`] and
+//! [`Step::schemas`] were added within schema 1 too. A reader that ignores `optionalSecrets`
+//! treats those secrets as required, which is stricter, not wrong; one that ignores `schemas`
+//! skips a check of the manifest, not a deploy step.
+//!
 //! A step belongs to one function and runs only when that function is deployed. A function
 //! that needs what another's step does (a schema it reads) [requires](DistributionFunction::requires)
-//! that function, so a deployment of it ships the other, and the step runs as its own.
+//! that function, so a deployment of it ships the other, and the step runs as its own. When the
+//! manifest says which schemas a step migrates ([`Step::schemas`]) and which a function reads
+//! ([`DistributionFunction::schemas`]), [`DistributionManifest::from_json`] refuses one that
+//! breaks this rule.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -172,6 +180,10 @@ pub struct DistributionFunction {
     /// The env vars set on it once per branch, never in the release, by name.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// The [secrets](Self::secrets) it runs without, each with what needs it (`"credential
+    /// vending"`): a secrets check notes them instead of failing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub optional_secrets: BTreeMap<String, String>,
     /// The database it keeps its state in on the branch; created when missing.
     pub database: String,
     /// Whether it has a schema, which its `migrate` steps apply.
@@ -185,6 +197,12 @@ pub struct DistributionFunction {
     /// The functions (slugs) it doesn't work without: a deployment of it ships them too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// The database schemas it reads, its own included. A schema another function's step
+    /// [migrates](Step::schemas) must come with a [`requires`](Self::requires) of that function
+    /// (directly or through another), or its steps wouldn't run where this one is deployed.
+    #[schemars(inner(regex(pattern = "^[a-z_][a-z0-9_]{0,62}$")))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schemas: Vec<String>,
     /// How it authenticates its callers. A function's URL is reachable from the internet, so
     /// the deploy engine deploys only a function that says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,6 +223,13 @@ pub enum Callers {
 /// A command the deploy engine runs for a function of the release: a program from the
 /// release's own CLI tarball (`cli`), with the env it reads. This is how
 /// a release's migrations and grants reach a deploy without the engine knowing them.
+///
+/// A step runs only when its [`function`](Self::function) is deployed. So a function that reads
+/// a schema another function's step migrates must [require](DistributionFunction::requires) that
+/// function: then a deployment of it ships the other, and the step runs. A release that lists
+/// the step's [`schemas`](Self::schemas) and each function's
+/// [`schemas`](DistributionFunction::schemas) has this checked when it is parsed; one that
+/// doesn't relies on the rule alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Step {
     /// When it runs.
@@ -218,6 +243,11 @@ pub struct Step {
     /// The env it is run with, by variable name: what the engine sets each one to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, StepEnv>,
+    /// The database schemas it migrates, which its function owns: no other function's step
+    /// may list one of them.
+    #[schemars(inner(regex(pattern = "^[a-z_][a-z0-9_]{0,62}$")))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schemas: Vec<String>,
 }
 
 /// When a step runs.
@@ -242,8 +272,10 @@ impl DistributionManifest {
     /// Parse and check a `manifest.json`. The schema is checked first, so a newer manifest
     /// fails on its schema. Then each function's slug and asset, its
     /// [`requires`](DistributionFunction::requires) (functions the release ships, not
-    /// itself), every asset name, and each [step](Step) (a shipped function, a program that
-    /// is a plain name, env names) are checked.
+    /// itself) and [`optional_secrets`](DistributionFunction::optional_secrets) (among its
+    /// secrets), every asset name, and each [step](Step) (a shipped function, a program that
+    /// is a plain name, env names) are checked, and then the schemas: each one migrated by one
+    /// function's steps only, and read only by functions that require that function.
     pub fn from_json(json: &str) -> Result<Self, ContractError> {
         let value: serde_json::Value =
             serde_json::from_str(json).map_err(|e| ContractError::Syntax {
@@ -289,6 +321,69 @@ impl DistributionManifest {
             .filter(move |s| s.phase == phase && deployed.contains(&s.function.as_str()))
     }
 
+    /// The functions `slug` requires, directly or through another, itself left out.
+    pub fn requires_closure(&self, slug: &str) -> BTreeSet<&str> {
+        let mut closure = BTreeSet::new();
+        let mut todo = vec![slug];
+        while let Some(next) = todo.pop() {
+            for required in self
+                .functions
+                .get(next)
+                .into_iter()
+                .flat_map(|f| &f.requires)
+            {
+                if required != slug && closure.insert(required.as_str()) {
+                    todo.push(required);
+                }
+            }
+        }
+        closure
+    }
+
+    /// Each schema a step migrates has one owner, the step's function, and a function that
+    /// reads it is that function or requires it.
+    fn check_schema_owners(&self) -> Result<(), String> {
+        let mut owners: BTreeMap<&str, (&str, StepPhase)> = BTreeMap::new();
+        for step in &self.steps {
+            for schema in &step.schemas {
+                match owners.get(schema.as_str()) {
+                    Some((owner, _)) if *owner != step.function => {
+                        return Err(format!(
+                            "schema '{schema}' is migrated by steps of both '{owner}' and '{}'; \
+                             a schema has one owner",
+                            step.function
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        owners.insert(schema, (&step.function, step.phase));
+                    }
+                }
+            }
+        }
+        for (slug, function) in &self.functions {
+            let required = self.requires_closure(slug);
+            for schema in &function.schemas {
+                let Some((owner, phase)) = owners.get(schema.as_str()) else {
+                    continue;
+                };
+                if owner != slug && !required.contains(owner) {
+                    let phase = match phase {
+                        StepPhase::Migrate => "migrate",
+                        StepPhase::PostApply => "post-apply",
+                    };
+                    return Err(format!(
+                        "function '{slug}' reads schema '{schema}', which a {phase} step of \
+                         '{owner}' migrates, but doesn't require '{owner}', so a deployment of \
+                         '{slug}' alone would never migrate it (add \"{owner}\" to its \
+                         `requires`)"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), String> {
         let asset = |what: &str, asset: &Asset| {
             if !is_plain_name(&asset.name) {
@@ -314,6 +409,24 @@ impl DistributionManifest {
                         "function '{slug}' requires '{required}', which the release doesn't ship"
                     ));
                 }
+            }
+            for (secret, why) in &function.optional_secrets {
+                if !function.secrets.contains(secret) {
+                    return Err(format!(
+                        "function '{slug}' lists '{secret}' as an optional secret, but not among \
+                         its secrets"
+                    ));
+                }
+                if why.trim().is_empty() {
+                    return Err(format!(
+                        "function '{slug}': optional secret '{secret}' doesn't say what needs it"
+                    ));
+                }
+            }
+            if let Some(schema) = function.schemas.iter().find(|s| !is_schema_name(s)) {
+                return Err(format!(
+                    "function '{slug}' reads schema '{schema}', which is not a schema name"
+                ));
             }
         }
         for (target, cli) in &self.cli {
@@ -345,7 +458,13 @@ impl DistributionManifest {
                     "{at}'s env names '{name}', which is not a variable"
                 ));
             }
+            if let Some(schema) = step.schemas.iter().find(|s| !is_schema_name(s)) {
+                return Err(format!(
+                    "{at} migrates schema '{schema}', which is not a schema name"
+                ));
+            }
         }
+        self.check_schema_owners()?;
         if let Some(auth) = &self.auth {
             if let Some(pages) = &auth.pages {
                 for (what, path) in [("login", &pages.login), ("consent", &pages.consent)] {
@@ -367,6 +486,15 @@ impl DistributionManifest {
         }
         Ok(())
     }
+}
+
+/// A Postgres schema name as a release writes one: lowercase ASCII letters, digits and `_`, not
+/// starting with a digit, at most 63 bytes.
+fn is_schema_name(s: &str) -> bool {
+    (1..=63).contains(&s.len())
+        && s.chars().next().is_some_and(|c| !c.is_ascii_digit())
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 #[cfg(test)]
@@ -399,11 +527,13 @@ pub(crate) mod tests {
             },
             env: BTreeMap::new(),
             secrets: Vec::new(),
+            optional_secrets: BTreeMap::new(),
             database: "neondb".into(),
             migrate: false,
             oauth_resource: None,
             triggers: BTreeMap::new(),
             requires: Vec::new(),
+            schemas: Vec::new(),
             callers: None,
         }
     }
@@ -427,6 +557,7 @@ pub(crate) mod tests {
             function: "authz".into(),
             argv: vec!["migrate".into(), "authz".into()],
             env: BTreeMap::from([("DATABASE_URL".into(), StepEnv::DirectUrl)]),
+            schemas: Vec::new(),
         }];
         let text = json(&m);
         assert!(
@@ -495,6 +626,7 @@ pub(crate) mod tests {
             function: "authz".into(),
             argv: vec!["admin".into()],
             env: BTreeMap::new(),
+            schemas: Vec::new(),
         };
         let mut m = base.clone();
         m.steps = vec![Step {
@@ -523,6 +655,123 @@ pub(crate) mod tests {
         value["steps"] =
             serde_json::json!([{"phase": "later", "function": "authz", "argv": ["x"]}]);
         assert!(DistributionManifest::from_json(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn optional_secrets_are_among_the_secrets_and_say_what_needs_them() {
+        let mut m = shipping("0.0.8", &["unitycatalog"]);
+        let uc = m.functions.get_mut("unitycatalog").unwrap();
+        uc.secrets = vec!["UC_SERVER_KEK".into(), "NEON_API_KEY".into()];
+        uc.optional_secrets =
+            BTreeMap::from([("NEON_API_KEY".into(), "credential vending".into())]);
+        let text = json(&m);
+        assert!(
+            text.contains(r#""optionalSecrets":{"NEON_API_KEY":"credential vending"}"#),
+            "{text}"
+        );
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), m);
+
+        let mut bad = m.clone();
+        let uc = bad.functions.get_mut("unitycatalog").unwrap();
+        uc.optional_secrets = BTreeMap::from([("OTHER".into(), "something".into())]);
+        assert!(refused(&bad).contains("'OTHER' as an optional secret, but not among"));
+        let uc = bad.functions.get_mut("unitycatalog").unwrap();
+        uc.optional_secrets = BTreeMap::from([("NEON_API_KEY".into(), " ".into())]);
+        assert!(refused(&bad).contains("doesn't say what needs it"));
+    }
+
+    /// v0.0.8's shape: the `authz` schema is migrated by a step of `authz`, and `workgraph`
+    /// reads it.
+    fn shared_schema() -> DistributionManifest {
+        let mut m = shipping("0.0.8", &["authz", "unitycatalog", "workgraph"]);
+        m.functions.get_mut("authz").unwrap().schemas = vec!["authz".into()];
+        let uc = m.functions.get_mut("unitycatalog").unwrap();
+        uc.requires = vec!["authz".into()];
+        uc.schemas = vec!["authz".into(), "unitycatalog".into()];
+        m.functions.get_mut("workgraph").unwrap().schemas = vec!["authz".into()];
+        m.steps = vec![
+            Step {
+                phase: StepPhase::Migrate,
+                function: "authz".into(),
+                argv: vec!["migrate".into(), "authz".into()],
+                env: BTreeMap::new(),
+                schemas: vec!["authz".into()],
+            },
+            Step {
+                phase: StepPhase::Migrate,
+                function: "unitycatalog".into(),
+                argv: vec!["migrate".into(), "unitycatalog".into()],
+                env: BTreeMap::new(),
+                schemas: vec!["unitycatalog".into()],
+            },
+        ];
+        m
+    }
+
+    #[test]
+    fn a_function_reading_another_s_schema_must_require_it() {
+        let m = shared_schema();
+        let err = refused(&m);
+        assert!(
+            err.contains(
+                "function 'workgraph' reads schema 'authz', which a migrate step of 'authz' \
+                 migrates, but doesn't require 'authz'"
+            ) && err.contains(r#"(add "authz" to its `requires`)"#),
+            "{err}"
+        );
+
+        let mut ok = m.clone();
+        ok.functions.get_mut("workgraph").unwrap().requires = vec!["authz".into()];
+        let text = json(&ok);
+        assert!(text.contains(r#""schemas":["authz"]"#), "{text}");
+        assert_eq!(DistributionManifest::from_json(&text).unwrap(), ok);
+
+        // Through another function is enough: it ships the owner too.
+        let mut through = m.clone();
+        through.functions.get_mut("workgraph").unwrap().requires = vec!["unitycatalog".into()];
+        assert!(DistributionManifest::from_json(&json(&through)).is_ok());
+        assert_eq!(
+            through.requires_closure("workgraph"),
+            BTreeSet::from(["authz", "unitycatalog"])
+        );
+
+        // A schema no step migrates is no one's to require.
+        let mut unowned = ok.clone();
+        unowned.functions.get_mut("workgraph").unwrap().schemas = vec!["scratch".into()];
+        unowned
+            .functions
+            .get_mut("workgraph")
+            .unwrap()
+            .requires
+            .clear();
+        assert!(DistributionManifest::from_json(&json(&unowned)).is_ok());
+    }
+
+    #[test]
+    fn a_schema_has_one_owner_and_a_name() {
+        let mut m = shared_schema();
+        m.functions.get_mut("workgraph").unwrap().requires = vec!["authz".into()];
+        let mut two = m.clone();
+        two.steps[1].schemas.push("authz".into());
+        assert!(
+            refused(&two).contains("migrated by steps of both 'authz' and 'unitycatalog'"),
+            "{}",
+            refused(&two)
+        );
+        // Two steps of the same function may share one.
+        let mut same = m.clone();
+        same.steps.push(Step {
+            phase: StepPhase::PostApply,
+            ..m.steps[0].clone()
+        });
+        assert!(DistributionManifest::from_json(&json(&same)).is_ok());
+
+        let mut bad = m.clone();
+        bad.steps[0].schemas = vec!["Authz".into()];
+        assert!(refused(&bad).contains("migrates schema 'Authz', which is not a schema name"));
+        let mut bad = m;
+        bad.functions.get_mut("workgraph").unwrap().schemas = vec!["1x".into()];
+        assert!(refused(&bad).contains("reads schema '1x', which is not a schema name"));
     }
 
     #[test]

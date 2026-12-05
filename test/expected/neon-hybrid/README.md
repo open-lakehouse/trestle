@@ -78,12 +78,13 @@ The environment's Neon Functions (`headwaters`, `authz`, `unitycatalog`) come fr
 luminescent-lakehouse v0.0.8, deployed from the repository in [`neon/`](neon/):
 `deploy.toml` pins the release, `neon.ts` applies it, and
 `.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
-workflow deploys `main` on every push, and any branch by hand; it needs the `NEON_API_KEY`
-secret and the `NEON_PROJECT_ID` variable), or deploy from here with trestle:
-`trestle deploy <branch>` in `neon/`, which the script runs for `NEON_BRANCH`
-(default `main`). It creates the branch when missing, enables Neon Auth, creates the
-functions' databases and runs the release's migrate steps, applies `neon.ts`, configures
-Neon Auth and checks each function's health. A branch created later from a deployed one gets its functions.
+workflow deploys the Neon project's default branch on every push to `main`, and any branch
+by hand; it needs the `NEON_API_KEY` secret and the `NEON_PROJECT_ID` variable), or deploy
+from here with trestle: `trestle deploy <branch>` in `neon/`, which the script runs for
+`NEON_BRANCH` (default `@default`, the project's default branch, whatever Neon named it).
+It creates the branch when missing, enables Neon Auth, creates the functions' databases and
+runs the release's migrate steps, applies `neon.ts`, configures Neon Auth and checks each
+function's health. A branch created later from a deployed one gets its functions.
 
 The functions' secrets are set once per branch, never written by trestle:
 `trestle secrets check <branch>` lists the missing ones with the command that sets each.

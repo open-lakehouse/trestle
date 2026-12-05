@@ -138,6 +138,25 @@ the schema. They didn't, because no schema-1 reader deployed functions or set
 up sign-in from the manifest before them. A reader that ignores them misleads
 nobody, and readers pinned to an older trestle keep parsing newer releases.
 
+Three more came out of validating the rendered deploy repository (#364):
+
+- `functions.<slug>.optionalSecrets`: the secrets among its `secrets` that it
+  runs without, each with what needs it (`{"NEON_API_KEY": "credential
+  vending"}`). `trestle secrets check` and the deploy note a missing one and
+  don't fail, and a rendered environment's README names it. The release owns
+  this because only the release knows its feature switches (unitycatalog's
+  vending is a key of its own config YAML), so a renderer couldn't derive it,
+  and a deploy repository written by `trestle init` would otherwise have to
+  copy it. `deploy.toml`'s `[function.<slug>] optional_secrets` stays, for a
+  deployer that does without a secret the release requires.
+- `steps[].schemas`: the database schemas a step migrates. Its function owns
+  them, and no other function's step may list one.
+- `functions.<slug>.schemas`: the schemas a function reads, its own included.
+
+A reader that ignores `optionalSecrets` treats those secrets as required, which
+is stricter but not wrong. One that ignores `schemas` skips a check, not a
+deploy step. So all three stay within schema 1.
+
 A step runs only when its own function is deployed. A function that needs what
 another function's step does `requires` that function, so the step runs as the
 other function's own, and its migrations have one owner. The `authz` schema is
@@ -145,6 +164,16 @@ the case in point: workgraph reads its API keys and groups, so workgraph
 requires `authz`. That schema is the deployment's machine identity and
 authorization data, owned by the policy provider (the PDP, which migrates it)
 and written only by the admin CLI.
+
+Being a documented rule wasn't enough: luminescent-lakehouse v0.0.8's
+workgraph reads `authz` without requiring it. So when a release lists the
+`schemas`, parsing the manifest checks the rule. A function reading a schema
+that another function's step migrates must require that function, directly or
+through another. Otherwise trestle refuses the manifest and names the
+`requires` to add. `deploy.toml`'s `functions` list already pulls in every
+function a listed one requires, so a manifest that passes can't give a deploy
+set that skips a migration, and the engine needs no check of its own. A
+release that lists no schemas isn't checked and relies on the rule alone.
 
 The deploy config is trestle's `deploy.toml` (`DeployConfig`, in the
 `deploy_config` module), with `luminescent.toml` schema 1's keys except
