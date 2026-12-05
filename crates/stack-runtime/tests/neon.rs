@@ -608,6 +608,27 @@ async fn create_database_waits_for_the_new_database() {
 }
 
 #[tokio::test]
+async fn the_fake_s_default_branch_can_be_named() {
+    for name in ["main", "production"] {
+        let neon = FakeNeon::with_default_branch("p", name);
+        let branches = neon.branches("p").await.unwrap();
+        assert_eq!(branches.len(), 1);
+        assert!(branches[0].default && branches[0].name == name && branches[0].is(name));
+        assert_eq!(branches[0].id, format!("br-{name}"));
+        // A branch created without a parent comes from it.
+        let child = create_owned_branch(&neon, "p", "dev", None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(&*format!("br-{name}")));
+        assert!(!child.default);
+    }
+    assert_eq!(
+        FakeNeon::new("p").branches("p").await.unwrap()[0].name,
+        "main"
+    );
+}
+
+#[tokio::test]
 async fn the_fake_deploys_and_keeps_neon_auth_per_branch() {
     let neon = FakeNeon::new("p");
     let dir = PathBuf::from("/repo");
