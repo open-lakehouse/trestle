@@ -1,10 +1,36 @@
 //! `[[branches]]`: which rule a branch falls under, and what that rule means to neon.ts (its
 //! `branch` hook) and to a deploy (how a missing branch is created, whether it is protected).
+//! And [`resolve`]: `@default` as a branch to deploy, the project's default branch by the name
+//! Neon gave it.
 
+use anyhow::Context;
+use olai_stack_runtime::neon::NeonControl;
 use olai_stack_topology::DeployConfig;
 use olai_stack_topology::deploy_check::parse_duration;
 use olai_stack_topology::deploy_config::{BranchRule, DEFAULT_BRANCH_MATCH};
 use serde_json::{Map, Value, json};
+
+/// The branch `arg` names in `project`: `@default` ([`DEFAULT_BRANCH_MATCH`]) is the project's
+/// default branch, whatever Neon named it (`main`, `production`); any other name is itself.
+/// Another `@` name is refused: Neon branch names don't start with one, and it is a typo of
+/// `@default`.
+pub async fn resolve(neon: &dyn NeonControl, project: &str, arg: &str) -> anyhow::Result<String> {
+    if arg == DEFAULT_BRANCH_MATCH {
+        return neon
+            .branches(project)
+            .await?
+            .into_iter()
+            .find(|b| b.default)
+            .map(|b| b.name)
+            .with_context(|| format!("project {project} has no default branch"));
+    }
+    anyhow::ensure!(
+        !arg.starts_with('@'),
+        "no branch '{arg}': the only `@` name is `{DEFAULT_BRANCH_MATCH}`, the project's default \
+         branch"
+    );
+    Ok(arg.to_owned())
+}
 
 /// The first rule matching the branch `name` (`is_default`: the project's default branch).
 pub fn rule_for<'c>(

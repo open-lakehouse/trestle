@@ -1,5 +1,7 @@
 //! The deployed functions' secrets (the manifest's per-function `secrets`) a branch is
-//! missing, each with the command that sets it. Secrets are set once per branch, never in
+//! missing, each with the command that sets it. A secret the release marks optional
+//! (`optionalSecrets`, with what needs it) or deploy.toml lists in `optional_secrets` is noted,
+//! not counted as missing. Secrets are set once per branch, never in
 //! neon.ts: `neon deploy` only writes the env neon.ts declares, and child branches inherit
 //! their parent's.
 
@@ -17,8 +19,10 @@ pub struct Missing {
     pub function: String,
     /// The secret's name.
     pub secret: String,
-    /// deploy.toml lists it in `optional_secrets`.
+    /// The release marks it optional, or deploy.toml lists it in `optional_secrets`.
     pub optional: bool,
+    /// What needs it, when the release marks it optional.
+    pub why: Option<String>,
     /// The function isn't deployed on the branch at all.
     pub undeployed: bool,
 }
@@ -38,6 +42,7 @@ pub async fn check(
             continue;
         }
         let optional = config.settings(slug).optional_secrets;
+        let released = &manifest.functions[slug].optional_secrets;
         let have = neon.function_env(project, branch, slug).await?;
         for secret in secrets {
             if have.as_ref().is_some_and(|h| h.contains(secret)) {
@@ -46,7 +51,8 @@ pub async fn check(
             missing.push(Missing {
                 function: slug.to_owned(),
                 secret: secret.clone(),
-                optional: optional.contains(secret),
+                optional: optional.contains(secret) || released.contains_key(secret),
+                why: released.get(secret).cloned(),
                 undeployed: have.is_none(),
             });
         }
@@ -89,22 +95,30 @@ pub fn report(
 ) -> bool {
     let required = missing.iter().filter(|m| !m.optional).count();
     for m in missing {
-        let what = if m.optional { "optional" } else { "missing" };
         let note = if m.undeployed {
             " (the function isn't deployed yet)"
         } else {
             ""
         };
-        log(&format!(
-            "  {what}: {} needs {}{note}",
-            m.function, m.secret
-        ));
-        if !m.optional {
-            log(&format!(
-                "    {}",
-                set_command(m, project, branch, &source(&m.function))
-            ));
+        match (m.optional, &m.why) {
+            (false, _) => log(&format!(
+                "  missing: {} needs {}{note}",
+                m.function, m.secret
+            )),
+            (true, Some(why)) => log(&format!(
+                "  optional: {} can use {} (only {why} needs it){note}",
+                m.function, m.secret
+            )),
+            (true, None) => log(&format!(
+                "  optional: {} can use {} (deploy.toml's `optional_secrets`){note}",
+                m.function, m.secret
+            )),
         }
+        // An optional one gets its command too: setting it is how the feature is turned on.
+        log(&format!(
+            "    {}",
+            set_command(m, project, branch, &source(&m.function))
+        ));
     }
     if required == 0 {
         log(&format!("→ secrets on {branch}: none missing"));

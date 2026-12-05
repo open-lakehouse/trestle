@@ -14,8 +14,9 @@
 //!    Every deployed function must say how it authenticates its callers ([`check_callers`]):
 //!    a Neon Function's URL is reachable from the internet;
 //! 2. the branch, created when missing (from `--parent` or its rule's `parent`, with its
-//!    `ttl`), owned by trestle's annotation. `--allow-protected` is for the project's default
-//!    branch only;
+//!    `ttl`), owned by trestle's annotation. `@default` names the project's default branch,
+//!    whatever Neon named it ([`branch::resolve`]). `--allow-protected` is for the project's
+//!    default branch only;
 //! 3. Neon Auth, enabled when the branch has none yet, so it exists for the steps that grant
 //!    its users (neon.ts's `auth: true` would only enable it at step 6);
 //! 4. the databases the deployed functions keep their state in, created when missing;
@@ -233,8 +234,8 @@ pub fn check_callers(config: &DeployConfig, manifest: &DistributionManifest) -> 
     Ok(())
 }
 
-/// Deploy `config`'s release to the branch `name` of `project`, from the deploy repository at
-/// `root` (see the [module docs](self)).
+/// Deploy `config`'s release to the branch `name` of `project` (`@default`: the project's
+/// default branch), from the deploy repository at `root` (see the [module docs](self)).
 pub async fn deploy(
     deps: &Deps<'_>,
     root: &Path,
@@ -254,6 +255,12 @@ pub async fn deploy(
             root.display()
         );
     }
+
+    let resolved = branch::resolve(deps.neon, project, name).await?;
+    if resolved != name {
+        log(&format!("→ {name} is {resolved}"));
+    }
+    let name = resolved.as_str();
 
     log(&format!(
         "→ fetching release v{} from {}",
