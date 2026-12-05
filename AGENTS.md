@@ -37,7 +37,8 @@ Multi-crate Rust workspace (edition and MSRV in the workspace `Cargo.toml`):
   (workspaces, environments, immutable revisions, instances, host-wide slot
   leases) under `TRESTLE_HOME`, behind `trestle ws` / `env create` / `var`
 - `crates/stack-host/` (`olai-stack-host`): the environment host core, the one
-  `Host` a front end holds, and the deploy engine behind `trestle deploy`; see
+  `Host` a front end holds, the deploy engine behind `trestle deploy`, the toolchain
+  doctor, and Databricks profiles and their token endpoint; see
   [`docs/environment-host.md`](docs/environment-host.md)
 - `crates/secret-server/` (`olai-secret-server`): SDS server that hands generic
   secrets to Envoy over per-consumer Unix sockets, and the key service that wraps
