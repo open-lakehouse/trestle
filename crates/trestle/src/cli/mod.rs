@@ -9,6 +9,7 @@ pub mod env_store;
 pub mod generate;
 pub mod key;
 pub mod list;
+pub mod models;
 pub mod neon;
 pub mod new;
 mod output;

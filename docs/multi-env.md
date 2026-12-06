@@ -394,6 +394,7 @@ trestle env create demo/dev --select unity-catalog-oss,mlflow   # a draft
 trestle env set-knob demo/dev mlflow.log_level=debug
 trestle env set-release demo/dev --manifest manifest.json      # the Neon Functions' release
 trestle env commit demo/dev                                     # r1
+trestle env models demo/dev --upstream databricks --profile work # or keys, neon; commits the knob
 trestle var set demo/dev LOG_LEVEL=info
 printf %s "$TOKEN" | trestle var set demo/dev --secret TOKEN
 printf %s "$KEY" | trestle secret rotate demo/dev SEARCH_API_KEY  # an egress route's credential
@@ -411,8 +412,8 @@ trestle neon branch list|create|delete|reset demo …
 ```
 
 Every read command takes `--json` and prints `{"version": 1, "kind": …, "data":
-…}`: `ws list`, `ws show`, `env show`, `env revisions`, `var list`, `ps` and
-`health`. `env new`, `env render` and `env diagram` keep working on directories.
+…}`: `ws list`, `ws show`, `env show`, `env revisions`, `env models`, `var list`,
+`ps` and `health`. `env new`, `env render` and `env diagram` keep working on directories.
 
 ### Sharing with a team
 

@@ -1901,3 +1901,83 @@ fn every_path_plans_a_revision_with_its_release_manifest() {
             .all(|c| !c.starts_with("credentials create"))
     );
 }
+
+#[test]
+fn the_models_choice_sets_the_upstream_knob_and_commits_it_alone() {
+    let home = Home::new();
+    home.ok(&["ws", "create", "demo"]);
+    home.ok(&["env", "create", "demo/dev"]);
+    home.ok(&["env", "add-module", "demo/dev", "mlflow"]);
+    home.ok(&["env", "commit", "demo/dev"]);
+    let models = |args: &[&str]| {
+        let mut all = vec!["env", "models", "demo/dev", "--no-check", "--json"];
+        all.extend_from_slice(args);
+        home.json(&all, "models")
+    };
+
+    let shown = models(&[]);
+    assert_eq!(shown["environment"], "demo/dev");
+    assert_eq!(shown["models"]["choice"]["kind"], "keys");
+    assert_eq!(shown["models"]["chosen"], false);
+    assert_eq!(shown["models"]["wantsModels"], true);
+    assert_eq!(shown["check"], Value::Null);
+
+    // Keys, chosen: the knob is all the draft changes, so it commits as r2.
+    let keys = models(&["--upstream", "keys"]);
+    assert_eq!(keys["applied"]["committed"], 2, "{keys}");
+    assert_eq!(keys["models"]["applied"]["module"], "mlflow");
+    assert_eq!(keys["models"]["applied"]["value"], "keys");
+    assert_eq!(keys["models"]["chosen"], true);
+
+    // The Neon AI Gateway is a branch's: refused without a project or a branch.
+    let err = home.fails(&[
+        "env",
+        "models",
+        "demo/dev",
+        "--upstream",
+        "neon",
+        "--no-check",
+    ]);
+    assert!(
+        err.contains("pick a Neon branch") && err.contains("ws set-neon demo"),
+        "{err}"
+    );
+    home.ok(&["ws", "set-neon", "demo", "--project", "proj"]);
+    let neon = models(&["--upstream", "neon"]);
+    assert_eq!(neon["applied"]["committed"], 3, "{neon}");
+    assert_eq!(neon["models"]["choice"]["kind"], "neonAiGateway");
+    let head: Value = home.json(&["env", "show", "demo/dev@head", "--json"], "environment");
+    assert!(head.to_string().contains(r#""upstream":"neon""#), "{head}");
+    let revisions = home.json(&["env", "revisions", "demo/dev", "--json"], "revisions");
+    assert!(
+        revisions.to_string().contains("Models: Neon AI Gateway"),
+        "{revisions}"
+    );
+
+    // A draft with other changes keeps the knob for the next commit.
+    home.ok(&["env", "add-module", "demo/dev", "jaeger"]);
+    let pending = models(&["--upstream", "keys"]);
+    assert_eq!(pending["applied"]["committed"], Value::Null);
+    assert_eq!(pending["applied"]["needsCommit"], true);
+    let out = home.ok(&[
+        "env",
+        "models",
+        "demo/dev",
+        "--upstream",
+        "keys",
+        "--no-check",
+    ]);
+    assert!(out.contains("trestle env commit demo/dev"), "{out}");
+    assert!(out.contains("head: mlflow.upstream = neon"), "{out}");
+
+    // Without `--no-check` it says whether the keys are there.
+    let out = home.ok(&["env", "models", "demo/dev"]);
+    assert!(
+        out.contains("models from provider keys") && out.contains("check:"),
+        "{out}"
+    );
+
+    // A profile needs `--profile`.
+    let err = home.fails(&["env", "models", "demo/dev", "--upstream", "databricks"]);
+    assert!(err.contains("--profile"), "{err}");
+}

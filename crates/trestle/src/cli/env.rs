@@ -67,6 +67,9 @@ pub enum EnvCommand {
     SetRelease(super::env_store::SetReleaseArgs),
     /// Commit the draft as the environment's next revision.
     Commit(super::env_store::CommitArgs),
+    /// Show or choose where the environment's models come from: provider keys, a Databricks
+    /// CLI profile, or the Neon AI Gateway of its branch (`--upstream`).
+    Models(super::models::ModelsArgs),
     /// List the environment's revisions.
     Revisions(super::env_store::RevisionsArgs),
     /// Diff two revisions, or a revision and the draft (head → draft by default).
@@ -269,6 +272,7 @@ pub fn run(cmd: EnvCommand) -> Result<()> {
         EnvCommand::SetKnob(args) => super::env_store::run_set_knob(args),
         EnvCommand::SetRelease(args) => super::env_store::run_set_release(args),
         EnvCommand::Commit(args) => super::env_store::run_commit(args),
+        EnvCommand::Models(args) => super::models::run_models(args),
         EnvCommand::Revisions(args) => super::env_store::run_revisions(args),
         EnvCommand::Diff(args) => super::env_store::run_diff(args),
         EnvCommand::Export(args) => super::env_store::run_export(args),
