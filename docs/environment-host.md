@@ -256,6 +256,10 @@ a pin bump. Three things keep that cheap:
    service UIs and their bindings stay with the service directory's slice.
    `trestle up`, `down`, `ps`, `logs` and `health` run on it, so the CLI and a desktop
    app run one runner, mint the same secrets and make keyrings by the same rule.
+   Models are in too: `models` (the upstream choice of keys, a Databricks profile or the
+   branch's Neon AI Gateway, as two literal variables and the `upstream` knob of `mlflow`
+   or `omnigent`; whether each upstream can serve; how an agent reaches a running
+   instance's MLflow AI Gateway).
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.

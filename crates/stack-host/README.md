@@ -16,8 +16,8 @@ It is built from three crates:
 The crate has no UI, Tauri or product dependency. Its parts move in one at a time, as
 [`docs/environment-host.md`](https://github.com/open-lakehouse/trestle/blob/main/docs/environment-host.md)
 lays out: the deploy engine behind `trestle deploy` first, then the doctor and the
-Databricks binding, then the Neon binding, then the instance runner, and next models and
-the service directory.
+Databricks binding, then the Neon binding, then the instance runner, then the Models
+choice, and next the service directory.
 
 ## The deploy engine
 
@@ -64,12 +64,24 @@ and `missing_secrets`. Two seams keep products out: `ModuleKeys` names modules a
 front end's views do (`Host::with_keys`), and a `StartCheck` refuses a revision a front
 end won't run (`Host::with_start_check`).
 
+## Models
+
+`models` is where an environment's models come from: provider keys, a Databricks CLI
+profile (two literal variables, its tokens from the token endpoint), or the Neon AI Gateway
+of its branch (from the branch binding at start). The choice is those variables plus an
+`upstream` knob on `mlflow`, else on `omnigent`. `Host::set_models` commits the draft when
+that knob is all it changes from the head. `models::info`, `models::set` and
+`models::neon_seeded_models` need only a `Store`. `Host::check_models` says whether an
+upstream can serve now: the keys something sets, the profile minting a token, or the branch
+gateway's problem or models (`Host::models_neon_gateway`). `Host::connect_agent` says how an
+agent on the laptop reaches a running instance's MLflow AI Gateway.
+
 ## Features
 
 | Feature | Adds |
 |---|---|
 | `token-endpoint` | `token_endpoint` (an axum listener) and `Host::token_endpoints` |
-| `specta` | `specta::Type` on the doctor's, the profiles' and the runner's types (Rust 1.93+) |
+| `specta` | `specta::Type` on the doctor's, the profiles', the runner's and the Models types (Rust 1.93+) |
 | `testing` | `testing::FakeCli`, a fake Databricks CLI, and `testing::MemorySecrets` / `MemoryProvider`, a keychain in memory |
 
 ## Neon

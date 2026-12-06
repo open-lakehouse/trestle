@@ -803,26 +803,8 @@ impl Host {
         let Some(head) = env.head else {
             return Ok(SecretNeeds::default());
         };
-        let workspace = self.store.workspace_by_id(&env.workspace)?;
-        let revision = self.store.revision(&env.id, head)?;
         let (plan, _) = self.revision_plan(env_id, head)?;
-        // This machine's own vars count, and so do an instance's overrides: a start of the
-        // head reuses its instance.
-        let local = self.store.local_vars(&env.id)?;
-        let overrides: Vec<olai_stack_state::VarSet> = self
-            .store
-            .instances_of(&env.id)?
-            .into_iter()
-            .filter(|i| i.revision == head)
-            .map(|i| i.overrides)
-            .collect();
-        let set = |name: &str| {
-            [&workspace.vars, &env.vars, revision.vars(), &local]
-                .into_iter()
-                .chain(&overrides)
-                .any(|vars| vars.get(name).is_some())
-                || std::env::var_os(name).is_some_and(|v| !v.is_empty())
-        };
+        let set = self.setter(&env)?;
         let keyrings: Vec<String> = secrets::sealing_keys(&plan)
             .into_iter()
             .map(|k| k.var)
@@ -847,6 +829,39 @@ impl Host {
             }
         }
         Ok(needs)
+    }
+
+    /// Whether something sets the variable a start of the environment's head would read: the
+    /// workspace, the environment, the head revision, this machine's local vars, the head's
+    /// instance's overrides, or this process's environment.
+    pub(crate) fn is_set(&self, env_id: &str, name: &str) -> Result<bool> {
+        let env = self.store.environment(&env_id_of(env_id))?;
+        Ok(self.setter(&env)?(name))
+    }
+
+    /// [`is_set`](Self::is_set) for `env`, its sets read once.
+    fn setter(&self, env: &olai_stack_state::Environment) -> Result<impl Fn(&str) -> bool + use<>> {
+        let workspace = self.store.workspace_by_id(&env.workspace)?;
+        let mut sets = vec![
+            workspace.vars,
+            env.vars.clone(),
+            self.store.local_vars(&env.id)?,
+        ];
+        if let Some(head) = env.head {
+            sets.push(self.store.revision(&env.id, head)?.vars().clone());
+            // A start of the head reuses its instance.
+            sets.extend(
+                self.store
+                    .instances_of(&env.id)?
+                    .into_iter()
+                    .filter(|i| i.revision == head)
+                    .map(|i| i.overrides),
+            );
+        }
+        Ok(move |name: &str| {
+            sets.iter().any(|vars| vars.get(name).is_some())
+                || std::env::var_os(name).is_some_and(|v| !v.is_empty())
+        })
     }
 
     /// The keys the views address the services of revision `revision` of `env` by. Without
