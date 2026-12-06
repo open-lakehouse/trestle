@@ -1,0 +1,19 @@
+# Set per module by the umbrella chart trestle renders (see `_helpers.tpl`).
+# The trestle module this instance runs, for the `trestle.dev/module` label.
+module: ""
+services: {}
+jobs: {}
+serviceAliases: {}
+global:
+  trestle:
+    # The Secret every sensitive value is read from, created before the chart is installed.
+    launchSecret: trestle-launch-env
+    waitImage: busybox:stable
+    # Each in-cluster service's port, for the init containers that wait for it.
+    ports: {}
+    # Each module env file (`<module>/<path>`): its variables, and the launch Secret's key for each.
+    envFiles: {}
+    # Each config file: the ConfigMap holding it.
+    configs: {}
+    # Each sensitive file: the launch Secret's key holding it.
+    secretFiles: {}

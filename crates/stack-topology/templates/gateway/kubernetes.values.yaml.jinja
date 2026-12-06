@@ -1,0 +1,51 @@
+# The Envoy gateway, on trestle's workload chart. Its bootstrap is the plan's, held in a
+# ConfigMap; inside the cluster it is the Service `envoy`, and the README's port-forward
+# reaches its listeners from the host.
+envoy:
+  module: envoy
+  services:
+    envoy:
+      image: {{ knobs.image | tojson }}
+      args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+{%- if stack.gateway_oidc %}
+      # Its OpenID Connect client's secret and its session cookies' key, by name (envoy.yaml
+      # reads them from the environment).
+      passEnv: [{{ stack.gateway_oidc.client_secret_var | tojson }}, {{ stack.gateway_oidc.hmac_secret_var | tojson }}]
+{%- endif %}
+      ports:
+{%- for p in published_ports %}
+        - { name: {{ ("listener-" ~ p.container) | tojson }}, port: {{ p.container }} }
+{%- endfor %}
+{%- if admin_port and admin_port not in published_ports | map(attribute="container") | list %}
+        - { name: admin, port: {{ admin_port }} }
+{%- endif %}
+{%- if dependencies %}
+      waitFor: [{% for dep in dependencies %}{{ dep.service | tojson }}{% if not loop.last %}, {% endif %}{% endfor %}]
+{%- endif %}
+{%- if admin_port %}
+      # Envoy's admin `/ready` answers 200 once every listener and cluster has initialized.
+      probe:
+        httpGet: { path: /ready, port: {{ admin_port }} }
+        periodSeconds: 5
+        failureThreshold: 30
+{%- endif %}
+      files:
+        - { path: envoy/envoy.yaml, mountPath: /etc/envoy/envoy.yaml }
+{%- if tls %}
+      # The CA and the gateway's certificate for its TLS hostnames, minted when the pod starts.
+      init:
+        - name: {{ tls.mint_service | tojson }}
+          image: {{ knobs.certs_image | tojson }}
+          command: ["bash", "/certs.sh"]
+          env:
+            CERT_DIR: {{ tls.trust.mount_path | tojson }}
+            CERT_HOSTS: {{ tls.cert_hosts | join(" ") | tojson }}
+          files:
+            - { path: envoy/certs.sh, mountPath: /certs.sh }
+          volumeMounts:
+            - { name: certs, mountPath: {{ tls.trust.mount_path | tojson }} }
+      volumeMounts:
+        - { name: certs, mountPath: {{ tls.trust.mount_path | tojson }}, readOnly: true }
+      volumes:
+        - { name: certs, emptyDir: {} }
+{%- endif %}

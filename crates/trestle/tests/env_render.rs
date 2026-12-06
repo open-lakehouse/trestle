@@ -81,7 +81,11 @@ fn collect_files(root: &Path) -> BTreeSet<String> {
 
 /// Sensitive runtime files are generated and tested in temporary output, never committed.
 fn is_sensitive_path(path: &str) -> bool {
-    path == ".env" || path == "secrets.env" || path.contains("/.env/") || path.contains("/secrets/")
+    path == ".env"
+        || path == "secrets.env"
+        || path == olai_stack_topology::render::kubernetes::LAUNCH_ENV_PATH
+        || path.contains("/.env/")
+        || path.contains("/secrets/")
 }
 
 /// Byte-compare every non-sensitive file under `got` against `want`.
@@ -266,10 +270,16 @@ fn scenario_renders_match_golden_fixtures() {
         );
         assert_tree_matches(dir.path(), &golden, &name);
 
-        // Every rendered compose.yaml must be valid YAML.
-        let compose = fs::read_to_string(dir.path().join("compose.yaml")).unwrap();
-        let _: serde_yaml::Value =
-            serde_yaml::from_str(&compose).expect("compose.yaml should be valid YAML");
+        // Every rendered head file (a compose.yaml, or a Kubernetes chart's values) must be
+        // valid YAML.
+        let head = ["compose.yaml", "kubernetes/values.yaml"]
+            .iter()
+            .map(|p| dir.path().join(p))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("{name} renders neither compose.yaml nor a chart"));
+        let text = fs::read_to_string(&head).unwrap();
+        let _: serde_yaml::Value = serde_yaml::from_str(&text)
+            .unwrap_or_else(|e| panic!("{head:?} should be valid YAML: {e}"));
     }
 }
 

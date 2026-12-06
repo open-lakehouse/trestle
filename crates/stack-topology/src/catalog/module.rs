@@ -1083,6 +1083,9 @@ pub struct OutsideService {
 /// its rendered compose can't disagree.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct StackFacts {
+    /// The deploy target the stack is planned for (see [`PlanCtx::target`](crate::PlanCtx)):
+    /// a module whose wiring differs by target branches on it (`stack.target`).
+    pub target: TargetId,
     /// Whether the gateway authenticates the requests it fronts (its forward-auth knob is on
     /// and an auth provider is wired).
     pub gateway_auth: bool,

@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:073b9e7bc10f782a7e97364957d73035ff3f94f5405cc719160b0dea2f9e73d8"
+    "digest": "sha256:ca6fd01ce90d03b5996bc7c6cb4909f9ee77d3106131948c05c0b22ef88824aa"
   },
   "modules": [
     {
@@ -1425,6 +1425,10 @@
     {
       "id": "compose",
       "display_name": "Docker Compose"
+    },
+    {
+      "id": "kubernetes",
+      "display_name": "Kubernetes (Helm)"
     }
   ],
   "local_credentials": [

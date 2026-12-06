@@ -1,0 +1,7 @@
+apiVersion: v2
+name: workload
+description: >-
+  trestle's generic workload chart: the umbrella chart of an environment aliases it once per
+  module that no upstream chart runs.
+type: application
+version: 0.1.0

@@ -98,28 +98,8 @@ pub fn render_modules(
     // The module each alias was first seen on, so a second module reusing an alias is rejected
     // rather than silently shadowing.
     let mut alias_owner: BTreeMap<String, ModuleId> = BTreeMap::new();
-    // A hosted provider runs outside the stack, and a module that runs nothing has nothing to
-    // render either.
-    for module in plan
-        .graph
-        .nodes
-        .iter()
-        .filter(|m| m.hosted().is_none() && !m.runs_nothing())
-    {
-        let id = module.id();
-        let render_ctx = plan.bindings[id].render_ctx(&plan.injected[id]);
-        let spec = module.render_for(&TargetId::compose()).ok_or_else(|| {
-            RenderError::UnsupportedOnTarget {
-                module: id.clone(),
-                target: TargetId::compose(),
-            }
-        })?;
-        let mut out = spec
-            .render(&render_ctx)
-            .map_err(|source| RenderError::Template {
-                module: id.clone(),
-                source,
-            })?;
+    for (id, mut out) in render_each(plan, &TargetId::compose())? {
+        let id = &id;
         // Root each emitted file under the module's own directory (`modules/<id>/<path>`),
         // unless the module marked it `at_root` (operator-facing files live beside
         // `compose.yaml`). The rewritten path is the single source of truth the consumer
@@ -128,8 +108,6 @@ pub fn render_modules(
             if !f.at_root {
                 f.path = format!("modules/{}/{}", id.as_str(), f.path);
             }
-            // A file a hosted resource's secret was resolved into holds a credential.
-            f.sensitive |= plan.secret_values.appear_in(&f.contents);
             if f.alias.is_some() && f.secret_alias.is_some() {
                 return Err(RenderError::ConfigAndSecret {
                     module: id.clone(),
@@ -174,6 +152,43 @@ pub fn render_modules(
         secrets,
     };
     Ok((renders, head))
+}
+
+/// Render every module of `plan` that `target` runs, in dependency order, from its
+/// [`RenderSpec`](crate::RenderSpec) for `target`: each file's path stays module-relative, and a
+/// file a hosted resource's secret was resolved into is marked sensitive. Hosted providers and
+/// modules that run nothing render nothing.
+pub(crate) fn render_each(
+    plan: &Plan,
+    target: &TargetId,
+) -> Result<Vec<(ModuleId, RenderOutput)>, RenderError> {
+    let mut renders = Vec::with_capacity(plan.graph.nodes.len());
+    for module in plan
+        .graph
+        .nodes
+        .iter()
+        .filter(|m| m.hosted().is_none() && !m.runs_nothing())
+    {
+        let id = module.id();
+        let render_ctx = plan.bindings[id].render_ctx(&plan.injected[id]);
+        let spec = module
+            .render_for(target)
+            .ok_or_else(|| RenderError::UnsupportedOnTarget {
+                module: id.clone(),
+                target: target.clone(),
+            })?;
+        let mut out = spec
+            .render(&render_ctx)
+            .map_err(|source| RenderError::Template {
+                module: id.clone(),
+                source,
+            })?;
+        for f in &mut out.files {
+            f.sensitive |= plan.secret_values.appear_in(&f.contents);
+        }
+        renders.push((id.clone(), out));
+    }
+    Ok(renders)
 }
 
 /// Give each egress-route consumer the URLs of the routes it may call (`EGRESS_<ROUTE>_URL`),
@@ -597,6 +612,24 @@ pub fn materialize(plan: &Plan) -> Result<MaterializedOutput, RenderError> {
         }
     }
 
+    files.extend(site_files(plan, &deploy));
+    if plan.local_secrets == LocalSecrets::Inline {
+        for file in &mut files {
+            file.sensitive = false;
+        }
+    }
+
+    Ok(MaterializedOutput { files, deploy })
+}
+
+/// The files every target writes beside its own: the Python client workspace, the Neon
+/// Functions' deploy repository, the Databricks Apps' asset bundle, and the deployment steps'
+/// scripts.
+pub(crate) fn site_files(
+    plan: &Plan,
+    deploy: &[crate::render::deploy::DeployStep],
+) -> Vec<OutputFile> {
+    let mut files = Vec::new();
     // The Python client workspace, when selected, sits beside the client environments.
     files.extend(crate::render::python_client::python_client_files(plan));
 
@@ -624,19 +657,13 @@ pub fn materialize(plan: &Plan) -> Result<MaterializedOutput, RenderError> {
             .map(|script| OutputFile::plain(&script.path, &script.contents)),
     );
 
-    if plan.local_secrets == LocalSecrets::Inline {
-        for file in &mut files {
-            file.sensitive = false;
-        }
-    }
-
-    Ok(MaterializedOutput { files, deploy })
+    files
 }
 
 /// Whether the plan runs the gateway module, even only for its in-network TLS listener (unlike
 /// [`Plan::has_gateway`]). Detected by the `gateway` role on a resolved service, not a
 /// module-id string, so a differently-named gateway module is still covered.
-fn runs_gateway(plan: &Plan) -> bool {
+pub(crate) fn runs_gateway(plan: &Plan) -> bool {
     plan.services
         .values()
         .flatten()

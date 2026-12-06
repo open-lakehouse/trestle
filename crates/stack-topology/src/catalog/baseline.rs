@@ -571,6 +571,19 @@ fn template_with_files(text: &str, files: Vec<RenderFile>) -> RenderSpec {
     }
 }
 
+/// A module's renderings for both built-in targets: `compose`, and a Kubernetes values
+/// fragment mounting the same files (see [`render::kubernetes`](crate::render::kubernetes)).
+fn with_kubernetes(compose: RenderSpec, kubernetes: &str) -> BTreeMap<TargetId, RenderSpec> {
+    let kube = RenderSpec {
+        fragment: kubernetes.to_string(),
+        files: compose.files.clone(),
+    };
+    BTreeMap::from([
+        (TargetId::compose(), compose),
+        (TargetId::kubernetes(), kube),
+    ])
+}
+
 /// A generated credential-bearing file loaded through Compose `env_file`.
 fn sensitive_file(path: &str, contents: &str) -> RenderFile {
     RenderFile {
@@ -733,15 +746,17 @@ fn envoy() -> Arc<dyn Module> {
         ],
         // The certificate script renders only when the gateway emulates public hostnames
         // (`tls` is set); otherwise it is empty and dropped.
-        renders: template_with_files(
-            include_str!("../../templates/gateway/compose.yaml.jinja"),
-            vec![config_file(
-                "certs.sh",
-                "gateway_certs_script",
-                include_str!("../../templates/gateway/certs.sh.jinja"),
-            )],
-        )
-        .for_compose(),
+        renders: with_kubernetes(
+            template_with_files(
+                include_str!("../../templates/gateway/compose.yaml.jinja"),
+                vec![config_file(
+                    "certs.sh",
+                    "gateway_certs_script",
+                    include_str!("../../templates/gateway/certs.sh.jinja"),
+                )],
+            ),
+            include_str!("../../templates/gateway/kubernetes.values.yaml.jinja"),
+        ),
     })
 }
 
@@ -1128,29 +1143,31 @@ fn postgres(credentials: &LocalCredentials) -> Arc<dyn Module> {
                 advanced: true,
             },
         ],
-        renders: template_with_files(
-            include_str!("../../templates/modules/postgres/compose.yaml.jinja"),
-            vec![
-                // Rendered from the databases the planner hands the provider via
-                // `RenderCtx.objects`; co-located under `modules/postgres/` and mounted into
-                // `/docker-entrypoint-initdb.d/` via the `postgres_init` config alias.
-                config_file(
-                    "init-databases.sh",
-                    "postgres_init",
-                    include_str!("../../templates/modules/postgres/init-databases.sh.jinja"),
-                ),
-                sensitive_file(
-                    ".env/db.env",
-                    include_str!("../../templates/modules/postgres/db.env.jinja"),
-                ),
-                secret_file(
-                    "secrets/postgres_password",
-                    "postgres_password",
-                    &format!("{password}\n"),
-                ),
-            ],
-        )
-        .for_compose(),
+        renders: with_kubernetes(
+            template_with_files(
+                include_str!("../../templates/modules/postgres/compose.yaml.jinja"),
+                vec![
+                    // Rendered from the databases the planner hands the provider via
+                    // `RenderCtx.objects`; co-located under `modules/postgres/` and mounted into
+                    // `/docker-entrypoint-initdb.d/` via the `postgres_init` config alias.
+                    config_file(
+                        "init-databases.sh",
+                        "postgres_init",
+                        include_str!("../../templates/modules/postgres/init-databases.sh.jinja"),
+                    ),
+                    sensitive_file(
+                        ".env/db.env",
+                        include_str!("../../templates/modules/postgres/db.env.jinja"),
+                    ),
+                    secret_file(
+                        "secrets/postgres_password",
+                        "postgres_password",
+                        &format!("{password}\n"),
+                    ),
+                ],
+            ),
+            include_str!("../../templates/modules/postgres/kubernetes.values.yaml.jinja"),
+        ),
     })
 }
 
@@ -1301,18 +1318,20 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
                 advanced: true,
             },
         ],
-        renders: template_with_files(
-            include_str!("../../templates/modules/rustfs/compose.yaml.jinja"),
-            vec![
-                sensitive_file(".env/rustfs.env", &rustfs_env(access_key, secret_key)),
-                config_file(
-                    "sts_shim.py",
-                    "rustfs_sts_shim",
-                    include_str!("../../templates/modules/rustfs/sts_shim.py"),
-                ),
-            ],
-        )
-        .for_compose(),
+        renders: with_kubernetes(
+            template_with_files(
+                include_str!("../../templates/modules/rustfs/compose.yaml.jinja"),
+                vec![
+                    sensitive_file(".env/rustfs.env", &rustfs_env(access_key, secret_key)),
+                    config_file(
+                        "sts_shim.py",
+                        "rustfs_sts_shim",
+                        include_str!("../../templates/modules/rustfs/sts_shim.py"),
+                    ),
+                ],
+            ),
+            include_str!("../../templates/modules/rustfs/kubernetes.values.yaml.jinja"),
+        ),
     }))
 }
 
@@ -1782,41 +1801,43 @@ fn mlflow() -> Arc<dyn Module> {
                 advanced: true,
             },
         ],
-        renders: template_with_files(
-            include_str!("../../templates/modules/mlflow/compose.yaml.jinja"),
-            vec![
-                sensitive_file(
-                    ".env/mlflow.env",
-                    include_str!("../../templates/modules/mlflow/mlflow.env.jinja"),
-                ),
-                config_file(
-                    "seed_gateway.py",
-                    "mlflow_seed_gateway",
-                    include_str!("../../templates/modules/mlflow/seed_gateway.py"),
-                ),
-                // A one-module Python distribution whose entry point registers MLflow's own
-                // OSS Unity Catalog registry store for the `uc:` scheme, which `mlflow server`
-                // otherwise only accepts client-side.
-                config_file(
-                    "uc-registry/trestle_mlflow_uc_registry.py",
-                    "mlflow_uc_registry_module",
-                    include_str!(
-                        "../../templates/modules/mlflow/uc-registry/trestle_mlflow_uc_registry.py"
+        renders: with_kubernetes(
+            template_with_files(
+                include_str!("../../templates/modules/mlflow/compose.yaml.jinja"),
+                vec![
+                    sensitive_file(
+                        ".env/mlflow.env",
+                        include_str!("../../templates/modules/mlflow/mlflow.env.jinja"),
                     ),
-                ),
-                config_file(
-                    "uc-registry/METADATA",
-                    "mlflow_uc_registry_metadata",
-                    include_str!("../../templates/modules/mlflow/uc-registry/METADATA"),
-                ),
-                config_file(
-                    "uc-registry/entry_points.txt",
-                    "mlflow_uc_registry_entry_points",
-                    include_str!("../../templates/modules/mlflow/uc-registry/entry_points.txt"),
-                ),
-            ],
-        )
-        .for_compose(),
+                    config_file(
+                        "seed_gateway.py",
+                        "mlflow_seed_gateway",
+                        include_str!("../../templates/modules/mlflow/seed_gateway.py"),
+                    ),
+                    // A one-module Python distribution whose entry point registers MLflow's own
+                    // OSS Unity Catalog registry store for the `uc:` scheme, which `mlflow server`
+                    // otherwise only accepts client-side.
+                    config_file(
+                        "uc-registry/trestle_mlflow_uc_registry.py",
+                        "mlflow_uc_registry_module",
+                        include_str!(
+                            "../../templates/modules/mlflow/uc-registry/trestle_mlflow_uc_registry.py"
+                        ),
+                    ),
+                    config_file(
+                        "uc-registry/METADATA",
+                        "mlflow_uc_registry_metadata",
+                        include_str!("../../templates/modules/mlflow/uc-registry/METADATA"),
+                    ),
+                    config_file(
+                        "uc-registry/entry_points.txt",
+                        "mlflow_uc_registry_entry_points",
+                        include_str!("../../templates/modules/mlflow/uc-registry/entry_points.txt"),
+                    ),
+                ],
+            ),
+            include_str!("../../templates/modules/mlflow/kubernetes.values.yaml.jinja"),
+        ),
     }))
 }
 
@@ -2404,6 +2425,9 @@ const UNITY_CATALOG_RS_KEK: &str = "UC_SERVER_KEK";
 /// The variable a Unity Catalog function's deployment reads its policy decision point's URL
 /// from, when its policy integration is on.
 const UNITY_CATALOG_RS_PDP_URL: &str = "AUTHZ_URL";
+/// The Unity Catalog container's database env file.
+const UNITY_CATALOG_RS_DATABASE_ENV: &str =
+    include_str!("../../templates/modules/unity-catalog-rs/database.env.jinja");
 /// The key the container seals under through the key service.
 const UNITY_CATALOG_RS_KEY: &str = "server-kek";
 /// The id the server sealed under with [`UNITY_CATALOG_RS_KEK`], kept as an alias of the
@@ -2469,7 +2493,7 @@ fn unity_catalog_rs() -> Arc<dyn Module> {
         "UNITY_CATALOG_URL".into(),
         ClientValue::endpoint(UNITY_CATALOG_SERVICE, "rest", UrlPart::Full),
     );
-    Arc::new(DataModule {
+    Arc::new(UnityCatalogRs(DataModule {
         id: ModuleId::from("unity-catalog-rs"),
         model: Some("mangrove".into()),
         display_name: Some("Unity Catalog (Rust)".into()),
@@ -2511,25 +2535,125 @@ fn unity_catalog_rs() -> Arc<dyn Module> {
             IMAGE_HELP,
             None,
         )],
-        renders: template_with_files(
-            include_str!("../../templates/modules/unity-catalog-rs/compose.yaml.jinja"),
-            vec![
-                config_file(
-                    "config.yaml",
-                    "unity_catalog_rs_config",
-                    &format!(
-                        "{UNITY_CATALOG_RS_LOCAL}\n{UNITY_CATALOG_RS_CONFIG}\n\
-                         {UNITY_CATALOG_RS_KEY_SERVICE}"
+        renders: BTreeMap::from([
+            (
+                TargetId::compose(),
+                template_with_files(
+                    include_str!("../../templates/modules/unity-catalog-rs/compose.yaml.jinja"),
+                    vec![
+                        config_file(
+                            "config.yaml",
+                            "unity_catalog_rs_config",
+                            &format!(
+                                "{UNITY_CATALOG_RS_LOCAL}\n{UNITY_CATALOG_RS_CONFIG}\n\
+                                 {UNITY_CATALOG_RS_KEY_SERVICE}"
+                            ),
+                        ),
+                        sensitive_file(".env/unitycatalog.env", UNITY_CATALOG_RS_DATABASE_ENV),
+                    ],
+                ),
+            ),
+            // No secret server runs in a cluster: the server seals under a local key-encryption
+            // key, as it does as a Neon Function.
+            (
+                TargetId::kubernetes(),
+                template_with_files(
+                    include_str!(
+                        "../../templates/modules/unity-catalog-rs/kubernetes.values.yaml.jinja"
                     ),
+                    vec![
+                        config_file(
+                            "config.yaml",
+                            "unity_catalog_rs_config",
+                            &format!(
+                                "{UNITY_CATALOG_RS_LOCAL}\n{UNITY_CATALOG_RS_CONFIG}\n\
+                                 {UNITY_CATALOG_RS_LOCAL_KEK}"
+                            ),
+                        ),
+                        sensitive_file(".env/unitycatalog.env", UNITY_CATALOG_RS_DATABASE_ENV),
+                    ],
                 ),
-                sensitive_file(
-                    ".env/unitycatalog.env",
-                    include_str!("../../templates/modules/unity-catalog-rs/database.env.jinja"),
-                ),
-            ],
-        )
-        .for_compose(),
-    })
+            ),
+        ]),
+    }))
+}
+
+/// [`unity_catalog_rs`]: a data module that seals through the secret server's key service in
+/// compose, and under a local key-encryption key on Kubernetes, where no secret server runs.
+/// There it keeps no keys and instead reads [`UNITY_CATALOG_RS_KEK`] at launch, a minted
+/// secret the runtime generates once and keeps.
+struct UnityCatalogRs(DataModule);
+
+impl UnityCatalogRs {
+    fn on_kubernetes(stack: &StackFacts) -> bool {
+        stack.target == TargetId::kubernetes()
+    }
+}
+
+impl Module for UnityCatalogRs {
+    fn id(&self) -> &ModuleId {
+        self.0.id()
+    }
+    fn model(&self) -> Option<&str> {
+        self.0.model()
+    }
+    fn display_name(&self) -> Option<&str> {
+        self.0.display_name()
+    }
+    fn summary(&self) -> Option<&str> {
+        self.0.summary()
+    }
+    fn category(&self) -> Option<&str> {
+        self.0.category()
+    }
+    fn provider_of(&self) -> Option<&str> {
+        self.0.provider_of()
+    }
+    fn requires(&self) -> &[ModuleId] {
+        self.0.requires()
+    }
+    fn conflicts_with(&self) -> &[ModuleId] {
+        self.0.conflicts_with()
+    }
+    fn needs(&self) -> &[ResourceDemand] {
+        self.0.needs()
+    }
+    fn knobs(&self) -> &[Knob] {
+        self.0.knobs()
+    }
+    fn secrets_in(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Cow<'_, [DeclaredSecret]> {
+        if !Self::on_kubernetes(stack) {
+            return self.0.secrets_in(knobs, stack);
+        }
+        let mut secrets = self.0.secrets_in(knobs, stack).into_owned();
+        secrets.push(
+            DeclaredSecret::required(
+                UNITY_CATALOG_RS_KEK,
+                "Unity Catalog's key-encryption key (32 random bytes, base64)",
+            )
+            .minted(),
+        );
+        Cow::Owned(secrets)
+    }
+    fn keys_in(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Cow<'_, [String]> {
+        if Self::on_kubernetes(stack) {
+            Cow::Borrowed(&[])
+        } else {
+            self.0.keys_in(knobs, stack)
+        }
+    }
+    fn provides(&self) -> &Provides {
+        self.0.provides()
+    }
+    fn render_for(&self, target: &TargetId) -> Option<&RenderSpec> {
+        self.0.render_for(target)
+    }
+    fn runs_nothing(&self) -> bool {
+        self.0.runs_nothing()
+    }
+    fn services(&self, knobs: &ResolvedKnobs) -> Vec<ServiceSpec> {
+        self.0.services(knobs)
+    }
 }
 
 /// `jaeger` — all-in-one OTLP tracing backend, UI fronted at `/jaeger`.

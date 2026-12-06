@@ -1,0 +1,12 @@
+{{- /* Rendered by trestle: one ConfigMap per module config file under `files/`. */}}
+{{- range $path, $name := .Values.global.trestle.configs }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/part-of: trestle
+data:
+  content: {{ $.Files.Get (printf "files/%s" $path) | toJson }}
+{{- end }}

@@ -1,3 +1,15 @@
+{%- if target == "kubernetes" -%}
+Unity Catalog seals the credentials it stores under a key-encryption key it reads from
+`UC_SERVER_KEK` (32 random bytes, base64) in the launch Secret: no secret server runs in the
+cluster. `trestle up` generates one the first time and keeps it in this machine's keychain; by
+hand, add one to `kubernetes/launch.env` before you create the Secret:
+
+```sh
+echo "UC_SERVER_KEK=$(openssl rand -base64 32)" >> kubernetes/launch.env
+```
+
+Keep it: without it, nothing sealed under it can be read.
+{%- else -%}
 Unity Catalog seals the credentials it stores through the secret server's key service, under
 the keyring of its key `server-kek`. The keyring lives in this machine's keychain and reaches
 only the secret server: the Unity Catalog container gets the socket and the key's name, never a
@@ -22,3 +34,4 @@ trestle key import <ws>/<env> unity-catalog-rs/server-kek --from UC_SERVER_KEK -
 moves what is sealed onto it, `GET /api/admin/v1/encryption/kek-usage` shows what is left, and
 `trestle key retire … --below <n> --confirm-swept` stops the old versions opening. The keychain
 holds the only copy of the keyring: without it, nothing sealed under it can be read.
+{%- endif %}

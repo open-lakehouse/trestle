@@ -11,8 +11,9 @@
 //! ([`PlanError::UnsupportedOnTarget`](crate::PlanError::UnsupportedOnTarget)), so a module
 //! never silently vanishes from a stack.
 //!
-//! The one built-in target today is [Docker Compose](Compose) ([`TargetId::COMPOSE`]); look a
-//! target up by id with [`builtin`]. A new target implements [`DeployTarget`] and registers a
+//! The built-in targets are [Docker Compose](Compose) ([`TargetId::COMPOSE`], the default) and
+//! [Kubernetes](Kubernetes) ([`TargetId::KUBERNETES`]); look a target up by id with
+//! [`builtin`]. A new target implements [`DeployTarget`] and registers a
 //! [`RenderSpec`](crate::RenderSpec) per module under its id.
 
 use std::collections::BTreeSet;
@@ -37,6 +38,8 @@ pub struct TargetId(pub String);
 impl TargetId {
     /// The id of the built-in Docker Compose target.
     pub const COMPOSE: &'static str = "compose";
+    /// The id of the built-in Kubernetes target.
+    pub const KUBERNETES: &'static str = "kubernetes";
 
     /// A target id from a string.
     pub fn new(s: impl Into<String>) -> Self {
@@ -46,6 +49,11 @@ impl TargetId {
     /// The built-in Docker Compose target's id.
     pub fn compose() -> Self {
         TargetId::new(Self::COMPOSE)
+    }
+
+    /// The built-in Kubernetes target's id.
+    pub fn kubernetes() -> Self {
+        TargetId::new(Self::KUBERNETES)
     }
 
     /// The id as a string slice.
@@ -113,77 +121,13 @@ impl DeployTarget for Compose {
         crate::render::compose::materialize(plan)
     }
     fn deploy_steps(&self, plan: &Plan) -> Vec<DeployStepSpec> {
-        let mut steps = Vec::new();
-        // The texts are built here, not templated: wrap them so nothing in them is read as
-        // template syntax.
-        let raw = |text: String| format!("{{% raw %}}{text}{{% endraw %}}");
-
-        let secrets: BTreeSet<String> = plan
-            .hosted
-            .values()
-            .flat_map(|r| r.connection.secret_refs())
-            .collect();
-        if !secrets.is_empty() {
-            let list = secrets
-                .iter()
-                .map(|s| format!("`{s}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            steps.push(DeployStepSpec::new(
-                "secrets",
-                DeployPhase::Configure,
-                "Supply the hosted resources' secrets",
-                raw(format!(
-                    "The hosted resources read {list}. Set them in `{SECRETS_ENV_PATH}` beside \
-                     `env.toml` (git-ignored; the scripts above save what they create there) or \
-                     export them, then render again so the stack picks them up:\n\n\
-                     ```bash\ntrestle env render .\n```"
-                )),
-            ));
-        }
-
-        let credentials: Vec<&LocalCredential> = LOCAL_CREDENTIALS
-            .iter()
-            .filter(|c| plan.graph.nodes.iter().any(|m| m.id().as_str() == c.module))
-            .collect();
-        if !credentials.is_empty() {
-            let mut table = String::from("| Credential | Name in `secrets.env` |\n| --- | --- |\n");
-            let mut lines = String::new();
-            for c in &credentials {
-                let _ = writeln!(table, "| {} | `{}` |", c.description, c.env_var());
-                // Hex of the longest length every service accepts, capped at 64 characters.
-                let _ = writeln!(
-                    lines,
-                    "{}=$(openssl rand -hex {})",
-                    c.env_var(),
-                    c.max_len.min(64) / 2
-                );
-            }
-            steps.push(DeployStepSpec::new(
-                "local-credentials",
-                DeployPhase::Configure,
-                "Set the services' own credentials",
-                raw(format!(
-                    "The services the stack runs use these credentials. Unless \
-                     `{SECRETS_ENV_PATH}` sets them, they are fixed development values, the \
-                     same in every environment.\n\n{table}\n\
-                     To replace them with random ones, add them to `{SECRETS_ENV_PATH}` and \
-                     render again. Rendering writes each value into every file that uses it \
-                     (`.env`, `modules/*/.env/`, `modules/*/secrets/`{ignored}):\n\n\
-                     ```bash\ncat >> {SECRETS_ENV_PATH} <<EOF\n{lines}EOF\ntrestle env render .\n```\n\n\
-                     Do this before the first start. Services keep the credentials they first \
-                     started with in their persisted data (under the data root, `.data/` by \
-                     default), so a later change also needs that data removed, or the \
-                     credential changed inside the service.",
-                    // Inline credentials are committed with the rest (see `LocalSecrets`).
-                    ignored = if plan.local_secrets == LocalSecrets::Inline {
-                        ""
-                    } else {
-                        ", all git-ignored"
-                    },
-                )),
-            ));
-        }
+        let mut steps = credential_steps(
+            plan,
+            &CredentialPlaces {
+                files: "`.env`, `modules/*/.env/`, `modules/*/secrets/`",
+                data: "under the data root, `.data/` by default",
+            },
+        );
 
         let reach = match plan.gateway_url() {
             Some(url) => format!("The gateway then serves the stack at <{url}>."),
@@ -218,9 +162,229 @@ impl DeployTarget for Compose {
     }
 }
 
+/// A step's text, built here rather than templated: wrapped so nothing in it is read as
+/// template syntax.
+fn raw(text: String) -> String {
+    format!("{{% raw %}}{text}{{% endraw %}}")
+}
+
+/// Where a target writes the services' credentials, and where the services persist what
+/// they started with, as the local-credentials step names them.
+struct CredentialPlaces {
+    /// The files rendering writes each credential into, as markdown.
+    files: &'static str,
+    /// Where the services keep their data.
+    data: &'static str,
+}
+
+/// The configure steps every target shares: supplying the hosted resources' secrets, and the
+/// services' own credentials. Both end by rendering the environment again.
+fn credential_steps(plan: &Plan, places: &CredentialPlaces) -> Vec<DeployStepSpec> {
+    let mut steps = Vec::new();
+    let secrets: BTreeSet<String> = plan
+        .hosted
+        .values()
+        .flat_map(|r| r.connection.secret_refs())
+        .collect();
+    if !secrets.is_empty() {
+        let list = secrets
+            .iter()
+            .map(|s| format!("`{s}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        steps.push(DeployStepSpec::new(
+            "secrets",
+            DeployPhase::Configure,
+            "Supply the hosted resources' secrets",
+            raw(format!(
+                "The hosted resources read {list}. Set them in `{SECRETS_ENV_PATH}` beside \
+                     `env.toml` (git-ignored; the scripts above save what they create there) or \
+                     export them, then render again so the stack picks them up:\n\n\
+                     ```bash\ntrestle env render .\n```"
+            )),
+        ));
+    }
+
+    let credentials: Vec<&LocalCredential> = LOCAL_CREDENTIALS
+        .iter()
+        .filter(|c| plan.graph.nodes.iter().any(|m| m.id().as_str() == c.module))
+        .collect();
+    if !credentials.is_empty() {
+        let mut table = String::from("| Credential | Name in `secrets.env` |\n| --- | --- |\n");
+        let mut lines = String::new();
+        for c in &credentials {
+            let _ = writeln!(table, "| {} | `{}` |", c.description, c.env_var());
+            // Hex of the longest length every service accepts, capped at 64 characters.
+            let _ = writeln!(
+                lines,
+                "{}=$(openssl rand -hex {})",
+                c.env_var(),
+                c.max_len.min(64) / 2
+            );
+        }
+        steps.push(DeployStepSpec::new(
+                "local-credentials",
+                DeployPhase::Configure,
+                "Set the services' own credentials",
+                raw(format!(
+                    "The services the stack runs use these credentials. Unless \
+                     `{SECRETS_ENV_PATH}` sets them, they are fixed development values, the \
+                     same in every environment.\n\n{table}\n\
+                     To replace them with random ones, add them to `{SECRETS_ENV_PATH}` and \
+                     render again. Rendering writes each value into every file that uses it \
+                     ({files}{ignored}):\n\n\
+                     ```bash\ncat >> {SECRETS_ENV_PATH} <<EOF\n{lines}EOF\ntrestle env render .\n```\n\n\
+                     Do this before the first start. Services keep the credentials they first \
+                     started with in their persisted data ({data}), so a later change also needs that data removed, or the \
+                     credential changed inside the service.",
+                    files = places.files,
+                    data = places.data,
+                    // Inline credentials are committed with the rest (see `LocalSecrets`).
+                    ignored = if plan.local_secrets == LocalSecrets::Inline {
+                        ""
+                    } else {
+                        ", all git-ignored"
+                    },
+                )),
+            ));
+    }
+
+    steps
+}
+
+/// The built-in **Kubernetes** target: one umbrella Helm chart per environment under
+/// `kubernetes/`, with a values fragment per module, trestle's `workload` chart for modules no
+/// upstream chart runs, and the Envoy bootstrap and config files as ConfigMaps (see
+/// [`render::kubernetes`](crate::render::kubernetes)).
+///
+/// kind and a real cluster are the same target: the plan doesn't change between them, only the
+/// kube context it is installed on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Kubernetes;
+
+impl DeployTarget for Kubernetes {
+    fn id(&self) -> TargetId {
+        TargetId::kubernetes()
+    }
+    fn display_name(&self) -> &str {
+        "Kubernetes (Helm)"
+    }
+    fn materialize(&self, plan: &Plan) -> Result<MaterializedOutput, RenderError> {
+        crate::render::kubernetes::materialize(plan)
+    }
+    fn deploy_steps(&self, plan: &Plan) -> Vec<DeployStepSpec> {
+        use crate::render::kubernetes::{CHART_DIR, LAUNCH_ENV_PATH, LAUNCH_SECRET, dns_label};
+        let ns = dns_label(&plan.project_name);
+        let mut steps = credential_steps(
+            plan,
+            &CredentialPlaces {
+                files: "`kubernetes/launch.env`",
+                data: "the release's PersistentVolumeClaims",
+            },
+        );
+
+        let declared = plan.declared_secrets();
+        let passed = if declared.is_empty() {
+            String::new()
+        } else {
+            let list = declared
+                .iter()
+                .map(|s| {
+                    let note = match (s.required, s.minted) {
+                        (_, true) => " (any random value, kept: `openssl rand -base64 32`)",
+                        (true, false) => " (required)",
+                        (false, false) => "",
+                    };
+                    format!("- `{}`{note}", s.name)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "\n\nThe services also read these from whoever starts them. Append the ones you \
+                 set to `{LAUNCH_ENV_PATH}` first, as `NAME=value` lines:\n\n{list}"
+            )
+        };
+        steps.push(DeployStepSpec::new(
+            "launch-secret",
+            DeployPhase::Configure,
+            "Create the release's namespace and its credentials",
+            raw(format!(
+                "The chart reads every credential from the Secret `{LAUNCH_SECRET}`, never from \
+                 its values. Create the namespace, and the Secret from `{LAUNCH_ENV_PATH}` \
+                 (git-ignored), on the kube context you deploy to:\n\n\
+                 ```bash\nkubectl create namespace {ns}\n\
+                 kubectl -n {ns} create secret generic {LAUNCH_SECRET} \\\n  \
+                 --from-env-file={LAUNCH_ENV_PATH}\n```{passed}"
+            )),
+        ));
+
+        steps.push(DeployStepSpec::new(
+            "up",
+            DeployPhase::Start,
+            "Install the chart",
+            raw(format!(
+                "Fetch the upstream charts, then install the release and wait until every \
+                 service is ready and every one-shot job has run:\n\n\
+                 ```bash\nhelm dependency build {CHART_DIR}\n\
+                 helm upgrade --install {ns} {CHART_DIR} -n {ns} --wait --wait-for-jobs \
+                 --timeout 10m\n```\n\n\
+                 `trestle up --kube-context <context>` does this, and the step before, for you."
+            )),
+        ));
+
+        let gateway = plan
+            .services
+            .iter()
+            .flat_map(|(m, specs)| specs.iter().map(move |s| (m, s)))
+            .find(|(_, s)| s.role == crate::Role::gateway());
+        if let Some((module, spec)) = gateway {
+            let ports = plan.bindings[module]
+                .published_ports
+                .iter()
+                .map(|p| format!("{}:{}", p.host, p.container))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !ports.is_empty() {
+                let reach = match plan.gateway_url() {
+                    Some(url) => format!(" The gateway then serves the stack at <{url}>."),
+                    None => String::new(),
+                };
+                steps.push(DeployStepSpec::new(
+                    "reach",
+                    DeployPhase::Verify,
+                    "Reach the gateway from the host",
+                    raw(format!(
+                        "Inside the cluster, every service is reached at its Service name in \
+                         the release's namespace. From the host, forward the gateway's \
+                         listeners:\n\n\
+                         ```bash\nkubectl -n {ns} port-forward svc/{} {ports}\n```\n\n\
+                         {reach} [LAYOUT.md](LAYOUT.md) lists every route and address.",
+                        spec.name
+                    )),
+                ));
+            }
+            if let Some(secure) = &plan.gateway.secure {
+                steps.push(DeployStepSpec::new(
+                    "trust",
+                    DeployPhase::Verify,
+                    "Trust the gateway's local certificate authority",
+                    raw(format!(
+                        "The gateway serves HTTPS with a certificate from a CA minted for this \
+                         environment. Copy it out, then add it to your browser or pass it to \
+                         `curl --cacert`:\n\n\
+                         ```bash\nkubectl -n {ns} exec deploy/{} -- cat {} > ca.pem\n```",
+                        spec.name, secure.trust.ca_pem
+                    )),
+                ));
+            }
+        }
+        steps
+    }
+}
+
 /// Every built-in deploy target, in display order.
 pub fn builtin_targets() -> Vec<Arc<dyn DeployTarget>> {
-    vec![Arc::new(Compose)]
+    vec![Arc::new(Compose), Arc::new(Kubernetes)]
 }
 
 /// The built-in deploy target with id `id`, if there is one.

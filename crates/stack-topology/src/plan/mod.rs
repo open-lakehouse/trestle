@@ -295,6 +295,10 @@ pub struct PlanCtx {
     /// Docker Compose. Every selected module must have a rendering for it.
     #[serde(default)]
     pub target: TargetId,
+    /// What the plan assumes of the cluster on the [Kubernetes](crate::target::Kubernetes)
+    /// target (`[context.kubernetes]`). Ignored on any other target.
+    #[serde(default, skip_serializing_if = "KubernetesCtx::is_default")]
+    pub kubernetes: KubernetesCtx,
     /// The gateway's compose service / DNS name (e.g. `"envoy"`).
     #[serde(default = "PlanCtx::default_gateway_service")]
     pub gateway_service: String,
@@ -385,6 +389,25 @@ pub struct PlanCtx {
     pub databricks: Option<crate::DatabricksSite>,
 }
 
+/// What a plan on the [Kubernetes](crate::target::Kubernetes) target assumes of the cluster it
+/// is installed on (`[context.kubernetes]` in `env.toml`). kind and a real cluster plan the
+/// same; the kube context a runtime binds at start must then allow what this assumes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KubernetesCtx {
+    /// Whether the cluster's pods can reach the host, so a service placed on the host
+    /// ([`Placement::Host`]) is reached at `host.docker.internal`. Only a kind cluster on
+    /// Docker Desktop maps the host in: a binding to any other cluster refuses a plan that
+    /// sets it. Without it, a host-placed service is [`PlanError::HostUnreachable`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_access: bool,
+}
+
+impl KubernetesCtx {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 fn is_zero(n: &u16) -> bool {
     *n == 0
 }
@@ -456,6 +479,7 @@ impl Default for PlanCtx {
             project_name: None,
             host_label: None,
             target: TargetId::default(),
+            kubernetes: KubernetesCtx::default(),
             gateway_service: PlanCtx::default_gateway_service(),
             gateway_internal_port: PlanCtx::default_gateway_internal_port(),
             gateway_host_port: PlanCtx::default_gateway_host_port(),
@@ -557,6 +581,22 @@ pub enum PlanError {
     UnsupportedOnTarget {
         /// The module without a rendering for `target`.
         module: ModuleId,
+        /// The environment's deploy target.
+        target: TargetId,
+    },
+    /// A module's service runs on the host (or in a host process), and the deploy target's
+    /// containers can't reach the host unless the binding says they can (see
+    /// [`KubernetesCtx::host_access`]).
+    #[error(
+        "`{module}`'s service `{service}` runs on the host, which containers on deploy target \
+         `{target}` can't reach; run it in a container, or set \
+         `[context.kubernetes] host_access = true` for a cluster that maps the host in (kind)"
+    )]
+    HostUnreachable {
+        /// The module with a host-placed service.
+        module: ModuleId,
+        /// The service.
+        service: String,
         /// The environment's deploy target.
         target: TargetId,
     },

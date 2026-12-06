@@ -1,0 +1,31 @@
+# Unity Catalog: mangrove's Rust server, on trestle's workload chart. The migrations run as its
+# init container, after its database accepts connections; `serve` never migrates.
+unity-catalog-rs:
+  module: unity-catalog-rs
+  services:
+    unitycatalog:
+      image: {{ knobs.image | tojson }}
+      args: ["serve", "--config", "/etc/uc-server/config.yaml"]
+      envFiles: ["unity-catalog-rs/.env/unitycatalog.env"]
+      # No secret server runs in the cluster: the server seals under a local key-encryption key,
+      # passed in through the launch Secret.
+      passEnv: ["UC_SERVER_KEK"]
+      ports:
+        - { name: rest, port: 8080 }
+{%- if dependencies %}
+      waitFor: [{% for dep in dependencies %}{{ dep.service | tojson }}{% if not loop.last %}, {% endif %}{% endfor %}]
+{%- endif %}
+      init:
+        - name: unitycatalog-migrate
+          image: {{ knobs.image | tojson }}
+          args: ["migrate", "--config", "/etc/uc-server/config.yaml"]
+          envFiles: ["unity-catalog-rs/.env/unitycatalog.env"]
+          passEnv: ["UC_SERVER_KEK"]
+          files:
+            - { path: unity-catalog-rs/config.yaml, mountPath: /etc/uc-server/config.yaml }
+      probe:
+        exec: { command: ["/usr/local/bin/uc-server", "healthcheck", "--url", "http://127.0.0.1:8080/health"] }
+        periodSeconds: 10
+        failureThreshold: 30
+      files:
+        - { path: unity-catalog-rs/config.yaml, mountPath: /etc/uc-server/config.yaml }

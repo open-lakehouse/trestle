@@ -213,6 +213,7 @@ env-golden-refresh:
       --exclude='.env/' \
       --exclude='secrets/' \
       --exclude='secrets.env' \
+      --exclude='launch.env' \
       --exclude='plan.json' \
       --exclude='neon-manifest.json' \
       "scratch/env/$name/" "test/expected/$name/"

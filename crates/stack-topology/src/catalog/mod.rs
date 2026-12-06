@@ -27,6 +27,7 @@ use crate::catalog::module::{Module, ModuleId};
 
 pub mod app;
 pub(crate) mod baseline;
+pub(crate) mod charts;
 pub mod credentials;
 pub mod deploy;
 pub(crate) mod images;

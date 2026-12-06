@@ -1,0 +1,76 @@
+{%- set image = knobs.image | split(":") | list %}
+# RustFS, on its own chart: one standalone pod, its root credentials from the launch Secret.
+rustfs:
+  fullnameOverride: rustfs
+  replicaCount: 1
+  mode:
+    standalone: { enabled: true }
+    distributed: { enabled: false }
+  image:
+    rustfs: { repository: {{ image[0] | tojson }}, tag: {{ image[1] | default("latest") | tojson }} }
+  # The chart reads `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` from this Secret; the launch
+  # Secret holds them under the env file's keys, which `extraEnv` maps.
+  secret: { existingSecret: trestle-launch-env }
+  extraEnv:
+    - name: RUSTFS_ACCESS_KEY
+      valueFrom: { secretKeyRef: { name: trestle-launch-env, key: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_ACCESS_KEY } }
+    - name: RUSTFS_SECRET_KEY
+      valueFrom: { secretKeyRef: { name: trestle-launch-env, key: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_SECRET_KEY } }
+  config:
+    rustfs:
+      # Virtual-hosted requests for the AWS hostnames the gateway emulates.
+      domains: "s3.us-east-1.amazonaws.com,s3.amazonaws.com"
+      # Logs go to stdout, not to a volume of their own.
+      obs_log_directory: ""
+  ingress: { enabled: false }
+  affinity: { podAntiAffinity: { enabled: false } }
+  # The cluster's default storage class.
+  storageclass: { name: "", dataStorageSize: 1Gi }
+  podLabels:
+    app.kubernetes.io/component: rustfs
+    app.kubernetes.io/part-of: trestle
+    trestle.dev/module: rustfs
+
+# What RustFS's chart doesn't run: the STS shim, the bucket init, and the Service by the
+# compose name (`rustfs`) the plan addresses it at.
+rustfs-workload:
+  module: rustfs
+  serviceAliases:
+    rustfs:
+      selector: { app.kubernetes.io/name: rustfs }
+      ports:
+        - { name: s3, port: 9000 }
+  services:
+    # Unity Catalog's AssumeRole session policy uses action wildcards RustFS can't parse; this
+    # shim expands them, drops the KMS statements, and re-signs.
+    sts-shim:
+      image: {{ knobs.sts_shim_image | tojson }}
+      command: ["python", "/sts_shim.py"]
+      envFiles: ["rustfs/.env/rustfs.env"]
+      env:
+        STS_UPSTREAM: http://rustfs:9000
+        AWS_REGION: us-east-1
+      ports:
+        - { name: http, port: 8080 }
+      waitFor: ["rustfs"]
+      probe:
+        exec: { command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"] }
+        periodSeconds: 2
+        failureThreshold: 30
+      files:
+        - { path: rustfs/sts_shim.py, mountPath: /sts_shim.py }
+{%- if objects %}
+  jobs:
+    rustfs-init:
+      image: {{ knobs.init_image | tojson }}
+      envFiles: ["rustfs/.env/rustfs.env"]
+      waitFor: ["rustfs"]
+      command:
+        - "sh"
+        - "-c"
+        - |
+{%- for name in objects %}
+          aws --endpoint-url http://rustfs:9000 s3 mb s3://{{ name }} 2>&1 || aws --endpoint-url http://rustfs:9000 s3 ls s3://{{ name }};
+{%- endfor %}
+          echo "Buckets ready."
+{%- endif %}
