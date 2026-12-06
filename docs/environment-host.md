@@ -254,6 +254,8 @@ a pin bump. Three things keep that cheap:
    keyrings, and the Neon and Databricks bindings at start). Front ends name modules
    through the `ModuleKeys` seam and refuse revisions through a `StartCheck`. The
    service UIs and their bindings stay with the service directory's slice.
+   `trestle up`, `down`, `ps`, `logs` and `health` run on it, so the CLI and a desktop
+   app run one runner, mint the same secrets and make keyrings by the same rule.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.

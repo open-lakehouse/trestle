@@ -291,24 +291,31 @@ offers on it:
   material.
 
 The runtime never writes a keyring, and it fails `start` with `MissingSecrets`
-when one is set nowhere. `trestle up` checks before it creates or starts the
-instance (`ensure_keyrings` in the CLI):
+when one is set nowhere. olai-stack-host's runner gives each key a keyring
+before it starts the instance (`run::secrets::ensure_keyrings`), for `trestle up`
+and a desktop app alike:
 
 - Each key the revision serves must have a keyring on the environment.
 - A key whose module sealed under a key of its own before names it
   (`ServedKey::import`, from `Provides::key_imports`). For
   `unity-catalog-rs/server-kek` that is `UC_SERVER_KEK`, aliased `kek-1`. If
   the key has no keyring and that variable resolves (the environment's vars, the
-  workspace's, else the shell), `up` imports it as version 1 the way
-  `trestle key import --from` does, logs it, and goes on. It happens once: the
-  keyring exists afterwards, keyrings are add-only, and the variable isn't read
-  again.
-- Otherwise `up` stops before Compose and prints the exact
-  `trestle key import …` (for data sealed before) and `trestle key rotate …`
-  (for a new environment). It never starts a server on a fresh keyring that
-  can't open what it sealed.
-- On a team's state `up` refuses a revision that serves a key, because no
+  workspace's, this machine's local vars, else the process environment), the
+  start imports it as version 1 the way `trestle key import --from` does, says
+  so, and goes on. It happens once: the keyring exists afterwards, keyrings are
+  add-only, and the variable isn't read again.
+- Otherwise, when no earlier instance of the environment ran a revision that
+  seals under the key, nothing can have been sealed yet, and the start
+  generates a keyring.
+- Otherwise the start stops before Compose and names the exact
+  `trestle key import …` (for data sealed before) and `trestle key rotate …`.
+  It never starts a server on a fresh keyring that can't open what it sealed.
+- On a team's state a start refuses a revision that serves a key, because no
   keyring can be written there.
+
+The same start mints the secrets a revision declares as `minted` (MLflow's key
+passphrase, say) that nothing sets: 32 random bytes into the keychain, under
+`<environment id>/<VAR>`, referenced from this machine's local vars.
 
 **Keyrings are add-only.** No operation removes a version's material. A retired
 version stops unwrapping but keeps its key, so lowering `min_decrypt` again

@@ -293,100 +293,6 @@ fn served_key_imports(rev: &Revision) -> Result<Vec<(KeyName, Option<KeyImport>)
         .collect())
 }
 
-/// Before `trestle up` starts `rev` of `target`'s environment: each key a module seals under in
-/// it must have a keyring, or the module's server would start on none (or on a fresh one that
-/// can't open what it sealed before).
-///
-/// - On a team's state, a revision that seals under a key is refused: no keyring can be written
-///   there.
-/// - A key with no keyring whose module names an import (`Provides::key_imports`) is imported,
-///   once, from that variable when it resolves (the environment's vars, the workspace's, else
-///   this process's environment), under the module's alias, as `trestle key import` does.
-/// - Any other key with no keyring stops the start, saying what to run.
-pub(super) fn ensure_keyrings(ctx: &Ctx, target: &Target, rev: &Revision) -> Result<()> {
-    let keys = served_key_imports(rev)?;
-    if keys.is_empty() {
-        return Ok(());
-    }
-    let env_target = Target {
-        rev: None,
-        ..target.clone()
-    };
-    if ctx.is_shared() {
-        let names: Vec<String> = keys.iter().map(|(k, _)| format!("`{k}`")).collect();
-        return Err(Error::other(format!(
-            "r{} of {env_target} seals under {}, whose keyring a team's state can't hold yet: \
-             keyrings live in one machine's keychain, so each machine would hold a different \
-             one for the same sealed data",
-            rev.number(),
-            names.join(", ")
-        ))
-        .with_hint(
-            "run it on this machine's own state; a shared keyring source is not supported yet \
-             (https://github.com/open-lakehouse/trestle/issues/471)",
-        ));
-    }
-    let (_, env) = env_target.environment(&ctx.store)?;
-    for (key, import) in keys {
-        let var = keyring_var(&key.module, &key.key);
-        if load(ctx, &env, &var)?.is_some() {
-            continue;
-        }
-        let rotate = format!("trestle key rotate {env_target} {key}");
-        let Some(import) = import else {
-            return Err(Error::other(format!(
-                "{key} has no keyring on {env_target}, so its module can't seal or open anything"
-            ))
-            .with_hint(format!("`{rotate}` makes one")));
-        };
-        let alias = import
-            .alias
-            .as_ref()
-            .map(|a| format!(" --alias {a}"))
-            .unwrap_or_default();
-        let import_cmd = format!(
-            "trestle key import {env_target} {key} --from {}{alias}",
-            import.from
-        );
-        let Some(material) = lookup_secret(ctx, &env_target, &env, &import.from)? else {
-            return Err(Error::other(format!(
-                "{key} has no keyring on {env_target}, and `{}`, which {} sealed under before, \
-                 is set neither on it nor in this shell: starting on a new keyring would leave \
-                 what it sealed unreadable",
-                import.from, key.module
-            ))
-            .with_hint(format!(
-                "if it sealed under `{0}` before, set `{0}` again and run `trestle up` (or \
-                 `{import_cmd}`); if the environment is new, `{rotate}`",
-                import.from
-            )));
-        };
-        let ring = Keyring::import(material.expose(), import.alias.as_deref())
-            .map_err(|e| Error::other(format!("importing `{}` for {key}: {e}", import.from)))?;
-        let resolved = Resolved {
-            env_target: env_target.clone(),
-            env: env.clone(),
-            var,
-            running: Vec::new(),
-        };
-        write(ctx, &resolved, None, &ring)?;
-        println!(
-            "imported `{}` as {}{} for {key} on {env_target}, once: from now on its keyring is \
-             used, and `{}` is no longer read",
-            import.from,
-            kek_id(&key.key, 1),
-            import
-                .alias
-                .as_ref()
-                .map(|a| format!(" (alias {a})"))
-                .unwrap_or_default(),
-            import.from
-        );
-        println!("{BACKUP_WARNING}");
-    }
-    Ok(())
-}
-
 /// Writes go to this machine's keychain, which a team's other machines don't share.
 fn refuse_shared(ctx: &Ctx) -> Result<()> {
     if ctx.is_shared() {
@@ -500,7 +406,7 @@ fn apply(ctx: &Ctx, resolved: &Resolved, target: &Target) -> Result<()> {
     recreate_secret_server(ctx, &resolved.running)
 }
 
-const BACKUP_WARNING: &str = "note: the keychain holds the only copy of this keyring; without \
+pub(super) const BACKUP_WARNING: &str = "note: the keychain holds the only copy of this keyring; without \
      it, nothing sealed under it can be read";
 
 fn run_import(ctx: &Ctx, args: ImportArgs) -> Result<()> {

@@ -427,10 +427,10 @@ pub(super) async fn remove_instances(
                 "`trestle down` it first, or pass `--force` to remove it with its volumes",
             ));
         }
-        let runtime = ctx.instances();
-        for instance in instances {
-            runtime.remove(&instance.id, true).await?;
-        }
+        // Removed with their volumes, and their Neon credentials released.
+        let ids: Vec<String> = instances.iter().map(|i| i.id.0.clone()).collect();
+        ctx.host().down(&ids, true, true).await?;
+        return Ok(());
     }
     // The instances go with what they are deleted with: their Neon storage credentials too.
     let bindings: Vec<_> = instances

@@ -883,8 +883,10 @@ credential = { kind = "bearer", secret = "SEARCH_API_KEY" }
     assert!(home.projects().is_empty());
 }
 
+/// A secret the revision declares as minted (MLflow's key passphrase) is minted once, into the
+/// keychain, as a desktop app mints it; one that is only required says how to set it.
 #[test]
-fn a_missing_required_secret_says_how_to_set_it() {
+fn a_minted_secret_is_minted_once_and_a_required_one_says_how_to_set_it() {
     let home = Home::new();
     let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/agents");
     home.ok(&["ws", "create", "demo"]);
@@ -896,42 +898,44 @@ fn a_missing_required_secret_says_how_to_set_it() {
         scenario.to_str().unwrap(),
     ]);
     home.ok(&["env", "commit", "demo/dev"]);
-    let out = home
-        .cmd(&["up", "demo/dev"])
-        .env_remove("MLFLOW_CRYPTO_KEK_PASSPHRASE")
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    let err = String::from_utf8(out.stderr).unwrap();
+    let up = |home: &Home| {
+        let out = home
+            .cmd(&["up", "demo/dev"])
+            .env_remove("MLFLOW_CRYPTO_KEK_PASSPHRASE")
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (ok, out, err) = up(&home);
+    assert!(ok, "{err}");
     assert!(
-        err.contains("required secrets are not set: MLFLOW_CRYPTO_KEK_PASSPHRASE")
-            && err.contains("trestle var set demo/dev --secret MLFLOW_CRYPTO_KEK_PASSPHRASE"),
+        out.contains("minted MLFLOW_CRYPTO_KEK_PASSPHRASE for demo/dev"),
+        "{out}"
+    );
+    let minted = home.keychain_key("/MLFLOW_CRYPTO_KEK_PASSPHRASE$");
+    assert_eq!(home.keychain()[&minted].as_str().unwrap().len(), 44);
+    // Kept: the next start mints nothing.
+    home.ok(&["down", "demo/dev"]);
+    let (ok, out, err) = up(&home);
+    assert!(ok, "{err}");
+    assert!(!out.contains("minted"), "{out}");
+    home.ok(&["down", "demo/dev"]);
+
+    // MLflow on a Databricks workspace needs its host, which nothing mints.
+    home.ok(&["env", "set-knob", "demo/dev", "mlflow.upstream=databricks"]);
+    home.ok(&["env", "commit", "demo/dev"]);
+    let (ok, _, err) = up(&home);
+    assert!(!ok);
+    assert!(
+        err.contains("required secrets are not set: DATABRICKS_HOST")
+            && err.contains("trestle var set demo/dev --secret DATABRICKS_HOST"),
         "{err}"
     );
-    // Nothing started.
-    assert!(home.projects().is_empty());
-    // Kept in the keychain as the hint says, it reaches the stack without the shell's env.
-    home.ok_with_stdin(
-        &[
-            "var",
-            "set",
-            "demo/dev",
-            "--secret",
-            "MLFLOW_CRYPTO_KEK_PASSPHRASE",
-        ],
-        "from-the-keychain",
-    );
-    let out = home
-        .cmd(&["up", "demo/dev"])
-        .env_remove("MLFLOW_CRYPTO_KEK_PASSPHRASE")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(home.projects().len(), 1);
+    assert!(home.projects().is_empty(), "{:?}", home.projects());
 }
 
 #[test]
@@ -1654,36 +1658,24 @@ fn up_imports_an_existing_kek_from_the_shell() {
     assert_eq!(uc_keyring(&home)["versions"]["1"], OTHER_KEY);
 }
 
+/// A new environment's key gets a keyring of its own, as a desktop app makes one: nothing
+/// can be sealed under it yet.
 #[test]
-fn up_without_a_keyring_or_an_existing_kek_starts_nothing() {
+fn up_makes_a_new_environment_a_keyring() {
     let home = Home::new();
     uc_rs_demo(&home);
-    let err = home.fails(&["up", "demo/dev"]);
+    let out = home.ok(&["up", "demo/dev"]);
     assert!(
-        err.contains("unity-catalog-rs/server-kek has no keyring on demo/dev")
-            && err.contains("`UC_SERVER_KEK`, which unity-catalog-rs sealed under before"),
-        "{err}"
+        out.contains("made a keyring for unity-catalog-rs/server-kek on demo/dev"),
+        "{out}"
     );
-    assert!(
-        err.contains(
-            "trestle key import demo/dev unity-catalog-rs/server-kek --from UC_SERVER_KEK \
-             --alias kek-1"
-        ),
-        "{err}"
-    );
-    assert!(
-        err.contains("trestle key rotate demo/dev unity-catalog-rs/server-kek"),
-        "{err}"
-    );
-    assert!(home.projects().is_empty(), "{:?}", home.projects());
-    assert!(home.keychain().is_empty(), "{:?}", home.keychain());
-    // No instance was made for it either.
-    assert_eq!(
-        home.json(&["ps", "--json"], "instances"),
-        serde_json::json!([])
-    );
+    assert!(out.contains("the keychain holds the only copy"), "{out}");
+    assert_eq!(uc_keyring(&home)["active"], 1);
+    assert_eq!(home.projects(), ["demo_dev_r1"]);
 
     // A bad old key is refused, not imported.
+    let home = Home::new();
+    uc_rs_demo(&home);
     let out = home
         .cmd(&["up", "demo/dev"])
         .env("UC_SERVER_KEK", "AQID")
@@ -1691,17 +1683,11 @@ fn up_without_a_keyring_or_an_existing_kek_starts_nothing() {
         .unwrap();
     assert!(!out.status.success());
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("importing `UC_SERVER_KEK`"),
+        String::from_utf8_lossy(&out.stderr).contains("importing UC_SERVER_KEK"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(home.keychain().is_empty());
-
-    // A new environment's way out.
-    home.ok(&["key", "rotate", "demo/dev", "unity-catalog-rs/server-kek"]);
-    let out = home.ok(&["up", "demo/dev"]);
-    assert!(!out.contains("imported"), "{out}");
-    assert_eq!(home.projects(), ["demo_dev_r1"]);
 }
 
 #[test]

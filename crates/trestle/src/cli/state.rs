@@ -9,7 +9,8 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use olai_stack_host::Host;
 use olai_stack_host::neon::{NeonEnvironments, ProjectDefaults, SecretSink};
-use olai_stack_runtime::neon::{NeonBranchSource, NeonCli, NeonError};
+use olai_stack_host::run::HostEngine;
+use olai_stack_runtime::neon::{NeonCli, NeonError};
 use olai_stack_runtime::{
     ComposeEngine, DockerCli, DownOptions, EngineEvent, EngineStream, EnvProvider, EventFilter,
     Instances, LogLine, LogOptions, ProjectStatus, SecretError, SecretProvider, SecretProviders,
@@ -64,9 +65,11 @@ pub(super) fn local_store() -> Result<Store> {
 /// The state the store-backed commands work on.
 pub(super) struct Ctx {
     pub store: Arc<Store>,
-    home: PathBuf,
     engine: CliEngine,
     secrets: SecretStore,
+    /// The environment host over the store and the engine: the runner `up`/`down`/`ps`/…
+    /// and a desktop app share.
+    host: Host,
 }
 
 impl Ctx {
@@ -91,11 +94,14 @@ impl Ctx {
             }
         };
         let store = Arc::new(store);
+        let engine = CliEngine::from_env()?;
+        let secrets = SecretStore::from_env();
+        let host = host(&store, &engine, &secrets, &home);
         Ok(Ctx {
             store,
-            home,
-            engine: CliEngine::from_env()?,
-            secrets: SecretStore::from_env(),
+            engine,
+            secrets,
+            host,
         })
     }
 
@@ -104,25 +110,9 @@ impl Ctx {
         &self.engine
     }
 
-    /// The store's instances, run on the engine, with secrets from the process environment and
-    /// the keychain.
-    pub fn instances(&self) -> Instances<CliEngine> {
-        let providers = SecretProviders::new()
-            .with(EnvProvider)
-            .with(self.secrets.clone());
-        let mut instances =
-            Instances::new(Arc::clone(&self.store), self.engine.clone(), &self.home)
-                .with_providers(providers.clone());
-        // Instances bound to a Neon branch take its overlay. Without the Neon CLI nothing can
-        // be bound, and a pure compose environment never needs it.
-        if let Ok(neon) = NeonCli::new() {
-            instances = instances.with_source(NeonBranchSource::new(Arc::new(neon), providers));
-        }
-        if self.engine.is_fake() {
-            instances.without_port_probe()
-        } else {
-            instances
-        }
+    /// The store's instances, as the host runs them (see [`host`](Self::host)).
+    pub fn instances(&self) -> &Instances<HostEngine> {
+        self.host.instances()
     }
 
     /// Whether the store is a team's shared state rather than this machine's own.
@@ -140,25 +130,22 @@ impl Ctx {
         &self.secrets
     }
 
-    /// The environment host over the store and the engine, binding Neon branches through the
-    /// Neon CLI with secrets in the keychain. A workspace's Neon project is its own (`ws
-    /// set-neon`): the CLI configures no default.
-    pub fn host(&self) -> Result<Host> {
-        Ok(
-            Host::new(Arc::clone(&self.store), Arc::new(self.engine.clone())).with_neon(
-                Arc::new(self.neon()?),
-                Arc::new(self.secrets.clone()),
-                ProjectDefaults::default(),
-            ),
-        )
+    /// The environment host over the store and the engine: secrets from the process
+    /// environment and the keychain, where it mints them too, and Neon branches through the
+    /// Neon CLI when there is one. A workspace's Neon project is its own (`ws set-neon`): the
+    /// CLI configures no default.
+    pub fn host(&self) -> &Host {
+        &self.host
     }
 
-    /// The host's Neon binding (see [`host`](Self::host)).
+    /// The host's Neon binding, or an error saying how to get the Neon CLI.
     pub fn neon_binding(&self) -> Result<Arc<NeonEnvironments>> {
-        let host = self.host()?;
-        Ok(Arc::clone(
-            host.neon().expect("`host` always binds Neon branches"),
-        ))
+        match self.host.neon() {
+            Some(neon) => Ok(Arc::clone(neon)),
+            None => Err(self.neon().err().unwrap_or_else(|| {
+                Error::other("the Neon CLI appeared after trestle started; run it again")
+            })),
+        }
     }
 
     /// Run `fut` to completion on a single-threaded runtime, then save what a fake engine
@@ -167,6 +154,30 @@ impl Ctx {
         let out = block_on(fut);
         self.engine.save()?;
         out
+    }
+}
+
+/// The host `Ctx::open` builds (see [`Ctx::host`]).
+fn host(store: &Arc<Store>, engine: &CliEngine, secrets: &SecretStore, home: &Path) -> Host {
+    let providers = SecretProviders::new()
+        .with(EnvProvider)
+        .with(secrets.clone());
+    let mut host = Host::new(Arc::clone(store), Arc::new(engine.clone()))
+        .with_home(home)
+        .with_secrets(Arc::new(secrets.clone()), providers);
+    // Instances bound to a Neon branch take its overlay. Without the Neon CLI nothing can be
+    // bound, and a pure compose environment never needs it.
+    if let Ok(neon) = NeonCli::new() {
+        host = host.with_neon(
+            Arc::new(neon),
+            Arc::new(secrets.clone()),
+            ProjectDefaults::default(),
+        );
+    }
+    if engine.is_fake() {
+        host.without_port_probe()
+    } else {
+        host
     }
 }
 
@@ -247,6 +258,10 @@ impl CliEngine {
         #[cfg(feature = "test-engine")]
         if let CliEngine::Fake(engine, path) = self {
             let projects: Vec<String> = engine.projects().into_iter().collect();
+            // Nothing ran and nothing did before: leave no file, as Docker leaves no trace.
+            if projects.is_empty() && !path.exists() {
+                return Ok(());
+            }
             let text = serde_json::to_string(&projects).map_err(|e| Error::other(e.to_string()))?;
             std::fs::write(path, text).map_err(|e| Error::io_at(path, e))?;
         }

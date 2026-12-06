@@ -74,6 +74,10 @@ pub enum Error {
     #[error(transparent)]
     Instance(#[from] olai_stack_runtime::InstanceError),
 
+    /// The environment host's runner failed (`up`, `down`, …).
+    #[error("{}", run_message(.0))]
+    Run(olai_stack_host::run::RunError),
+
     #[error(transparent)]
     Engine(#[from] olai_stack_runtime::Error),
 
@@ -135,5 +139,24 @@ impl Error {
     /// A failed interactive prompt (a terminal read or write error from `cliclack`).
     pub fn prompt(source: std::io::Error) -> Self {
         Self::other(format!("prompt failed: {source}"))
+    }
+}
+
+/// `e` as one message: with what Compose printed, when it failed.
+fn run_message(e: &olai_stack_host::run::RunError) -> String {
+    match e {
+        olai_stack_host::run::RunError::Compose { message, output }
+            if !output.trim().is_empty() =>
+        {
+            format!("{message}: {}", output.trim_end())
+        }
+        e => e.to_string(),
+    }
+}
+
+// Not `#[from]`: that would make the runner's error the source too, and the CLI print it twice.
+impl From<olai_stack_host::run::RunError> for Error {
+    fn from(e: olai_stack_host::run::RunError) -> Self {
+        Error::Run(e)
     }
 }
