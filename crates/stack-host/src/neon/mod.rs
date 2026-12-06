@@ -30,6 +30,7 @@ use olai_stack_state::{
 use olai_stack_topology::NeonRequirements;
 use serde::{Deserialize, Serialize};
 
+use crate::services::ServiceRoot;
 use crate::toolchain::System;
 
 pub mod gateway;
@@ -357,16 +358,6 @@ pub struct BoundBranch {
     pub name: String,
     /// What it runs as functions for the instance, by their [`FunctionKeys`] key.
     pub functions: Vec<String>,
-}
-
-/// A function the binding runs, and the URL it is invoked at.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct FunctionRoot {
-    /// Its [`FunctionKeys`] key.
-    pub key: String,
-    pub url: String,
 }
 
 /// The instance's Neon binding, if it has one.
@@ -860,14 +851,14 @@ impl NeonEnvironments {
         &self,
         binding: &NeonBinding,
         keys: &dyn FunctionKeys,
-    ) -> Result<Vec<FunctionRoot>> {
-        let mut roots: Vec<FunctionRoot> = self
+    ) -> Result<Vec<ServiceRoot>> {
+        let mut roots: Vec<ServiceRoot> = self
             .neon
             .functions(&binding.project_id, &binding.branch)
             .await?
             .into_iter()
             .filter(|f| binding.functions.contains_key(&f.slug))
-            .map(|f| FunctionRoot {
+            .map(|f| ServiceRoot {
                 key: keys.function(&f.slug),
                 url: f.invocation_url,
             })

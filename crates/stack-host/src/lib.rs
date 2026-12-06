@@ -19,12 +19,15 @@
 //!   a running instance's MLflow AI Gateway.
 //! - [`run`]: the instance runner: start, stop, reconcile, logs and `changes()` over
 //!   olai-stack-runtime's instances, the secrets a start mints and the keyrings it makes.
+//! - [`services`]: the service directory behind `@open-lakehouse/host`: each service's key,
+//!   its root on a running instance's gateway or its Neon branch from the host, a container
+//!   or a remote site, its UI, and (feature `proxy`) the proxy behind `ServiceBinding.fetch`.
 //! - `token_endpoint` (feature `token-endpoint`): those tokens for an instance's
 //!   containers, as the Databricks SDK's metadata service.
 //! - `testing` (feature `testing`): a fake Databricks CLI and an in-memory keychain.
 //!
-//! The crate grows one area at a time (see `docs/environment-host.md`): next the service
-//! directory and proxy.
+//! The crate grows one area at a time (see `docs/environment-host.md`): next the host server
+//! and its MCP tools.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 use std::path::PathBuf;
@@ -44,6 +47,7 @@ pub mod kube;
 pub mod models;
 pub mod neon;
 pub mod run;
+pub mod services;
 #[cfg(any(test, feature = "testing"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod testing;

@@ -13,9 +13,9 @@
 //! (or refuses a revision that runs on Neon unbound), and, with the `token-endpoint` feature,
 //! serves its Databricks profile's tokens.
 //!
-//! Two seams keep product code out: [`ModuleKeys`] names the modules and functions as a front
-//! end's views address them ([`Host::with_keys`]), and a [`StartCheck`] refuses a revision a
-//! front end won't run ([`Host::with_start_check`]).
+//! Modules and functions are named by their [service keys](crate::services::ServiceKeys), as
+//! a front end's service directory lists them. A [`StartCheck`] keeps product code out: it
+//! refuses a revision a front end won't run ([`Host::with_start_check`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -39,7 +39,8 @@ use olai_stack_topology::{Catalog, NeonRequirements, Plan, Selection, baseline_c
 use serde::Serialize;
 
 use crate::Host;
-use crate::neon::{self, BoundBranch, Branch, FunctionKeys, NeonNeeds, NeonTarget, SecretSink};
+use crate::neon::{self, BoundBranch, Branch, NeonNeeds, NeonTarget, SecretSink};
+use crate::services::{ServiceKeys, ServiceRoot};
 
 pub mod secrets;
 #[cfg(test)]
@@ -59,34 +60,6 @@ const FROM_SOURCES: [&str; 3] = [
     olai_stack_runtime::neon::AI_GATEWAY_BASE_URL_VAR,
     olai_stack_runtime::neon::AI_GATEWAY_TOKEN_VAR,
 ];
-
-/// What a front end's views address a module or function by: the key its directory lists
-/// the service under. The default ([`ModuleIds`]) is the module id and the function's slug.
-pub trait ModuleKeys: FunctionKeys + Send {
-    /// The key of module `id`.
-    fn module(&self, id: &str) -> String;
-}
-
-/// Module ids and function slugs, as they are.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ModuleIds;
-
-impl FunctionKeys for ModuleIds {
-    fn function(&self, slug: &str) -> String {
-        slug.to_owned()
-    }
-}
-
-impl ModuleKeys for ModuleIds {
-    fn module(&self, id: &str) -> String {
-        id.to_owned()
-    }
-}
-
-/// Makes the [`ModuleKeys`] of a revision from the catalog it plans with and what it needs of
-/// a Neon branch ([`Host::with_keys`]).
-pub type KeysFactory =
-    Arc<dyn Fn(&Catalog, &NeonRequirements) -> Box<dyn ModuleKeys> + Send + Sync>;
 
 /// Refuses to start a revision, saying why ([`Host::with_start_check`]).
 pub type StartCheck = Arc<dyn Fn(&Revision) -> std::result::Result<(), String> + Send + Sync>;
@@ -225,7 +198,6 @@ pub(crate) struct RunConfig {
     pub(crate) home: std::path::PathBuf,
     pub(crate) secrets: Option<Arc<dyn SecretSink>>,
     pub(crate) providers: SecretProviders,
-    pub(crate) keys: KeysFactory,
     pub(crate) start_check: Option<StartCheck>,
     pub(crate) wait_timeout: Option<Duration>,
     pub(crate) port_probe: bool,
@@ -240,7 +212,6 @@ impl RunConfig {
             home,
             secrets: None,
             providers: SecretProviders::new().with(EnvProvider),
-            keys: Arc::new(|_, _| Box::new(ModuleIds)),
             start_check: None,
             wait_timeout: None,
             port_probe: true,
@@ -256,7 +227,7 @@ impl RunConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ServiceRow {
     pub service: String,
-    /// The key the views address the service's module by ([`ModuleKeys`]), from the
+    /// The key the views address the service's module by ([`ServiceKeys`](crate::services::ServiceKeys)), from the
     /// revision's plan. A service's name needn't be its module's. `None` for a container the
     /// plan doesn't list, such as a module's one-shot helper.
     pub module: Option<String>,
@@ -723,13 +694,6 @@ impl Host {
         self
     }
 
-    /// The host, naming modules and functions with the [`ModuleKeys`] `keys` makes per
-    /// revision ([`ModuleIds`] without).
-    pub fn with_keys(mut self, keys: KeysFactory) -> Self {
-        self.run.keys = keys;
-        self
-    }
-
     /// The host, refusing to start a revision `check` refuses, before it stops or starts
     /// anything.
     pub fn with_start_check(mut self, check: StartCheck) -> Self {
@@ -881,9 +845,9 @@ impl Host {
         })
     }
 
-    /// The [`ModuleKeys`] of a revision planned with `catalog`, needing `req` of a branch.
-    pub fn keys(&self, catalog: &Catalog, req: &NeonRequirements) -> Box<dyn ModuleKeys> {
-        (self.run.keys)(catalog, req)
+    /// The [`ServiceKeys`] of a revision planned with `catalog`, needing `req` of a branch.
+    pub fn keys(&self, catalog: &Catalog, req: &NeonRequirements) -> ServiceKeys {
+        ServiceKeys::new(catalog, req)
     }
 
     /// What revision `revision` of `env` needs of a Neon branch, from its plan, and the keys
@@ -892,7 +856,7 @@ impl Host {
         &self,
         env: &EnvironmentId,
         revision: u32,
-    ) -> Result<(NeonRequirements, Box<dyn ModuleKeys>)> {
+    ) -> Result<(NeonRequirements, ServiceKeys)> {
         let (plan, catalog) = self.revision_plan(&env.0, revision)?;
         let req = plan.neon_requirements();
         let keys = self.keys(&catalog, &req);
@@ -1074,7 +1038,7 @@ impl Host {
 
     /// The keys the views address the services of revision `revision` of `env` by. Without
     /// a plan, functions keep their slugs.
-    fn service_keys(&self, env: &EnvironmentId, revision: u32) -> Result<Box<dyn ModuleKeys>> {
+    fn service_keys(&self, env: &EnvironmentId, revision: u32) -> Result<ServiceKeys> {
         match self.requirements(env, revision) {
             Ok((_, keys)) => Ok(keys),
             Err(RunError::Other { .. }) => {
@@ -1092,7 +1056,7 @@ impl Host {
         match env.head {
             Some(head) => {
                 let (req, keys) = self.requirements(&env.id, head)?;
-                Ok(NeonNeeds::of(&req, keys.as_ref()))
+                Ok(NeonNeeds::of(&req, &keys))
             }
             None => Ok(NeonNeeds::default()),
         }
@@ -1100,16 +1064,13 @@ impl Host {
 
     /// The URLs of the functions the instance's branch runs for it, by the key the views
     /// address them by (none when it isn't bound to one).
-    pub async fn function_roots(&self, instance_id: &str) -> Result<Vec<neon::FunctionRoot>> {
+    pub async fn function_roots(&self, instance_id: &str) -> Result<Vec<ServiceRoot>> {
         let instance = self.store.instance(&self::instance_id(instance_id))?;
         let Some(binding) = neon::binding_of(&instance) else {
             return Ok(Vec::new());
         };
         let keys = self.service_keys(&instance.environment, instance.revision)?;
-        Ok(self
-            .neon_binding()?
-            .function_roots(&binding, keys.as_ref())
-            .await?)
+        Ok(self.neon_binding()?.function_roots(&binding, &keys).await?)
     }
 
     /// Before branch `branch_id` goes: unbind the workspace's stopped instances on it.
@@ -1229,7 +1190,7 @@ impl Host {
                 None if !req.is_empty() => {
                     return Err(RunError::NeedsBranch {
                         env: env.name.clone(),
-                        needs: NeonNeeds::of(&req, keys.as_ref()).describe(),
+                        needs: NeonNeeds::of(&req, &keys).describe(),
                     });
                 }
                 None => {}
@@ -1691,7 +1652,7 @@ impl Host {
             project,
             gateway_url,
             services,
-            branch: neon::bound_branch(instance, keys.as_ref()),
+            branch: neon::bound_branch(instance, &keys),
             models_problem: self.models_problem(instance),
         })
     }
@@ -1732,7 +1693,11 @@ impl Host {
         self.placed(&instance, &env.name)
     }
 
-    fn placed(&self, instance: &Instance, env_name: &str) -> Result<(EnvManifest, Catalog)> {
+    pub(crate) fn placed(
+        &self,
+        instance: &Instance,
+        env_name: &str,
+    ) -> Result<(EnvManifest, Catalog)> {
         let revision = self
             .store
             .revision(&instance.environment, instance.revision)?;
@@ -1746,7 +1711,7 @@ impl Host {
     }
 
     /// From the instance's plan at its placement: the gateway's URL from the host, and the
-    /// key of the module each compose service belongs to ([`ModuleKeys`]), by service name.
+    /// key of the module each compose service belongs to ([`ServiceKeys`]), by service name.
     fn plan_facts(
         &self,
         instance: &Instance,

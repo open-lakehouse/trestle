@@ -149,7 +149,7 @@ jobs:
         run: cargo msrv verify --manifest-path crates/stack-state/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-stack-host)
         # Not `specta`: the specta release candidate it pins needs a newer Rust.
-        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --features token-endpoint,testing,keychain
+        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --features token-endpoint,testing,keychain,proxy
       - name: Verify MSRV (olai-secret-server)
         run: cargo msrv verify --manifest-path crates/secret-server/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-key-service)
@@ -188,8 +188,8 @@ jobs:
         run: cargo test --locked --lib --tests -p olai-auth --features http,pdp-client
       - name: Run tests (olai-stack-runtime fake engine, Neon and host endpoint)
         run: cargo test --locked --lib --tests -p olai-stack-runtime --features testing,neon,host-endpoint
-      - name: Run tests (olai-stack-host token endpoint)
-        run: cargo test --locked --lib --tests -p olai-stack-host --features token-endpoint
+      - name: Run tests (olai-stack-host token endpoint and service proxy)
+        run: cargo test --locked --lib --tests -p olai-stack-host --features token-endpoint,proxy
       - name: Run tests (trestle CLI on the fake engine)
         run: cargo test --locked --lib --tests -p olai-trestle --features test-engine
       - name: Run tests (olai-vended-store protocol modules)

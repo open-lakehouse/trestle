@@ -17,7 +17,7 @@ The crate has no UI, Tauri or product dependency. Its parts move in one at a tim
 [`docs/environment-host.md`](https://github.com/open-lakehouse/trestle/blob/main/docs/environment-host.md)
 lays out: the deploy engine behind `trestle deploy` first, then the doctor and the
 Databricks binding, then the Neon binding, then the instance runner, then the Models
-choice, and next the service directory.
+choice, then the service directory and proxy, and next the host server.
 
 ## The deploy engine
 
@@ -77,9 +77,9 @@ environment's Databricks profile. `down`, `stop` and `stop_instance` take instan
 and drop an idle mesh network. `reconcile` matches the store to what runs after a
 restart, and `changes()` streams every instance's container and health events. The host
 also has `logs`, `health`, `summaries` (one `compose ls`), `workspace`, `effective_env`
-and `missing_secrets`. Two seams keep products out: `ModuleKeys` names modules as a
-front end's views do (`Host::with_keys`), and a `StartCheck` refuses a revision a front
-end won't run (`Host::with_start_check`).
+and `missing_secrets`. It names modules and functions by their service keys (below). A
+`StartCheck` keeps products out: it refuses a revision a front end won't run
+(`Host::with_start_check`).
 
 ## Models
 
@@ -94,12 +94,33 @@ gateway's problem or models (`Host::models_neon_gateway`). `Host::connect_agent`
 agent on the laptop reaches a running instance's MLflow AI Gateway. `trestle env models`
 shows and sets the choice.
 
+## Services
+
+`services` is the Rust side of `@open-lakehouse/host`'s service directory. A UI addresses a
+service by its key, `ServiceKeys`: the API its module serves where several implementations
+serve it (both Unity Catalog servers are `unity-catalog`), else its module id, and a function
+on a Neon branch by its module's key, never its slug. `Host::service_roots` gives each
+service's root on a running instance's gateway (under its own base path) from the host, from
+a container on the instance's network, or from a remote site, which reaches none of them.
+`Host::function_roots` gives the branch's functions, `Host::directory` binds both as a
+`StaticDirectory` (a function the gateway fronts is reached there but shows as remote), and
+`Host::service_uis` lists each UI on the instance's own host name (`<label>.localhost`), for
+a front end to pick the ones it opens in a window. A `CurrentDirectory` follows the
+environment a front end shows, under services bound by hand, and sends each remote service's
+bearer token (`ServiceTokens`). With the `proxy` feature, `services::Proxy` is the proxy behind
+`ServiceBinding.fetch`: it resolves a key and a path to a URL under the service's root
+(refusing a path that leaves it), adds the upstream's credential, streams the response, and
+can serve a front end's own axum routers in-process. A UI sees only `ServiceInfo` (a key and a
+placement). The `host_contract` test checks the keys and placements against the TypeScript
+package's.
+
 ## Features
 
 | Feature | Adds |
 |---|---|
 | `token-endpoint` | `token_endpoint` (an axum listener) and `Host::token_endpoints` |
-| `specta` | `specta::Type` on the doctor's, the profiles', the runner's and the Models types (Rust 1.93+) |
+| `proxy` | `services::Proxy`, the proxy behind `ServiceBinding.fetch` (axum for in-process routers) |
+| `specta` | `specta::Type` on the doctor's, the profiles', the runner's, the Models and the services' types (Rust 1.93+) |
 | `testing` | `testing::FakeCli`, a fake Databricks CLI, and `testing::MemorySecrets` / `MemoryProvider`, a keychain in memory |
 
 ## Neon

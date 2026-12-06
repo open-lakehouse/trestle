@@ -6,7 +6,8 @@
       "!**/dist/**/*",
       "!**/node_modules/**/*",
       "!**/pkg/**/*",
-      "!**/storybook-static/**/*"
+      "!**/storybook-static/**/*",
+      "!host/contract/**/*"
     ]
   },
   "linter": {
