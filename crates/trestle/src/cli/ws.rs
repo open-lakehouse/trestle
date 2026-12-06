@@ -435,12 +435,14 @@ pub(super) async fn remove_instances(
     // The instances go with what they are deleted with: their Neon storage credentials too.
     let bindings: Vec<_> = instances
         .iter()
-        .filter_map(super::neon::binding_of)
+        .filter_map(olai_stack_host::neon::binding_of)
         .collect();
     if !bindings.is_empty() {
-        let neon = ctx.neon()?;
+        let neon = ctx.neon_binding()?;
         for binding in &bindings {
-            super::neon::release(ctx, &neon, binding).await?;
+            neon.release(binding)
+                .await
+                .map_err(super::state::host_neon_err)?;
         }
     }
     Ok(())

@@ -248,7 +248,7 @@ a pin bump. Three things keep that cheap:
    and U2M tokens) and `token_endpoint` (the metadata service for containers).
    The Neon binding is in too: `neon` (per-environment targets, project resolution with
    the front end's defaults, branches and projects, binding and unbinding instances, and
-   a branch's AI Gateway).
+   a branch's AI Gateway). `trestle up --neon-branch` and `down --rm` bind through it.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.
