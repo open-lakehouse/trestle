@@ -16,8 +16,8 @@ It is built from three crates:
 The crate has no UI, Tauri or product dependency. Its parts move in one at a time, as
 [`docs/environment-host.md`](https://github.com/open-lakehouse/trestle/blob/main/docs/environment-host.md)
 lays out: the deploy engine behind `trestle deploy` first, then the doctor and the
-Databricks binding, then the Neon binding, and next the instance runner, models and the
-service directory.
+Databricks binding, then the Neon binding, then the instance runner, and next models and
+the service directory.
 
 ## The deploy engine
 
@@ -49,13 +49,28 @@ tokens to an instance's containers as the Databricks SDK's metadata service, one
 per instance and only for that profile's workspace. `ProfileSource` hands the URL to Compose
 as a credential, never as a stored variable.
 
+## The instance runner
+
+`run` starts, stops and reports instances over olai-stack-runtime's `Instances`, on the
+host's store and engine, so every front end on a machine sees the same instances.
+`Host::start` mints the secrets a revision declares as minted and gives each key it seals
+under a keyring (`run::secrets`). It binds the instance to a Neon branch when asked, or
+refuses a revision on Neon that has none. With `token-endpoint` it also serves the
+environment's Databricks profile. `down`, `stop` and `stop_instance` take instances down
+and drop an idle mesh network. `reconcile` matches the store to what runs after a
+restart, and `changes()` streams every instance's container and health events. The host
+also has `logs`, `health`, `summaries` (one `compose ls`), `workspace`, `effective_env`
+and `missing_secrets`. Two seams keep products out: `ModuleKeys` names modules as a
+front end's views do (`Host::with_keys`), and a `StartCheck` refuses a revision a front
+end won't run (`Host::with_start_check`).
+
 ## Features
 
 | Feature | Adds |
 |---|---|
 | `token-endpoint` | `token_endpoint` (an axum listener) and `Host::token_endpoints` |
-| `specta` | `specta::Type` on the doctor's and the profiles' types (Rust 1.93+) |
-| `testing` | `testing::FakeCli`, a fake Databricks CLI |
+| `specta` | `specta::Type` on the doctor's, the profiles' and the runner's types (Rust 1.93+) |
+| `testing` | `testing::FakeCli`, a fake Databricks CLI, and `testing::MemorySecrets` / `MemoryProvider`, a keychain in memory |
 
 ## Neon
 

@@ -12,14 +12,17 @@
 //! - [`databricks`]: the Databricks CLI's profiles and the tokens it mints.
 //! - [`neon`]: binding instances to Neon branches, the projects and branches to pick from,
 //!   and a branch's AI Gateway ([`Host::with_neon`]).
+//! - [`run`]: the instance runner: start, stop, reconcile, logs and `changes()` over
+//!   olai-stack-runtime's instances, the secrets a start mints and the keyrings it makes.
 //! - `token_endpoint` (feature `token-endpoint`): those tokens for an instance's
 //!   containers, as the Databricks SDK's metadata service.
 //! - `testing` (feature `testing`): a fake Databricks CLI and an in-memory keychain.
 //!
-//! The crate grows one area at a time (see `docs/environment-host.md`): next the instance
-//! runner, models and gateways, and the service directory and proxy.
+//! The crate grows one area at a time (see `docs/environment-host.md`): next models and
+//! gateways, and the service directory and proxy.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use olai_stack_runtime::ComposeEngine;
@@ -33,6 +36,7 @@ use toolchain::{DoctorReport, HostSystem, System};
 pub mod databricks;
 pub mod deploy;
 pub mod neon;
+pub mod run;
 #[cfg(any(test, feature = "testing"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod testing;
@@ -49,10 +53,14 @@ pub struct Host {
     #[cfg(feature = "token-endpoint")]
     endpoints: token_endpoint::TokenEndpoints,
     neon: Option<Arc<neon::NeonEnvironments>>,
+    run: run::RunConfig,
+    instances: olai_stack_runtime::Instances<run::HostEngine>,
 }
 
 impl Host {
     /// A host over `store`, running environments on `engine`, calling this machine's tools.
+    /// Instances render under the directory the store's database is in (`TRESTLE_HOME`);
+    /// [`with_home`](Self::with_home) puts them elsewhere.
     pub fn new(store: impl Into<Arc<Store>>, engine: Arc<dyn ComposeEngine>) -> Self {
         Self::with_system(store, engine, Arc::new(HostSystem))
     }
@@ -63,31 +71,74 @@ impl Host {
         engine: Arc<dyn ComposeEngine>,
         system: Arc<dyn System + Send + Sync>,
     ) -> Self {
+        let store: Arc<Store> = store.into();
+        let home = store
+            .path()
+            .parent()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let run = run::RunConfig::new(home);
+        #[cfg(feature = "token-endpoint")]
+        let endpoints = token_endpoint::TokenEndpoints::new(Arc::clone(&system));
+        let instances = run::build_instances(
+            &store,
+            &engine,
+            &run,
+            None,
+            #[cfg(feature = "token-endpoint")]
+            &endpoints,
+        );
         Host {
-            store: store.into(),
+            store,
             engine,
             #[cfg(feature = "token-endpoint")]
-            endpoints: token_endpoint::TokenEndpoints::new(Arc::clone(&system)),
+            endpoints,
             system,
             neon: None,
+            run,
+            instances,
         }
+    }
+
+    /// The host, rendering instances' trees under `home` (`<home>/instances/<id>`).
+    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.run.home = home.into();
+        self.rebuild();
+        self
+    }
+
+    /// The host, serving the Databricks token endpoints from `endpoints` (one reachable from
+    /// containers, say: [`TokenEndpoints::with_reach`](token_endpoint::TokenEndpoints::with_reach)).
+    #[cfg(feature = "token-endpoint")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "token-endpoint")))]
+    pub fn with_token_endpoints(mut self, endpoints: token_endpoint::TokenEndpoints) -> Self {
+        self.endpoints = endpoints;
+        self.rebuild();
+        self
     }
 
     /// The host, binding instances to Neon branches through `control` (the Neon CLI, or a
     /// fake), keeping credentials' secrets in `secrets`, and taking a project for workspaces
     /// without one from `defaults`.
     pub fn with_neon(
-        mut self,
+        self,
         control: Arc<dyn olai_stack_runtime::neon::NeonControl>,
         secrets: Arc<dyn neon::SecretSink>,
         defaults: neon::ProjectDefaults,
     ) -> Self {
-        self.neon = Some(Arc::new(neon::NeonEnvironments::new(
+        let neon = Arc::new(neon::NeonEnvironments::new(
             Arc::clone(&self.store),
             control,
             secrets,
             defaults,
-        )));
+        ));
+        self.with_neon_environments(neon)
+    }
+
+    /// The host, binding instances to Neon branches through `neon`, a binding the front end
+    /// holds too (over the same store).
+    pub fn with_neon_environments(mut self, neon: Arc<neon::NeonEnvironments>) -> Self {
+        self.neon = Some(neon);
+        self.rebuild();
         self
     }
 

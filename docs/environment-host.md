@@ -249,6 +249,11 @@ a pin bump. Three things keep that cheap:
    The Neon binding is in too: `neon` (per-environment targets, project resolution with
    the front end's defaults, branches and projects, binding and unbinding instances, and
    a branch's AI Gateway). `trestle up --neon-branch` and `down --rm` bind through it.
+   The instance runner is in as well: `run` (start, stop, `down`, reconcile, `changes()`,
+   logs, health, the effective environment, missing secrets, minted secrets and
+   keyrings, and the Neon and Databricks bindings at start). Front ends name modules
+   through the `ModuleKeys` seam and refuse revisions through a `StartCheck`. The
+   service UIs and their bindings stay with the service directory's slice.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.
