@@ -10,12 +10,14 @@
 //!   `kubectl`, `helm`, `kind`, `PATH`), and finding tools the way an app launched from the
 //!   Finder must.
 //! - [`databricks`]: the Databricks CLI's profiles and the tokens it mints.
+//! - [`neon`]: binding instances to Neon branches, the projects and branches to pick from,
+//!   and a branch's AI Gateway ([`Host::with_neon`]).
 //! - `token_endpoint` (feature `token-endpoint`): those tokens for an instance's
 //!   containers, as the Databricks SDK's metadata service.
-//! - `testing` (feature `testing`): a fake Databricks CLI.
+//! - `testing` (feature `testing`): a fake Databricks CLI and an in-memory keychain.
 //!
-//! The crate grows one area at a time (see `docs/environment-host.md`): next the Neon
-//! binding, the instance runner, models and gateways, and the service directory and proxy.
+//! The crate grows one area at a time (see `docs/environment-host.md`): next the instance
+//! runner, models and gateways, and the service directory and proxy.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 use std::sync::Arc;
@@ -30,6 +32,7 @@ use toolchain::{DoctorReport, HostSystem, System};
 
 pub mod databricks;
 pub mod deploy;
+pub mod neon;
 #[cfg(any(test, feature = "testing"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod testing;
@@ -40,36 +43,61 @@ pub mod toolchain;
 
 /// The environment host (see the [crate docs](crate)).
 pub struct Host {
-    store: Store,
+    store: Arc<Store>,
     engine: Arc<dyn ComposeEngine>,
     system: Arc<dyn System + Send + Sync>,
     #[cfg(feature = "token-endpoint")]
     endpoints: token_endpoint::TokenEndpoints,
+    neon: Option<Arc<neon::NeonEnvironments>>,
 }
 
 impl Host {
     /// A host over `store`, running environments on `engine`, calling this machine's tools.
-    pub fn new(store: Store, engine: Arc<dyn ComposeEngine>) -> Self {
+    pub fn new(store: impl Into<Arc<Store>>, engine: Arc<dyn ComposeEngine>) -> Self {
         Self::with_system(store, engine, Arc::new(HostSystem))
     }
 
     /// A host calling the tools of `system` (a fake, in tests).
     pub fn with_system(
-        store: Store,
+        store: impl Into<Arc<Store>>,
         engine: Arc<dyn ComposeEngine>,
         system: Arc<dyn System + Send + Sync>,
     ) -> Self {
         Host {
-            store,
+            store: store.into(),
             engine,
             #[cfg(feature = "token-endpoint")]
             endpoints: token_endpoint::TokenEndpoints::new(Arc::clone(&system)),
             system,
+            neon: None,
         }
     }
 
+    /// The host, binding instances to Neon branches through `control` (the Neon CLI, or a
+    /// fake), keeping credentials' secrets in `secrets`, and taking a project for workspaces
+    /// without one from `defaults`.
+    pub fn with_neon(
+        mut self,
+        control: Arc<dyn olai_stack_runtime::neon::NeonControl>,
+        secrets: Arc<dyn neon::SecretSink>,
+        defaults: neon::ProjectDefaults,
+    ) -> Self {
+        self.neon = Some(Arc::new(neon::NeonEnvironments::new(
+            Arc::clone(&self.store),
+            control,
+            secrets,
+            defaults,
+        )));
+        self
+    }
+
+    /// The Neon binding, if the host has one ([`with_neon`](Self::with_neon)).
+    pub fn neon(&self) -> Option<&Arc<neon::NeonEnvironments>> {
+        self.neon.as_ref()
+    }
+
     /// The state store.
-    pub fn store(&self) -> &Store {
+    pub fn store(&self) -> &Arc<Store> {
         &self.store
     }
 
@@ -160,5 +188,27 @@ mod tests {
         let report = host.doctor();
         assert!(matches!(report.databricks, toolchain::Tool::Broken { .. }));
         assert!(report.databricks_problems.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_host_binds_neon_branches_over_its_own_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("state.db")).unwrap());
+        let host = Host::new(Arc::clone(&store), Arc::new(FakeEngine::default()));
+        assert!(host.neon().is_none());
+        let ws = store.create_workspace("local", false).unwrap();
+        let fake = Arc::new(olai_stack_runtime::neon::FakeNeon::new("p"));
+        let host = host.with_neon(
+            fake,
+            Arc::new(testing::MemorySecrets::default()),
+            neon::ProjectDefaults {
+                env_var: None,
+                fallback: Some("p".into()),
+            },
+        );
+        let neon = host.neon().unwrap();
+        let branches = neon.branches(&ws.id.0, None).await.unwrap();
+        assert_eq!(branches.project_id, "p");
+        assert_eq!(branches.branches[0].name, "main");
     }
 }

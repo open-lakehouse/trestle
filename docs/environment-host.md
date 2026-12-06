@@ -246,6 +246,9 @@ a pin bump. Three things keep that cheap:
    The first slice is in: `olai-stack-host`'s `toolchain` (the doctor, which also checks
    `kubectl`, `helm`, `kind` and the Databricks CLI's bundles), `databricks` (CLI profiles
    and U2M tokens) and `token_endpoint` (the metadata service for containers).
+   The Neon binding is in too: `neon` (per-environment targets, project resolution with
+   the front end's defaults, branches and projects, binding and unbinding instances, and
+   a branch's AI Gateway).
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.

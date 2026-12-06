@@ -149,7 +149,7 @@ jobs:
         run: cargo msrv verify --manifest-path crates/stack-state/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-stack-host)
         # Not `specta`: the specta release candidate it pins needs a newer Rust.
-        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --features token-endpoint,testing
+        run: cargo msrv verify --manifest-path crates/stack-host/Cargo.toml -- cargo check --locked --features token-endpoint,testing,keychain
       - name: Verify MSRV (olai-secret-server)
         run: cargo msrv verify --manifest-path crates/secret-server/Cargo.toml -- cargo check --locked
       - name: Verify MSRV (olai-key-service)

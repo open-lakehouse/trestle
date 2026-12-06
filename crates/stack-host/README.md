@@ -16,8 +16,8 @@ It is built from three crates:
 The crate has no UI, Tauri or product dependency. Its parts move in one at a time, as
 [`docs/environment-host.md`](https://github.com/open-lakehouse/trestle/blob/main/docs/environment-host.md)
 lays out: the deploy engine behind `trestle deploy` first, then the doctor and the
-Databricks binding, then the Neon binding, the instance runner, models and the service
-directory.
+Databricks binding, then the Neon binding, and next the instance runner, models and the
+service directory.
 
 ## The deploy engine
 
@@ -56,3 +56,16 @@ as a credential, never as a stored variable.
 | `token-endpoint` | `token_endpoint` (an axum listener) and `Host::token_endpoints` |
 | `specta` | `specta::Type` on the doctor's and the profiles' types (Rust 1.93+) |
 | `testing` | `testing::FakeCli`, a fake Databricks CLI |
+
+## Neon
+
+`neon::NeonEnvironments` (on a `Host` through `Host::with_neon`) binds an instance to a
+branch of a Neon project, the way `trestle up --neon-branch` does: it checks the branch for
+the plan's functions, creates its missing databases and buckets, and mints storage and AI
+Gateway credentials whose secrets go to a `SecretSink` (the OS keychain with the `keychain`
+feature). The binding is the instance's `neon` source, which `olai-stack-runtime` resolves at
+start. Each environment may target its own branch and project (`NeonTarget`). Without one, the
+project is the workspace's (`trestle ws set-neon`), else the one the front end's
+`ProjectDefaults` name. It also lists and creates branches and projects, deletes or resets only
+branches trestle created, and reports what a branch's AI Gateway can serve
+(`neon::gateway`).
