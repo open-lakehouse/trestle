@@ -261,6 +261,11 @@ a pin bump. Three things keep that cheap:
    or `omnigent`; whether each upstream can serve; how an agent reaches a running
    instance's MLflow AI Gateway). `trestle env models` shows and sets it from the CLI, under
    the desktop's rule: the knob commits when it's the draft's only change.
+   The Kubernetes binding is in (#486 step 5): `kube` (a kube context and namespace per
+   instance, recorded as its `kube` source, the doctor's `kubectl`/`helm`/`kind` gating the
+   start) and, with the `kubernetes` feature, an engine over `helm` and `kubectl` behind the
+   runner's engine seam. `trestle up --kube-context <context>` binds through it; kind and a
+   real cluster differ only in the context.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.
@@ -276,7 +281,7 @@ a pin bump. Three things keep that cheap:
 | luminescent-lakehouse#113 (template repo) | Becomes `trestle init` output for the luminescent distribution |
 | luminescent-lakehouse#303, #364 (rendered repo e2e) | Unchanged; run with whichever deploy CLI exists then |
 | #497, #498, #499 | Unchanged; #499's manifest-per-revision is step 1's storage |
-| #486 step 5 (Kubernetes) | Renderer and runtime engine unchanged; the binding goes into the host |
+| #486 step 5 (Kubernetes) | Done as a spike: the renderer in `olai-stack-topology`, the binding and engine in the host |
 | luminescent-lakehouse#289's desktop placement item | Becomes "the desktop on `olai-stack-host`" (step 3) |
 
 ## Open questions

@@ -36,6 +36,16 @@ pub struct UpArgs {
     #[clap(long, value_name = "BRANCH")]
     pub neon_branch: Option<String>,
 
+    /// Run the instance on this kube context (a revision on the Kubernetes target; kind's
+    /// are `kind-<cluster>`). A bound instance stays bound.
+    #[clap(long, value_name = "CONTEXT")]
+    pub kube_context: Option<String>,
+
+    /// The namespace (and Helm release) on the kube context; the instance's own by default
+    /// (its project, `<ws>-<env>-r<n>`).
+    #[clap(long, value_name = "NAMESPACE", requires = "kube_context")]
+    pub namespace: Option<String>,
+
     /// How long a branch `--neon-branch new` creates lives, e.g. `12h`, `7d`.
     #[clap(long, default_value = super::neon::DEFAULT_TTL, value_parser = super::neon::parse_ttl, requires = "neon_branch")]
     pub ttl: std::time::Duration,
@@ -191,8 +201,16 @@ pub fn run_up(args: UpArgs) -> Result<()> {
         }
         None => {}
     }
+    let kube = args
+        .kube_context
+        .clone()
+        .map(|context| olai_stack_host::kube::KubeBinding {
+            context,
+            namespace: args.namespace.clone(),
+        });
     let opts = StartOptions {
         revision: Some(rev.number()),
+        kube: kube.as_ref(),
         ..Default::default()
     };
     let started = ctx
@@ -218,6 +236,11 @@ pub fn run_up(args: UpArgs) -> Result<()> {
                 );
                 e.with_hint(hint)
             }
+            Error::Run(RunError::NeedsKubeContext { .. }) => e.with_hint(
+                "`--kube-context <context>` (`kubectl config get-contexts`; a kind cluster's is \
+                 `kind-<cluster>`)",
+            ),
+            Error::Run(RunError::Toolchain { .. }) => e.with_hint("`trestle doctor`"),
             _ => e,
         })?;
     let mut keyrings = false;
@@ -237,10 +260,39 @@ pub fn run_up(args: UpArgs) -> Result<()> {
         status.project,
         status.slot.unwrap_or_default()
     );
-    if let Some(url) = status.gateway_url {
+    if let (Some(url), Some(binding)) = (
+        &status.gateway_url,
+        &kube_binding_of(&ctx, &env, rev.number())?,
+    ) {
+        // Nothing binds a host port on a cluster: the gateway is reached through a forward.
+        let port = url
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.trim_end_matches('/').parse::<u16>().ok())
+            .unwrap_or(9080);
+        println!(
+            "  gateway: {url} once forwarded: `kubectl --context {} -n {} port-forward svc/envoy {port}:{}`",
+            binding.context,
+            binding.namespace_for(&status.project),
+            rev.manifest().context.gateway_internal_port,
+        );
+    } else if let Some(url) = status.gateway_url {
         println!("  gateway: {url}");
     }
     Ok(())
+}
+
+/// The kube binding of the instance running revision `revision` of `env`, if it has one.
+fn kube_binding_of(
+    ctx: &Ctx,
+    env: &olai_stack_state::Environment,
+    revision: u32,
+) -> Result<Option<olai_stack_host::kube::KubeBinding>> {
+    Ok(ctx
+        .store
+        .instances_of(&env.id)?
+        .iter()
+        .filter(|i| i.revision == revision)
+        .find_map(olai_stack_host::kube::binding_of))
 }
 
 /// What a plan needs of a Neon branch, in a few words.
@@ -301,6 +353,9 @@ struct PsRow {
     /// The Neon branch it is bound to, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     neon_branch: Option<String>,
+    /// The kube context it runs on, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kube_context: Option<String>,
 }
 
 pub fn run_ps(args: PsArgs) -> Result<()> {
@@ -322,6 +377,7 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
             desired: r.desired,
             containers: r.containers,
             neon_branch: r.neon_branch,
+            kube_context: r.kube_context,
         })
         .collect();
     emit(args.json, "instances", &rows, |rows| {
@@ -351,8 +407,12 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
                 .neon_branch
                 .as_ref()
                 .map_or(String::new(), |b| format!("  neon:{b}"));
+            let kube = r
+                .kube_context
+                .as_ref()
+                .map_or(String::new(), |c| format!("  kube:{c}"));
             println!(
-                "{:<28} {:>4} {desired:<8} {containers}{neon}",
+                "{:<28} {:>4} {desired:<8} {containers}{neon}{kube}",
                 format!("{}/{}@{}", r.workspace, r.environment, r.revision),
                 r.slot.map_or("-".to_owned(), |s| s.to_string()),
             );

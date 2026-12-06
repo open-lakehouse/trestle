@@ -610,7 +610,10 @@ impl<E: ComposeEngine> Instances<E> {
         if materialized.host.is_some() && self.host_endpoint.is_none() {
             return Err(InstanceError::NoHostEndpoint);
         }
-        if self.probe_ports {
+        // A cluster binds no host ports: its gateway is reached through a forward.
+        let binds_host_ports =
+            materialized.plan.target != olai_stack_topology::TargetId::kubernetes();
+        if self.probe_ports && binds_host_ports {
             let running = self
                 .engine
                 .ls()
