@@ -10,12 +10,13 @@ use std::collections::BTreeMap;
 
 use clap::Args;
 use futures::StreamExt;
+use olai_stack_host::neon::{Branch, binding_of};
 use olai_stack_runtime::{Health, LogOptions, remove_mesh_if_idle};
 use olai_stack_state::{Desired, Instance};
 use serde::Serialize;
 
 use super::output::emit;
-use super::state::{Ctx, project_of, running_projects};
+use super::state::{Ctx, host_neon_err, project_of, running_projects};
 use super::target::{Rev, Target, revision};
 use crate::error::{Error, Result};
 
@@ -157,15 +158,22 @@ pub fn run_up(args: UpArgs) -> Result<()> {
     let req = super::neon::requirements(&rev)?;
     match &args.neon_branch {
         Some(branch) => {
-            let binding = ctx.block_on(super::neon::bind_instance(
-                &ctx, &ws, &env, &rev, &instance, branch, args.ttl, &req,
-            ))?;
+            let neon = ctx.neon_binding()?;
+            let branch = match branch.as_str() {
+                "new" => Branch::New(args.ttl),
+                branch => Branch::Existing(branch),
+            };
+            let binding = ctx.block_on(async {
+                neon.bind_branch(&ws, &env, &instance, rev.number(), None, branch, &req)
+                    .await
+                    .map_err(host_neon_err)
+            })?;
             println!(
                 "bound to Neon branch `{}` ({})",
                 binding.branch_name, binding.branch
             );
         }
-        None if !req.is_empty() && super::neon::binding_of(&instance).is_none() => {
+        None if !req.is_empty() && binding_of(&instance).is_none() => {
             return Err(Error::other(format!(
                 "{}/{} r{} runs on Neon ({}), but the instance is bound to no branch",
                 ws.name,
@@ -256,8 +264,11 @@ pub fn run_down(args: DownArgs) -> Result<()> {
             if args.rm {
                 runtime.remove(&instance.id, args.volumes).await?;
                 // A removed instance's storage credential goes too.
-                if let Some(binding) = super::neon::binding_of(instance) {
-                    super::neon::release(&ctx, &ctx.neon()?, &binding).await?;
+                if let Some(binding) = binding_of(instance) {
+                    ctx.neon_binding()?
+                        .release(&binding)
+                        .await
+                        .map_err(host_neon_err)?;
                 }
                 println!("removed {project}");
             } else if known || instance.desired == Desired::Running {
@@ -317,7 +328,7 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
             .find(|p| p.name == project)
             .map(|p| p.states.clone())
             .unwrap_or_default();
-        let neon_branch = super::neon::binding_of(&i).map(|b| b.branch_name);
+        let neon_branch = binding_of(&i).map(|b| b.branch_name);
         rows.push(PsRow {
             neon_branch,
             workspace: ws.name,

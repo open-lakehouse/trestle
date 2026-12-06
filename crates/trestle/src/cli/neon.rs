@@ -4,22 +4,23 @@
 //! A workspace names its Neon project once (`trestle ws set-neon`). `trestle up <ws>/<env>
 //! --neon-branch <branch>` then binds the instance to a branch of it (`new` creates one, owned
 //! by trestle and expiring), and the branch supplies the Postgres, object storage and function
-//! URLs the revision's Neon-hosted placements need. Everything goes through the Neon CLI.
+//! URLs the revision's Neon-hosted placements need. Everything goes through the Neon CLI;
+//! binding goes through the environment host's (`olai_stack_host::neon`), as a desktop app
+//! binds.
 
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use olai_stack_runtime::neon::{
-    CredentialRef, NEON_SOURCE, NeonBinding, NeonControl, StorageCredentialRef, bind,
-    bind_ai_gateway, create_owned_branch, delete_owned_branch, expires_in, reset_owned_branch,
-    unbind,
+    NEON_SOURCE, NeonControl, create_owned_branch, delete_owned_branch, expires_in,
+    reset_owned_branch,
 };
-use olai_stack_state::{Environment, Instance, Revision, SecretRef, SourceBinding, Workspace};
+use olai_stack_state::{Revision, Workspace};
 use olai_stack_topology::NeonRequirements;
 use serde::Serialize;
 
 use super::output::emit;
-use super::state::{Ctx, KEYCHAIN, neon_err};
+use super::state::{Ctx, neon_err};
 use super::target::find_workspace;
 use crate::error::{Error, Result};
 
@@ -228,143 +229,6 @@ async fn create(ctx: &Ctx, neon: &dyn NeonControl, args: CreateArgs) -> Result<(
 pub(super) fn requirements(revision: &Revision) -> Result<NeonRequirements> {
     let plan = super::env_store::plan_revision(revision)?;
     Ok(plan.neon_requirements())
-}
-
-/// The instance's Neon binding, if it has one.
-pub(super) fn binding_of(instance: &Instance) -> Option<NeonBinding> {
-    instance
-        .sources
-        .iter()
-        .find(|s| s.name == NEON_SOURCE)
-        .and_then(|s| serde_json::from_value(s.config.clone()).ok())
-}
-
-/// Bind the instance to `branch` (`new`: a branch created for it, living `ttl`), unless it is
-/// bound to it already. A binding to another branch is undone first.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn bind_instance(
-    ctx: &Ctx,
-    ws: &Workspace,
-    env: &Environment,
-    revision: &Revision,
-    instance: &Instance,
-    branch: &str,
-    ttl: Duration,
-    req: &NeonRequirements,
-) -> Result<NeonBinding> {
-    let neon = ctx.neon()?;
-    let (project, parent) = neon_project(ws)?;
-    let branch = if branch == "new" {
-        let name = format!("{}-{}-r{}", ws.name, env.name, revision.number());
-        create_owned_branch(
-            &neon,
-            &project,
-            &name,
-            parent.as_deref(),
-            Some(expires_in(ttl)),
-            Some(&instance.id.0),
-        )
-        .await
-        .map_err(neon_err)?
-        .id
-    } else {
-        branch.to_owned()
-    };
-    if let Some(current) = binding_of(instance) {
-        if current.branch == branch || current.branch_name == branch {
-            return Ok(current);
-        }
-        unbind_instance(ctx, &neon, instance).await?;
-    }
-    let credential_name = format!("trestle-{}", instance.id);
-    let (mut binding, credential) = bind(&neon, &project, &branch, req, &credential_name)
-        .await
-        .map_err(neon_err)?;
-    let key_of = |token_id: &str| {
-        format!(
-            "neon/{}/{}/r{}/{token_id}",
-            ws.name,
-            env.name,
-            revision.number(),
-        )
-    };
-    if let Some(credential) = credential {
-        let key = key_of(&credential.token_id);
-        ctx.secrets().set(&key, &credential.secret_access_key)?;
-        binding.storage_credential = Some(StorageCredentialRef {
-            token_id: credential.token_id,
-            secret: SecretRef {
-                provider: KEYCHAIN.into(),
-                key,
-            },
-        });
-    }
-    if req.ai_gateway {
-        let minted =
-            bind_ai_gateway(&neon, &binding, &format!("{credential_name}-ai-gateway")).await;
-        let credential = match minted {
-            Ok(credential) => credential,
-            Err(e) => {
-                // Don't leave the storage credential behind.
-                release(ctx, &neon, &binding).await?;
-                return Err(neon_err(e));
-            }
-        };
-        let key = key_of(&credential.token_id);
-        ctx.secrets().set(&key, &credential.token)?;
-        binding.ai_gateway_credential = Some(CredentialRef {
-            token_id: credential.token_id,
-            secret: SecretRef {
-                provider: KEYCHAIN.into(),
-                key,
-            },
-        });
-    }
-    let config = serde_json::to_value(&binding).map_err(|e| Error::other(e.to_string()))?;
-    let mut sources: Vec<SourceBinding> = instance
-        .sources
-        .iter()
-        .filter(|s| s.name != NEON_SOURCE)
-        .cloned()
-        .collect();
-    sources.push(SourceBinding::new(NEON_SOURCE).with_config(config));
-    ctx.store.set_sources(&instance.id, &sources)?;
-    Ok(binding)
-}
-
-/// Undo the instance's Neon binding: revoke its storage credential, forget the secret and drop
-/// the source.
-pub(super) async fn unbind_instance(
-    ctx: &Ctx,
-    neon: &dyn NeonControl,
-    instance: &Instance,
-) -> Result<()> {
-    let Some(binding) = binding_of(instance) else {
-        return Ok(());
-    };
-    release(ctx, neon, &binding).await?;
-    let sources: Vec<SourceBinding> = instance
-        .sources
-        .iter()
-        .filter(|s| s.name != NEON_SOURCE)
-        .cloned()
-        .collect();
-    ctx.store.set_sources(&instance.id, &sources)?;
-    Ok(())
-}
-
-/// Revoke the binding's credentials and forget their secrets.
-pub(super) async fn release(
-    ctx: &Ctx,
-    neon: &dyn NeonControl,
-    binding: &NeonBinding,
-) -> Result<()> {
-    unbind(neon, binding).await.map_err(neon_err)?;
-    let credentials = [&binding.storage_credential, &binding.ai_gateway_credential];
-    for credential in credentials.into_iter().flatten() {
-        ctx.secrets().delete(&credential.secret.key)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use olai_stack_host::Host;
+use olai_stack_host::neon::{NeonEnvironments, ProjectDefaults, SecretSink};
 use olai_stack_runtime::neon::{NeonBranchSource, NeonCli, NeonError};
 use olai_stack_runtime::{
     ComposeEngine, DockerCli, DownOptions, EngineEvent, EngineStream, EnvProvider, EventFilter,
@@ -138,6 +140,27 @@ impl Ctx {
         &self.secrets
     }
 
+    /// The environment host over the store and the engine, binding Neon branches through the
+    /// Neon CLI with secrets in the keychain. A workspace's Neon project is its own (`ws
+    /// set-neon`): the CLI configures no default.
+    pub fn host(&self) -> Result<Host> {
+        Ok(
+            Host::new(Arc::clone(&self.store), Arc::new(self.engine.clone())).with_neon(
+                Arc::new(self.neon()?),
+                Arc::new(self.secrets.clone()),
+                ProjectDefaults::default(),
+            ),
+        )
+    }
+
+    /// The host's Neon binding (see [`host`](Self::host)).
+    pub fn neon_binding(&self) -> Result<Arc<NeonEnvironments>> {
+        let host = self.host()?;
+        Ok(Arc::clone(
+            host.neon().expect("`host` always binds Neon branches"),
+        ))
+    }
+
     /// Run `fut` to completion on a single-threaded runtime, then save what a fake engine
     /// holds.
     pub fn block_on<T>(&self, fut: impl std::future::Future<Output = Result<T>>) -> Result<T> {
@@ -163,6 +186,20 @@ pub(super) fn neon_err(e: NeonError) -> Error {
     match hint {
         Some(h) => Error::from(e).with_hint(h),
         None => e.into(),
+    }
+}
+
+/// The host's Neon `e`, with a hint at what to do about it.
+pub(super) fn host_neon_err(e: olai_stack_host::neon::Error) -> Error {
+    use olai_stack_host::neon::Error as E;
+    match e {
+        E::Neon(e) => neon_err(e),
+        E::State(e) => e.into(),
+        E::NoProject { workspace } => {
+            Error::other(format!("workspace `{workspace}` has no Neon project"))
+                .with_hint(format!("`trestle ws set-neon {workspace} --project <id>`"))
+        }
+        e => Error::other(e.to_string()),
     }
 }
 
@@ -317,6 +354,21 @@ impl SecretStore {
                 write_file_secrets(path, &map)
             }
         }
+    }
+}
+
+/// Where the host's Neon binding keeps its credentials' secrets.
+impl SecretSink for SecretStore {
+    fn provider(&self) -> &str {
+        KEYCHAIN
+    }
+
+    fn set(&self, key: &str, value: &str) -> std::result::Result<(), String> {
+        SecretStore::set(self, key, &SecretValue::new(value)).map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, key: &str) -> std::result::Result<(), String> {
+        SecretStore::delete(self, key).map_err(|e| e.to_string())
     }
 }
 
