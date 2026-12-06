@@ -71,6 +71,15 @@ would, and every call is recorded with the environment it was given.
 Lifecycle calls take the variables to add to Compose's process environment
 (`UpOptions::env`). That is how credentials reach Compose; see below.
 
+An instance of a revision on the Kubernetes target runs on a kube context
+instead. `olai-stack-host`'s `HostEngine` implements `ComposeEngine` over both:
+it sends each call for an instance bound to a context (by its directory or
+project) to its `KubeEngine` (`helm upgrade --install`, `helm uninstall`,
+`kubectl get pods`, `kubectl logs`), the rest to Compose, and merges the
+listings. The launch environment becomes the release's launch Secret, applied
+on `kubectl`'s stdin. A start doesn't probe host ports for it: a cluster binds
+none.
+
 Helpers:
 
 - `probe_host_ports(&Plan)` binds each of `Plan::host_ports` on `0.0.0.0` to find

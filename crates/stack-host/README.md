@@ -41,6 +41,23 @@ launched from the Finder inherits launchd's bare `PATH`, so `toolchain::login_sh
 `toolchain::System` trait, so the report is tested against canned output. `trestle doctor`
 prints the report, and `trestle doctor --json` prints it as JSON in the shape a desktop app reads.
 
+## Kubernetes
+
+A revision on the Kubernetes target (`[context] target = "kubernetes"`) runs on a kube
+context, not Compose. `Host::start` binds the instance to the context `StartOptions::kube`
+names (`kube::KubeBinding`, kept as its `kube` source, so later starts reuse it), or refuses
+an unbound one (`RunError::NeedsKubeContext`). A start is gated on the doctor's `kubectl` and
+`helm` (and `kind`, for a `kind-*` context) and on the context being in the kubeconfig
+(`RunError::Toolchain`); a plan that reaches the host (`[context.kubernetes] host_access`) runs
+only on kind. With the `kubernetes` feature, `kube::KubeEngine` runs bound instances behind the
+runner's engine seam (`run::HostEngine` routes each instance to it or to Compose): `up`
+server-side-applies the release's namespace and its launch Secret on `kubectl`'s stdin, then
+`helm dependency build` and `helm upgrade --install --wait --wait-for-jobs`; `ps` and `health`
+read the pods, `logs` runs `kubectl logs`, and `down` uninstalls the release (with its
+namespace and claims, given `volumes`). `kube::FakeKubeCli` (with `testing`) scripts the tools
+in tests. Not yet: `logs --follow` and engine events for kube instances (a front end sees them
+change on reconcile).
+
 ## Databricks
 
 `databricks` lists the Databricks CLI's profiles and mints U2M tokens with

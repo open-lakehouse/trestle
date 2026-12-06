@@ -10,6 +10,8 @@
 //!   `kubectl`, `helm`, `kind`, `PATH`), and finding tools the way an app launched from the
 //!   Finder must.
 //! - [`databricks`]: the Databricks CLI's profiles and the tokens it mints.
+//! - [`kube`]: binding instances to a kube context, and (feature `kubernetes`) running them
+//!   there with `helm` and `kubectl`, gated by the doctor's Kubernetes tools.
 //! - [`neon`]: binding instances to Neon branches, the projects and branches to pick from,
 //!   and a branch's AI Gateway ([`Host::with_neon`]).
 //! - [`models`]: an environment's Models choice (provider keys, a Databricks profile, the
@@ -38,6 +40,7 @@ use toolchain::{DoctorReport, HostSystem, System};
 
 pub mod databricks;
 pub mod deploy;
+pub mod kube;
 pub mod models;
 pub mod neon;
 pub mod run;
@@ -80,7 +83,12 @@ impl Host {
             .path()
             .parent()
             .map_or_else(|| PathBuf::from("."), PathBuf::from);
-        let run = run::RunConfig::new(home);
+        #[allow(unused_mut)]
+        let mut run = run::RunConfig::new(home);
+        #[cfg(feature = "kubernetes")]
+        {
+            run.kube_cli = Some(Arc::new(kube::SystemKubeCli::new(Arc::clone(&system))));
+        }
         #[cfg(feature = "token-endpoint")]
         let endpoints = token_endpoint::TokenEndpoints::new(Arc::clone(&system));
         let instances = run::build_instances(
@@ -142,6 +150,16 @@ impl Host {
     /// holds too (over the same store).
     pub fn with_neon_environments(mut self, neon: Arc<neon::NeonEnvironments>) -> Self {
         self.neon = Some(neon);
+        self.rebuild();
+        self
+    }
+
+    /// The host, running instances bound to a kube context with `cli` (a fake, in tests)
+    /// rather than this machine's `kubectl` and `helm`.
+    #[cfg(feature = "kubernetes")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "kubernetes")))]
+    pub fn with_kube_cli(mut self, cli: Arc<dyn kube::KubeCli>) -> Self {
+        self.run.kube_cli = Some(cli);
         self.rebuild();
         self
     }

@@ -251,12 +251,57 @@ pub struct DoctorReport {
 }
 
 impl DoctorReport {
+    /// What keeps an environment from running on a kube context (a kind cluster's, with
+    /// `kind`); see [`KubernetesTools::problems`](crate::kube::KubernetesTools::problems).
+    pub fn kubernetes_problems(&self, kind: bool) -> Vec<String> {
+        crate::kube::KubernetesTools {
+            kubectl: self.kubectl.clone(),
+            helm: self.helm.clone(),
+            kind: self.kind.clone(),
+        }
+        .problems(kind)
+    }
+
     /// Whether everything a local environment needs is there (the Neon, Databricks and
     /// Kubernetes tools are optional).
     pub fn ready(&self) -> bool {
         matches!(self.docker, Tool::Found { .. })
             && matches!(self.compose, Tool::Found { .. })
             && matches!(self.daemon, Daemon::Up { .. })
+    }
+}
+
+/// The Kubernetes tools (`kubectl`, `helm`, `kind`), as [`doctor`] reports them: what a start
+/// on a kube context is gated on ([`KubernetesTools::problems`](crate::kube::KubernetesTools::problems)).
+pub fn kubernetes_tools(system: &dyn System) -> crate::kube::KubernetesTools {
+    let kubectl_path = system.which("kubectl");
+    let kubectl = probe_version(
+        system,
+        kubectl_path.as_deref(),
+        &["version", "--client", "-o", "json"],
+        kubectl_version,
+    );
+    let helm_path = system.which("helm");
+    let helm = probe_version(
+        system,
+        helm_path.as_deref(),
+        &["version", "--short"],
+        |out| {
+            // `v4.3.2+g8346aaa` → `4.3.2`.
+            let first = out.lines().next()?.trim();
+            Some(first.split('+').next()?.trim_start_matches('v').to_owned())
+        },
+    );
+    let kind_path = system.which("kind");
+    let kind = probe_version(system, kind_path.as_deref(), &["version"], |out| {
+        // `kind v0.33.0 go1.27.0 darwin/arm64` → `0.33.0`.
+        let version = out.split_whitespace().nth(1)?;
+        Some(version.trim_start_matches('v').to_owned())
+    });
+    crate::kube::KubernetesTools {
+        kubectl,
+        helm,
+        kind,
     }
 }
 
@@ -295,30 +340,11 @@ pub fn doctor(system: &dyn System) -> DoctorReport {
         })
     });
     let databricks_bundles = probe_bundles(system, databricks_path.as_deref(), &databricks);
-    let kubectl_path = system.which("kubectl");
-    let kubectl = probe_version(
-        system,
-        kubectl_path.as_deref(),
-        &["version", "--client", "-o", "json"],
-        kubectl_version,
-    );
-    let helm_path = system.which("helm");
-    let helm = probe_version(
-        system,
-        helm_path.as_deref(),
-        &["version", "--short"],
-        |out| {
-            // `v4.3.2+g8346aaa` → `4.3.2`.
-            let first = out.lines().next()?.trim();
-            Some(first.split('+').next()?.trim_start_matches('v').to_owned())
-        },
-    );
-    let kind_path = system.which("kind");
-    let kind = probe_version(system, kind_path.as_deref(), &["version"], |out| {
-        // `kind v0.33.0 go1.27.0 darwin/arm64` → `0.33.0`.
-        let version = out.split_whitespace().nth(1)?;
-        Some(version.trim_start_matches('v').to_owned())
-    });
+    let crate::kube::KubernetesTools {
+        kubectl,
+        helm,
+        kind,
+    } = kubernetes_tools(system);
     let path = std::env::var("PATH")
         .unwrap_or_default()
         .split(':')

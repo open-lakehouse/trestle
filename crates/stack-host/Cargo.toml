@@ -22,6 +22,9 @@ specta = ["dep:specta"]
 # `SecretSink` for olai-stack-runtime's `KeychainProvider`: the Neon binding keeps its
 # credentials' secrets in the OS keychain.
 keychain = ["olai-stack-runtime/keychain"]
+# `kube::KubeEngine`: running instances bound to a kube context with `helm` and `kubectl`,
+# behind the runner's engine seam.
+kubernetes = []
 # `testing::FakeCli` and `testing::MemorySecrets`: a fake Databricks CLI and an in-memory
 # keychain for tests of code that drives the host.
 testing = []

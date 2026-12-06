@@ -1,8 +1,8 @@
 # Hosting: targets, sites and reachability
 
 Status: design, with steps 1 (reachability), 2 (sites in the model), 3 (the
-Neon renderer, for the functions), 4 (the Databricks site) and the rendering half
-of 5 (the Kubernetes target) of the [order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
+Neon renderer, for the functions), 4 (the Databricks site) and 5 (the Kubernetes
+target, as a spike on kind) of the [order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
 [Today](#today) lists. It decides where Kubernetes, Databricks and rendered
 infrastructure code fit in the planner before any of them is built, and the
 check that keeps a plan from wiring a remote service to a local one.
@@ -333,8 +333,11 @@ The modules own their per-place specs, the way they own a per-target
    binding, and a stack-runtime engine over `helm` and `kubectl`. The
    reachability table above already covers it. The kube-context binding goes
    into the environment host ([environment-host.md](environment-host.md)), not
-   into a front end. The rendering is done: see [Today](#today). The binding
-   and the engine come next.
+   into a front end. Done as a spike: the rendering (see [Today](#today)), the
+   kube-context binding and the engine over `helm` and `kubectl` in
+   `olai-stack-host` (`kube`, feature `kubernetes`), and `trestle up
+   --kube-context`. Checked live on kind: the local core installs, every service
+   is healthy, and Unity Catalog and MLflow answer through the gateway.
 6. **Terraform** for cloud-hosted resources.
 
 Who runs what this document renders (the environment host, `trestle deploy`,

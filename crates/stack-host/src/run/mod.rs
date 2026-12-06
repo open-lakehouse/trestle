@@ -91,14 +91,62 @@ pub type KeysFactory =
 /// Refuses to start a revision, saying why ([`Host::with_start_check`]).
 pub type StartCheck = Arc<dyn Fn(&Revision) -> std::result::Result<(), String> + Send + Sync>;
 
-/// The engine the host runs on, as olai-stack-runtime's [`Instances`] takes one.
+/// The engine the host runs on, as olai-stack-runtime's [`Instances`] takes one: Compose, and
+/// with the `kubernetes` feature, the [`KubeEngine`](crate::kube::KubeEngine) for every
+/// instance bound to a kube context. Each call goes to the engine its instance runs on (by its
+/// directory or its project); listings merge both.
 #[derive(Clone)]
-pub struct HostEngine(pub Arc<dyn ComposeEngine>);
+pub struct HostEngine {
+    compose: Arc<dyn ComposeEngine>,
+    #[cfg(feature = "kubernetes")]
+    kube: Option<crate::kube::KubeEngine>,
+}
+
+impl HostEngine {
+    /// Every instance on `compose`.
+    pub fn new(compose: Arc<dyn ComposeEngine>) -> Self {
+        HostEngine {
+            compose,
+            #[cfg(feature = "kubernetes")]
+            kube: None,
+        }
+    }
+
+    /// Instances bound to a kube context on `kube`, the rest on Compose.
+    #[cfg(feature = "kubernetes")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "kubernetes")))]
+    pub fn with_kube(mut self, kube: crate::kube::KubeEngine) -> Self {
+        self.kube = Some(kube);
+        self
+    }
+
+    #[cfg(feature = "kubernetes")]
+    fn kube_by_dir(
+        &self,
+        dir: &Path,
+    ) -> Option<(&crate::kube::KubeEngine, crate::kube::KubeTarget)> {
+        let kube = self.kube.as_ref()?;
+        kube.target_for_dir(dir).map(|t| (kube, t))
+    }
+
+    #[cfg(feature = "kubernetes")]
+    fn kube_by_project(
+        &self,
+        project: &str,
+    ) -> Option<(&crate::kube::KubeEngine, crate::kube::KubeTarget)> {
+        let kube = self.kube.as_ref()?;
+        kube.target_for_project(project).map(|t| (kube, t))
+    }
+}
 
 #[async_trait]
 impl ComposeEngine for HostEngine {
     async fn up(&self, dir: &Path, opts: &UpOptions) -> olai_stack_runtime::Result<()> {
-        self.0.up(dir, opts).await
+        #[cfg(feature = "kubernetes")]
+        if let Some((kube, target)) = self.kube_by_dir(dir) {
+            return kube.up(&target, opts).await;
+        }
+        self.compose.up(dir, opts).await
     }
 
     async fn recreate_service(
@@ -107,19 +155,43 @@ impl ComposeEngine for HostEngine {
         service: &str,
         opts: &UpOptions,
     ) -> olai_stack_runtime::Result<()> {
-        self.0.recreate_service(dir, service, opts).await
+        // The chart has no single-service restart; installing it again rolls what changed.
+        #[cfg(feature = "kubernetes")]
+        if let Some((kube, target)) = self.kube_by_dir(dir) {
+            return kube.up(&target, opts).await;
+        }
+        self.compose.recreate_service(dir, service, opts).await
     }
 
     async fn down(&self, dir: &Path, opts: &DownOptions) -> olai_stack_runtime::Result<()> {
-        self.0.down(dir, opts).await
+        #[cfg(feature = "kubernetes")]
+        if let Some((kube, target)) = self.kube_by_dir(dir) {
+            return kube.down(&target, opts).await;
+        }
+        self.compose.down(dir, opts).await
     }
 
     async fn ls(&self) -> olai_stack_runtime::Result<Vec<ProjectStatus>> {
-        self.0.ls().await
+        #[cfg(feature = "kubernetes")]
+        if let Some(kube) = &self.kube {
+            let mut projects = kube.ls().await;
+            match self.compose.ls().await {
+                Ok(compose) => projects.extend(compose),
+                // Without Docker, the kube instances are still listed.
+                Err(e) if !projects.is_empty() && e.is_unavailable() => {}
+                Err(e) => return Err(e),
+            }
+            return Ok(projects);
+        }
+        self.compose.ls().await
     }
 
     async fn ps(&self, project: &str) -> olai_stack_runtime::Result<Vec<ServiceStatus>> {
-        self.0.ps(project).await
+        #[cfg(feature = "kubernetes")]
+        if let Some((kube, target)) = self.kube_by_project(project) {
+            return kube.ps(&target).await;
+        }
+        self.compose.ps(project).await
     }
 
     async fn logs(
@@ -127,18 +199,23 @@ impl ComposeEngine for HostEngine {
         project: &str,
         opts: &LogOptions,
     ) -> olai_stack_runtime::Result<EngineStream<LogLine>> {
-        self.0.logs(project, opts).await
+        #[cfg(feature = "kubernetes")]
+        if let Some((kube, target)) = self.kube_by_project(project) {
+            return kube.logs(&target, opts).await;
+        }
+        self.compose.logs(project, opts).await
     }
 
     async fn events(
         &self,
         filter: &EventFilter,
     ) -> olai_stack_runtime::Result<EngineStream<EngineEvent>> {
-        self.0.events(filter).await
+        // Kubernetes instances send no events yet: a front end sees them change on reconcile.
+        self.compose.events(filter).await
     }
 
     async fn network_rm(&self, name: &str) -> olai_stack_runtime::Result<bool> {
-        self.0.network_rm(name).await
+        self.compose.network_rm(name).await
     }
 }
 
@@ -152,6 +229,9 @@ pub(crate) struct RunConfig {
     pub(crate) start_check: Option<StartCheck>,
     pub(crate) wait_timeout: Option<Duration>,
     pub(crate) port_probe: bool,
+    /// Runs `kubectl` and `helm` for the instances bound to a kube context.
+    #[cfg(feature = "kubernetes")]
+    pub(crate) kube_cli: Option<Arc<dyn crate::kube::KubeCli>>,
 }
 
 impl RunConfig {
@@ -164,6 +244,8 @@ impl RunConfig {
             start_check: None,
             wait_timeout: None,
             port_probe: true,
+            #[cfg(feature = "kubernetes")]
+            kube_cli: None,
         }
     }
 }
@@ -383,6 +465,8 @@ pub struct InstanceSummary {
     pub containers: BTreeMap<String, u32>,
     /// The Neon branch it is bound to, if any.
     pub neon_branch: Option<String>,
+    /// The kube context it runs on, if it is bound to one.
+    pub kube_context: Option<String>,
 }
 
 /// The Neon branch a start binds the instance to ([`StartOptions::bind`]).
@@ -411,6 +495,9 @@ pub struct StartOptions<'a> {
     pub one_at_a_time: bool,
     /// Bind the instance to this Neon branch first. It stays bound for later starts.
     pub bind: Option<BindTo<'a>>,
+    /// Run the instance on this kube context (a revision on the Kubernetes target). It stays
+    /// bound for later starts.
+    pub kube: Option<&'a crate::kube::KubeBinding>,
 }
 
 /// What [`Host::start`] started.
@@ -464,6 +551,17 @@ pub enum RunError {
     /// environment), so the stack wouldn't start.
     #[error("required secrets are not set: {}", names.join(", "))]
     MissingSecrets { names: Vec<String> },
+    /// The revision runs on the Kubernetes target and the instance is bound to no kube
+    /// context.
+    #[error("{env} runs on Kubernetes, but no kube context was chosen")]
+    NeedsKubeContext { env: String },
+    /// What a start on a kube context needs isn't there: the doctor's `kubectl`, `helm` or
+    /// `kind`, or the context itself.
+    #[error("can't run on Kubernetes: {}", problems.join("; "))]
+    Toolchain { problems: Vec<String> },
+    /// A kube binding doesn't fit the revision.
+    #[error("{message}")]
+    Kubernetes { message: String },
     /// The Databricks CLI isn't there, or a call failed.
     #[error("{message}")]
     Databricks { message: String },
@@ -665,6 +763,116 @@ impl Host {
             #[cfg(feature = "token-endpoint")]
             &self.endpoints,
         );
+    }
+
+    /// For a revision on the Kubernetes target: the kube context the instance runs on (`bind`,
+    /// recorded for later starts, else the one an earlier start recorded), once the doctor's
+    /// tools and the context check out. Refuses a binding for any other revision.
+    async fn bind_kube(
+        &self,
+        env: &olai_stack_state::Environment,
+        revision: &Revision,
+        instance: &Instance,
+        bind: Option<&crate::kube::KubeBinding>,
+    ) -> Result<Vec<String>> {
+        let context = &revision.manifest().context;
+        if context.target != olai_stack_topology::TargetId::kubernetes() {
+            return match bind {
+                Some(b) => Err(RunError::Kubernetes {
+                    message: format!(
+                        "{} r{} runs on `{}`, not on a kube context like `{}`",
+                        env.name,
+                        revision.number(),
+                        context.target,
+                        b.context
+                    ),
+                }),
+                None => Ok(Vec::new()),
+            };
+        }
+        let binding = match bind {
+            Some(b) => b.clone(),
+            None => {
+                crate::kube::binding_of(instance).ok_or_else(|| RunError::NeedsKubeContext {
+                    env: env.name.clone(),
+                })?
+            }
+        };
+        self.check_kube(&binding, context.kubernetes.host_access)
+            .await?;
+        if bind.is_none() || crate::kube::binding_of(instance).as_ref() == Some(&binding) {
+            return Ok(Vec::new());
+        }
+        let config = serde_json::to_value(&binding).map_err(|e| RunError::Other {
+            message: e.to_string(),
+        })?;
+        let mut sources: Vec<olai_stack_state::SourceBinding> = instance
+            .sources
+            .iter()
+            .filter(|s| s.name != crate::kube::SOURCE)
+            .cloned()
+            .collect();
+        sources.push(olai_stack_state::SourceBinding::new(crate::kube::SOURCE).with_config(config));
+        self.store.set_sources(&instance.id, &sources)?;
+        let ws = self.store.workspace_by_id(&env.workspace)?;
+        let project = instance_project(&ws.name, &env.name, instance.revision);
+        Ok(vec![format!(
+            "bound to kube context `{}` (namespace `{}`)",
+            binding.context,
+            binding.namespace_for(&project)
+        )])
+    }
+
+    /// The gate on a start on a kube context: the doctor's `kubectl` and `helm` (and `kind`
+    /// for a kind cluster's context), the context in the kubeconfig, and, for a plan that
+    /// reaches the host, a cluster that maps it in (kind).
+    async fn check_kube(
+        &self,
+        binding: &crate::kube::KubeBinding,
+        host_access: bool,
+    ) -> Result<()> {
+        let mut problems =
+            crate::toolchain::kubernetes_tools(self.system.as_ref()).problems(binding.is_kind());
+        if host_access && !binding.is_kind() {
+            problems.push(format!(
+                "the plan reaches the host (`[context.kubernetes] host_access`), which only a \
+                 kind cluster maps in, and `{}` isn't a kind context",
+                binding.context
+            ));
+        }
+        #[cfg(not(feature = "kubernetes"))]
+        {
+            let _ = binding;
+            problems.push("this build runs no Kubernetes engine (feature `kubernetes`)".into());
+        }
+        #[cfg(feature = "kubernetes")]
+        if problems.is_empty()
+            && let Some(cli) = &self.run.kube_cli
+        {
+            let args: Vec<String> = ["config", "get-contexts", "-o", "name"]
+                .map(str::to_owned)
+                .to_vec();
+            match cli.run(crate::kube::KubeTool::Kubectl, &args, None).await {
+                Ok(out) if out.success => {
+                    if !out.stdout.lines().any(|l| l.trim() == binding.context) {
+                        problems.push(format!(
+                            "kube context `{}` isn't in the kubeconfig (`kubectl config get-contexts`)",
+                            binding.context
+                        ));
+                    }
+                }
+                Ok(out) => problems.push(format!(
+                    "`kubectl config get-contexts` failed: {}",
+                    out.stderr.trim()
+                )),
+                Err(e) => problems.push(format!("`kubectl` didn't run: {e}")),
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(RunError::Toolchain { problems })
+        }
     }
 
     fn neon_binding(&self) -> Result<&Arc<neon::NeonEnvironments>> {
@@ -1036,6 +1244,10 @@ impl Host {
                 Some(_) => {}
             },
         }
+        notes.extend(
+            self.bind_kube(&env, &revision, &instance, opts.kube)
+                .await?,
+        );
         if opts.one_at_a_time {
             for other in self.live_instances(&env.workspace).await? {
                 if other != instance.id {
@@ -1265,7 +1477,8 @@ impl Host {
     /// daemon went away): call it again to resume.
     pub async fn changes(&self) -> Result<impl Stream<Item = InstanceChange> + Send + 'static> {
         let events = self
-            .engine
+            .instances
+            .engine()
             .events(&EventFilter::All)
             .await
             .map_err(engine_error)?;
@@ -1329,7 +1542,8 @@ impl Host {
         }
         let project = self.instances.placement(&instance.id)?.project_name;
         let lines = self
-            .engine
+            .instances
+            .engine()
             .logs(&project, &opts)
             .await
             .map_err(engine_error)?;
@@ -1380,6 +1594,7 @@ impl Host {
                 .unwrap_or_default();
             rows.push(InstanceSummary {
                 neon_branch: neon::binding_of(&i).map(|b| b.branch_name),
+                kube_context: crate::kube::binding_of(&i).map(|b| b.context),
                 workspace: ws.name,
                 environment: env.name,
                 revision: i.revision,
@@ -1587,7 +1802,7 @@ impl Host {
 
     /// Every compose project the engine knows, stopped ones included (none without a daemon).
     async fn store_projects(&self) -> Result<Vec<ProjectStatus>> {
-        match self.engine.ls().await {
+        match self.instances.engine().ls().await {
             Ok(projects) => Ok(projects),
             // Nothing can be running without a daemon.
             Err(e) if e.is_unavailable() => Ok(Vec::new()),
@@ -1619,12 +1834,20 @@ pub(crate) fn build_instances(
     neon: Option<&Arc<neon::NeonEnvironments>>,
     #[cfg(feature = "token-endpoint")] endpoints: &crate::token_endpoint::TokenEndpoints,
 ) -> Instances<HostEngine> {
-    let mut instances = Instances::new(
-        Arc::clone(store),
-        HostEngine(Arc::clone(engine)),
-        run.home.clone(),
-    )
-    .with_providers(run.providers.clone());
+    #[allow(unused_mut)]
+    let mut engine = HostEngine::new(Arc::clone(engine));
+    #[cfg(feature = "kubernetes")]
+    if let Some(cli) = &run.kube_cli {
+        let store = Arc::clone(store);
+        let root = run.home.join(olai_stack_runtime::INSTANCES_DIR);
+        engine = engine.with_kube(crate::kube::KubeEngine::new(
+            Arc::clone(cli),
+            Arc::new(move || kube_targets(&store, &root)),
+        ));
+    }
+    let mut instances = Instances::new(Arc::clone(store), engine, run.home.clone())
+        .with_providers(run.providers.clone())
+        .with_source(crate::kube::KubeSource);
     if let Some(neon) = neon {
         instances =
             instances.with_source(NeonBranchSource::new(neon.control(), run.providers.clone()));
@@ -1641,6 +1864,27 @@ pub(crate) fn build_instances(
         instances = instances.without_port_probe();
     }
     instances
+}
+
+/// Every instance bound to a kube context, as the engine runs it: rendered under `root`.
+#[cfg(feature = "kubernetes")]
+fn kube_targets(store: &Store, root: &Path) -> Vec<crate::kube::KubeTarget> {
+    let Ok(instances) = store.instances() else {
+        return Vec::new();
+    };
+    instances
+        .into_iter()
+        .filter_map(|i| {
+            let binding = crate::kube::binding_of(&i)?;
+            let env = store.environment(&i.environment).ok()?;
+            let ws = store.workspace_by_id(&env.workspace).ok()?;
+            Some(crate::kube::KubeTarget {
+                project: instance_project(&ws.name, &env.name, i.revision),
+                dir: root.join(&i.id.0),
+                binding,
+            })
+        })
+        .collect()
 }
 
 /// The catalog `revision` plans with: the baseline, plus the revision's own modules.
