@@ -25,7 +25,7 @@ use super::directory::{Placement, ServiceDirectory, ServiceInfo, Upstream};
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyRequest {
-    /// The [service key](super::ServiceKeys).
+    /// The service key: the API its module serves, else its module id (`ServiceKeys`).
     pub key: String,
     pub method: String,
     /// Absolute path under the service, with the query:

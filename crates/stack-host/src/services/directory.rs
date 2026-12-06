@@ -30,7 +30,7 @@ pub enum Placement {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceInfo {
-    /// Its [service key](super::ServiceKeys).
+    /// Its service key: the API its module serves, else its module id (`ServiceKeys`).
     pub key: String,
     pub placement: Placement,
 }
@@ -40,7 +40,7 @@ pub struct ServiceInfo {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceRoot {
-    /// Its [service key](super::ServiceKeys).
+    /// Its service key: the API its module serves, else its module id (`ServiceKeys`).
     pub key: String,
     pub url: String,
 }

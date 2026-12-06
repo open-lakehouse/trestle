@@ -227,8 +227,8 @@ impl RunConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ServiceRow {
     pub service: String,
-    /// The key the views address the service's module by ([`ServiceKeys`](crate::services::ServiceKeys)), from the
-    /// revision's plan. A service's name needn't be its module's. `None` for a container the
+    /// The service key of the service's module (the API it serves, else its id; see
+    /// `services::ServiceKeys`), from the revision's plan. A service's name needn't be its module's. `None` for a container the
     /// plan doesn't list, such as a module's one-shot helper.
     pub module: Option<String>,
     /// `running`, `exited`, `restarting`, …

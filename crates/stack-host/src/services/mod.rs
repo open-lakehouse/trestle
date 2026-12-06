@@ -48,7 +48,7 @@ pub use proxy::{BodyStream, Proxy, ProxyError, ProxyRequest, ResponseHead, join_
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceUi {
-    /// The service's [key](ServiceKeys).
+    /// Its service key: the API its module serves, else its module id (`ServiceKeys`).
     pub key: String,
     pub url: String,
 }
