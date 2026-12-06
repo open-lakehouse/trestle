@@ -1,7 +1,7 @@
 [package]
 name = "olai-stack-host"
 description = "The trestle environment host: the one object a CLI, desktop app or server holds to run, bind and deploy environments, over olai-stack-runtime, -state and -topology"
-version = "0.0.2"
+version = "0.0.3"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.47](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.46...olai-trestle-v0.0.47) - 2026-12-06
+
+### Added
+
+- trestle doctor (#534)
+
+### Changed
+
+- [**breaking**] up, down, ps, logs and health on Host (#541)
+- bind Neon branches through olai-stack-host (#538)
+
 ## [0.0.46](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.45...olai-trestle-v0.0.46) - 2026-12-05
 
 ### Added
