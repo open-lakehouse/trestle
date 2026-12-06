@@ -127,7 +127,7 @@ pub use plan::{
     DATABRICKS_CLOUD, DatabricksRequirements, ENVOY_AUTH_KNOB, ENVOY_AUTH_KNOB_LEGACY,
     EXT_AUTHZ_PATH_EXTRA, FunctionRequirement, GatewayConfig, GatewayRoute, GatewaySettings,
     HostedConnection, HostedKind, HostedResource, HostedStepView, HostedVendor, Integration,
-    IntegrationState, JwtAuthConfig, ListenerConfig, LocalSecrets, ModuleBinding,
+    IntegrationState, JwtAuthConfig, KubernetesCtx, ListenerConfig, LocalSecrets, ModuleBinding,
     NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD, NeonRequirements, OIDC_AUDIENCES_EXTRA,
     OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CALLBACK_PATH, OIDC_CLIENT_ID_EXTRA,
     OIDC_CLIENT_SECRET_VAR_EXTRA, OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA,
@@ -155,7 +155,7 @@ pub use render::output::{
 pub use render::python_client::{PYTHON_CLIENT_DIR, python_client_files};
 pub use render::{InjectedEnv, RenderError, RenderFile, RenderOutput};
 
-pub use target::{Compose, DeployTarget, TargetId, builtin_targets};
+pub use target::{Compose, DeployTarget, Kubernetes, TargetId, builtin_targets};
 
 pub use address::{AddressError, ServiceRef};
 

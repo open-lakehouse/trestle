@@ -753,13 +753,18 @@ fn next_steps(plan: &olai_stack_topology::Plan, dir: &Path) -> String {
     let dir = dir.display();
     let mut out = format!("Wrote composed environment to {dir}\n\nNext steps:\n");
     // Steps to do before the stack starts (creating hosted resources, reviewing accounts).
-    let before_start = olai_stack_topology::render_steps(plan, &olai_stack_topology::Compose)
-        .map_or(0, |steps| {
-            steps
-                .iter()
-                .filter(|s| s.phase < DeployPhase::Start)
-                .count()
-        });
+    let kubernetes = plan.target == olai_stack_topology::TargetId::kubernetes();
+    let target: &dyn olai_stack_topology::DeployTarget = if kubernetes {
+        &olai_stack_topology::Kubernetes
+    } else {
+        &olai_stack_topology::Compose
+    };
+    let before_start = olai_stack_topology::render_steps(plan, target).map_or(0, |steps| {
+        steps
+            .iter()
+            .filter(|s| s.phase < DeployPhase::Start)
+            .count()
+    });
     if before_start > 0 {
         let _ = writeln!(
             out,
@@ -767,7 +772,14 @@ fn next_steps(plan: &olai_stack_topology::Plan, dir: &Path) -> String {
             if before_start == 1 { "" } else { "s" }
         );
     }
-    let _ = writeln!(out, "  cd {dir} && docker compose up -d --wait");
+    if kubernetes {
+        let _ = writeln!(
+            out,
+            "  trestle up <ws>/<env> --kube-context <context>  (or helm, as README.md shows)"
+        );
+    } else {
+        let _ = writeln!(out, "  cd {dir} && docker compose up -d --wait");
+    }
     match plan.gateway_url() {
         Some(url) => {
             let _ = writeln!(out, "  Gateway:   {url}  (routes: LAYOUT.md)");
@@ -779,7 +791,12 @@ fn next_steps(plan: &olai_stack_topology::Plan, dir: &Path) -> String {
             );
         }
     }
-    if let Some(secure) = &plan.gateway.secure {
+    if let (Some(_), true) = (&plan.gateway.secure, kubernetes) {
+        let _ = writeln!(
+            out,
+            "  Trust:     README.md  (copy the gateway's local CA out of its pod)"
+        );
+    } else if let Some(secure) = &plan.gateway.secure {
         let _ = writeln!(
             out,
             "  Trust:     docker compose cp {}:{} .  (the gateway's local CA, for your browser or `curl --cacert`)",

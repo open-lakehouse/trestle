@@ -1,0 +1,93 @@
+{#- The stack's Unity Catalog server, whichever implementation serves the API. #}
+{%- set uc = stack.apis["unity-catalog"] %}
+{%- set uc_runs = uc and uc not in stack.hosted_urls %}
+{%- set uc_databricks = uc == "databricks-unity-catalog" %}
+# MLflow's tracking server with its AI Gateway, on trestle's workload chart. (community-charts'
+# MLflow chart builds its own `mlflow server` arguments and probes `/health` without the
+# static prefix the gateway serves MLflow under, so it doesn't fit.)
+mlflow:
+  module: mlflow
+  services:
+    mlflow:
+      image: {{ knobs.image | tojson }}
+      command: ["sh", "-c", "if [ -z \"$MLFLOW_CRYPTO_KEK_PASSPHRASE\" ]; then echo \"mlflow: MLFLOW_CRYPTO_KEK_PASSPHRASE is not set; add it to the launch Secret (see README.md)\" >&2; exit 64; fi; exec \"$@\"", "mlflow"]
+      args:
+        - "mlflow"
+        - "server"
+        - "--serve-artifacts"
+        - "--host"
+        - "0.0.0.0"
+        - "--port"
+        - "5000"
+        - "--static-prefix"
+        - {{ env.BASE_PATH | tojson }}
+{%- if uc %}
+        - "--registry-store-uri"
+{%- if uc_databricks %}
+        - "databricks-uc"
+{%- elif uc in stack.hosted_urls %}
+        - {{ ("uc:" ~ stack.hosted_urls[uc]) | tojson }}
+{%- else %}
+        - {{ ("uc:" ~ knobs.uc_url) | tojson }}
+{%- endif %}
+{%- endif %}
+      envFiles: ["mlflow/.env/mlflow.env"]
+      passEnv:
+        - "MLFLOW_CRYPTO_KEK_PASSPHRASE"
+{%- if knobs.upstream == "databricks" or uc_databricks %}
+        - "DATABRICKS_HOST"
+        - "DATABRICKS_METADATA_SERVICE_URL"
+{%- endif %}
+{%- if uc_databricks %}
+        - "DATABRICKS_TOKEN"
+{%- endif %}
+      env:
+        MLFLOW_SERVER_ALLOWED_HOSTS: {{ ("localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*," ~ (env.GATEWAY_INTERNAL_URL | replace("http://", "") ~ "," if env.GATEWAY_INTERNAL_URL else "") ~ "mlflow:5000" ~ ("," ~ env.GATEWAY_HOST ~ "," ~ env.GATEWAY_HOST ~ ":*" if env.GATEWAY_AUTH == "true" else "")) | tojson }}
+{%- if uc and not uc_databricks %}
+        PYTHONPATH: /opt/trestle/mlflow-plugins
+        MLFLOW_TRACKING_URI: {{ ("http://127.0.0.1:5000" ~ env.BASE_PATH) | tojson }}
+{%- if stack.gateway_oidc and uc in stack.hosted_urls %}
+        TRESTLE_UC_FORWARD_CALLER_TOKEN: "1"
+{%- endif %}
+{%- endif %}
+      ports:
+        - { name: http, port: 5000 }
+{%- if dependencies or uc_runs %}
+      waitFor: [{% for dep in dependencies %}{{ dep.service | tojson }}, {% endfor %}{% if uc_runs %}"unitycatalog"{% endif %}]
+{%- endif %}
+      probe:
+        httpGet: { path: {{ (env.BASE_PATH ~ "/health") | tojson }}, port: 5000 }
+        periodSeconds: 5
+        failureThreshold: 60
+{%- if uc and not uc_databricks %}
+      files:
+        - { path: mlflow/uc-registry/trestle_mlflow_uc_registry.py, mountPath: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry.py }
+        - { path: mlflow/uc-registry/METADATA, mountPath: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry-0.0.0.dist-info/METADATA }
+        - { path: mlflow/uc-registry/entry_points.txt, mountPath: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry-0.0.0.dist-info/entry_points.txt }
+{%- endif %}
+    # Seeds the AI Gateway with one endpoint per configured model, then stays up, ready once it
+    # has seeded (as in compose). Idempotent: seeds again whenever its pod starts.
+    mlflow-gateway-init:
+      image: {{ knobs.image | tojson }}
+      command: ["python", "/seed_gateway.py"]
+      env:
+        MLFLOW_URL: {{ ("http://mlflow:5000" ~ env.BASE_PATH) | tojson }}
+        MLFLOW_GATEWAY_MODELS: {{ knobs.ai_gateway_models | tojson }}
+        MLFLOW_UPSTREAM: {{ knobs.upstream | tojson }}
+      passEnv:
+        - "ANTHROPIC_API_KEY"
+        - "OPENAI_API_KEY"
+        - "GEMINI_API_KEY"
+        - "DATABRICKS_HOST"
+        - "DATABRICKS_TOKEN"
+{%- if knobs.upstream == "neon" %}
+        - "NEON_AI_GATEWAY_BASE_URL"
+        - "NEON_AI_GATEWAY_TOKEN"
+{%- endif %}
+      waitFor: ["mlflow"]
+      probe:
+        exec: { command: ["test", "-f", "/tmp/seeded"] }
+        periodSeconds: 2
+        failureThreshold: 150
+      files:
+        - { path: mlflow/seed_gateway.py, mountPath: /seed_gateway.py }

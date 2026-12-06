@@ -1,8 +1,8 @@
 # Hosting: targets, sites and reachability
 
 Status: design, with steps 1 (reachability), 2 (sites in the model), 3 (the
-Neon renderer, for the functions) and 4 (the Databricks site) of the
-[order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
+Neon renderer, for the functions), 4 (the Databricks site) and the rendering half
+of 5 (the Kubernetes target) of the [order of work](#order-of-work) implemented. Nothing else in this document is implemented beyond what
 [Today](#today) lists. It decides where Kubernetes, Databricks and rendered
 infrastructure code fit in the planner before any of them is built, and the
 check that keeps a plan from wiring a remote service to a local one.
@@ -18,8 +18,27 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
 
 - **One deploy target per environment.** `PlanCtx::target` selects a
   [`DeployTarget`](../crates/stack-topology/src/target.rs) (`materialize`,
-  `deploy_steps`). `Compose` is the only built-in. `helm` exists only as the
-  unknown id the tests reject.
+  `deploy_steps`): `Compose` (the default) or `Kubernetes`. `helm` exists only as
+  the unknown id the tests reject.
+- **Kubernetes.** `target = "kubernetes"` renders one umbrella Helm chart under
+  `kubernetes/` (`render/kubernetes.rs`). Each module's Kubernetes `RenderSpec`
+  is a values fragment whose top-level keys are the umbrella's dependency
+  aliases. An alias in `catalog/charts.rs` is a pinned upstream chart (RustFS's
+  official chart); any other is trestle's generic `workload` chart, rendered into
+  `kubernetes/charts/workload/`, which runs each service as a Deployment (a
+  StatefulSet when it keeps data) behind a Service of its compose name, each
+  one-shot as a post-install hook Job, and waits on dependencies with init
+  containers. Config files and the Envoy bootstrap are ConfigMaps built from
+  `kubernetes/files/` with `.Files.Get`. Every credential (module env files,
+  secret files) is in one Secret, `trestle-launch-env`, which is created before
+  the chart is installed: the tree holds it in `kubernetes/launch.env`
+  (git-ignored), and a runtime passes it in without writing the file
+  (`into_launch_env`). The local core runs there (`postgres`, `rustfs`,
+  `unity-catalog-rs`, `mlflow`, `envoy`); every other module is
+  `UnsupportedOnTarget`. No secret server runs in the cluster, so
+  `unity-catalog-rs` seals under a local key-encryption key (`UC_SERVER_KEK`, a
+  minted secret), as it does as a function. The `kubernetes` scenario is its
+  golden.
 - **Remote parts are hosted resources.** `selection.hosted[id]` gives a module
   a `HostedKind` (Postgres, S3, AzureBlob, Function, App, Service) and a
   `HostedVendor` (Neon, NeonFunction, AwsRds, AzurePostgres, AwsS3,
@@ -169,7 +188,7 @@ endpoints only.
 | Caller \ callee | `Container` | `Host` | `External` on the same site | `External` elsewhere |
 |---|---|---|---|---|
 | `Container` (compose) | DNS name | `host.docker.internal` | origin | origin |
-| `Container` (kubernetes) | Service DNS | **unreachable** (kind: opt-in) | origin | origin |
+| `Container` (kubernetes) | Service DNS | **unreachable** (opt-in: `host_access`) | origin | origin |
 | `Host`, `InProcess` | published port | loopback | origin | origin |
 | `Remote { site }` | **unreachable** | **unreachable** | origin (site-private allowed) | origin |
 
@@ -283,7 +302,7 @@ instructions always match the files next to them.
 | Place | Renders | Applied with |
 |---|---|---|
 | Compose (exists) | `compose.yaml`, `modules/*`, `.env`, Envoy | `trestle up` |
-| Kubernetes | Helm values for one umbrella chart per environment (one subchart per module), or plain manifests; the Envoy bootstrap as a ConfigMap | `trestle up` with a kube context; `helm upgrade --install` by hand |
+| Kubernetes (exists) | one umbrella chart per environment under `kubernetes/`: values per module for upstream charts or trestle's `workload` chart, config files and the Envoy bootstrap as ConfigMaps, credentials in one launch Secret | `trestle up` with a kube context; `helm upgrade --install` by hand |
 | Neon branch | the functions' deploy repository (exists, for a pinned release): `deploy.toml`, `neon.ts`, `package.json`, the workflow, with env and secrets from the release's manifest (#364) | `trestle deploy <branch>`, or a push to the repository |
 | Databricks workspace | an asset bundle (exists): `databricks.yml` with one `apps` resource per app-placed module, its `app.yaml`, and the Lakebase/volume resources it binds | `databricks bundle deploy` |
 | Cloud | Terraform modules for the hosted resources, in place of `deploy/*.sh` | `terraform apply` |
@@ -314,7 +333,8 @@ The modules own their per-place specs, the way they own a per-target
    binding, and a stack-runtime engine over `helm` and `kubectl`. The
    reachability table above already covers it. The kube-context binding goes
    into the environment host ([environment-host.md](environment-host.md)), not
-   into a front end.
+   into a front end. The rendering is done: see [Today](#today). The binding
+   and the engine come next.
 6. **Terraform** for cloud-hosted resources.
 
 Who runs what this document renders (the environment host, `trestle deploy`,
@@ -323,15 +343,24 @@ and the server and MCP over them), and which repository each part lives in, is
 
 ## Open questions
 
-- **`Host` from Kubernetes.** kind can map the host into the cluster, but a real
-  cluster can't. Should `Host` placement be refused on `kubernetes` outright, or
-  allowed only for a kind binding? (Proposed: refused, unless a binding declares
-  it.)
+- **`Host` from Kubernetes** (decided). A `Host` (or `InProcess`) service on
+  `kubernetes` is `PlanError::HostUnreachable`, unless `[context.kubernetes]
+  host_access = true` says the cluster maps the host in; it is then reached at
+  `host.docker.internal`, as from compose. The plan stays the same for every
+  cluster: binding a kube context checks the claim, and only a kind context
+  allows it.
 - **Site-private reach.** A Databricks App reaching its workspace's Lakebase
   without a public endpoint is allowed by the table. Does any site need that
   distinction modeled more finely than "same site"?
-- **Chart ownership.** Should trestle ship the umbrella chart, or render values
-  for charts the upstreams publish? (Proposed: render values; ship a minimal
-  chart only for modules without one.)
+- **Chart ownership** (decided). Trestle renders the umbrella chart per
+  environment and values for the charts upstreams publish, pinned in
+  `catalog/charts.rs` like images, and never forks one. It owns one minimal
+  chart, `workload`, rendered into each environment beside the umbrella (so
+  nothing depends on a chart trestle publishes), for modules with no fitting
+  upstream chart and for what an upstream chart's values can't express (RustFS's
+  STS shim, its bucket init, and a Service by the compose name). Postgres, Envoy
+  and Unity Catalog have no upstream chart. MLflow's community chart builds its
+  own `mlflow server` arguments and probes `/health` without the static prefix
+  the gateway serves MLflow under, so MLflow runs on `workload` too.
 - **Identity at the PDP** for callers that send no bearer (UC OSS's OPA
   integration). This belongs to #484 and doesn't change the placement rules.

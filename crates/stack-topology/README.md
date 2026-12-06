@@ -73,8 +73,10 @@ let files = plan.materialize_with(&MyTarget)?; // or any `impl DeployTarget`
 ```
 
 The environment picks its target with `PlanCtx::target` (`[context] target` in `env.toml`,
-`trestle env new --target`); Docker Compose (`compose`) is the default and the only
-built-in today. A module renders per target — `Module::render_for(&TargetId)`, or a
+`trestle env new --target`); Docker Compose (`compose`) is the default, and Kubernetes
+(`kubernetes`) renders one umbrella Helm chart under `kubernetes/` (`render::kubernetes`:
+values per module for a pinned upstream chart or trestle's generic `workload` chart,
+config files as ConfigMaps, every credential in one launch Secret). A module renders per target — `Module::render_for(&TargetId)`, or a
 `DataModule`'s `renders: {compose: …}` map — and the planner rejects a module with no
 rendering for the environment's target (`PlanError::UnsupportedOnTarget`) instead of
 silently dropping it. The Envoy bootstrap (`render::envoy`) is shared by every target: Envoy

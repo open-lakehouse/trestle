@@ -1,3 +1,14 @@
+{%- if target == "kubernetes" -%}
+MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
+`MLFLOW_CRYPTO_KEK_PASSPHRASE` in the launch Secret; without it the server doesn't start.
+`trestle up` generates one the first time and keeps it in this machine's keychain; by hand, add
+one to `kubernetes/launch.env` before you create the Secret, and keep it: keys sealed under it
+can't be read with another.
+
+```sh
+echo "MLFLOW_CRYPTO_KEK_PASSPHRASE=$(openssl rand -base64 32)" >> kubernetes/launch.env
+```
+{%- else -%}
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
 passes it through to the server; it is never written into this directory, and without it the
@@ -15,3 +26,4 @@ environment, as for any `trestle var set`):
 An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
+{%- endif %}

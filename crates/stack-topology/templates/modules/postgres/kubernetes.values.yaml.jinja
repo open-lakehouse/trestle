@@ -1,0 +1,17 @@
+# Postgres, on trestle's workload chart: a StatefulSet keeping its data in a PersistentVolumeClaim.
+postgres:
+  module: postgres
+  services:
+    db:
+      image: {{ knobs.image | tojson }}
+      envFiles: ["postgres/.env/db.env"]
+      ports:
+        - { name: sql, port: 5432 }
+      probe:
+        exec: { command: ["pg_isready", "-U", "postgres"] }
+        periodSeconds: 5
+        failureThreshold: 30
+      files:
+        - { path: postgres/init-databases.sh, mountPath: /docker-entrypoint-initdb.d/init-databases.sh }
+        - { path: postgres/secrets/postgres_password, mountPath: /run/secrets/postgres_password }
+      data: { mountPath: /var/lib/postgresql }

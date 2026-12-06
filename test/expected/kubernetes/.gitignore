@@ -1,0 +1,4 @@
+kubernetes/launch.env
+secrets.env
+kubernetes/charts/*.tgz
+kubernetes/Chart.lock

@@ -25,6 +25,7 @@ use crate::model::endpoint::RouteIntent;
 use crate::model::placement::Placement;
 use crate::model::platform::PlatformFeature;
 use crate::model::role::{Role, ServiceSpec};
+use crate::target::TargetId;
 
 /// The settled environment: the graph plus every fact resolved over it.
 pub(super) struct Settled {
@@ -187,6 +188,7 @@ pub(super) fn settle(
         super::integrations::is_active(&integrations, g, PlatformFeature::Identity)
     });
     let mut stack_facts = StackFacts {
+        target: ctx.target.clone(),
         gateway_auth,
         platform: platform.clone(),
         modules: graph.nodes.iter().map(|m| m.id().clone()).collect(),
@@ -331,6 +333,20 @@ pub(super) fn settle(
             }
         } else {
             offset_host_ports(&mut module_services, ctx.port_offset)?;
+        }
+        // A cluster's pods reach the host only where the binding maps it in (see
+        // `KubernetesCtx::host_access`).
+        if ctx.target == TargetId::kubernetes()
+            && !ctx.kubernetes.host_access
+            && let Some(service) = module_services
+                .iter()
+                .find(|s| matches!(s.placement, Placement::Host | Placement::InProcess))
+        {
+            return Err(PlanError::HostUnreachable {
+                module: module.id().clone(),
+                service: service.name.clone(),
+                target: ctx.target.clone(),
+            });
         }
         services.insert(module.id().clone(), module_services);
     }

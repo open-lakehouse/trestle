@@ -19,6 +19,8 @@ pub const EGRESS_ENVOY: &str = "envoyproxy/envoy:v1.40.2";
 pub const SECRET_SERVER: &str = "ghcr.io/open-lakehouse/trestle-secret-server:0.0.4";
 /// Authelia forward-auth provider.
 pub const AUTHELIA: &str = "ghcr.io/authelia/authelia:4.39";
+/// The init containers that wait for a service in a Kubernetes rendering.
+pub const BUSYBOX: &str = "busybox:1.37";
 /// Postgres relational database.
 pub const POSTGRES: &str = "postgres:18";
 /// RustFS S3-compatible object store with STS. Pinned: the STS shim's action list was probed

@@ -15,6 +15,10 @@
 //!   variable's value as the file's contents);
 //! - the root **`.env`** substitution overlay: dropped, its values passed directly.
 //!
+//! A [Kubernetes](crate::render::kubernetes) rendering already holds every credential in one
+//! file, `kubernetes/launch.env`: its values are the launch environment (the chart's launch
+//! Secret), and the file is dropped.
+//!
 //! Any other sensitive file is an error rather than left behind.
 
 use std::collections::BTreeMap;
@@ -91,6 +95,22 @@ impl MaterializedOutput {
     /// launch variables in Compose's environment.
     pub fn into_launch_env(mut self) -> Result<(MaterializedOutput, LaunchEnv), LaunchEnvError> {
         let mut env = LaunchEnv::default();
+        // A Kubernetes rendering keeps every credential in one file already: its values become
+        // the launch Secret, and the file goes.
+        if let Some(idx) = self
+            .files
+            .iter()
+            .position(|f| f.path == super::kubernetes::LAUNCH_ENV_PATH)
+        {
+            let file = self.files.remove(idx);
+            for (key, value) in env_lines(&file.contents) {
+                env.insert(key.to_owned(), value.to_owned())?;
+            }
+            if let Some(file) = self.files.iter().find(|f| f.sensitive) {
+                return Err(LaunchEnvError::Unsupported(file.path.clone()));
+            }
+            return Ok((self, env));
+        }
         let head_idx = self
             .files
             .iter()

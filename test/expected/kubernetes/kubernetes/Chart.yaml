@@ -1,0 +1,27 @@
+# The environment's umbrella chart, rendered by trestle: one dependency per module alias.
+# Upstream charts are fetched with `helm dependency build`; `workload` is in `charts/`.
+apiVersion: v2
+name: kubernetes
+description: A trestle environment.
+type: application
+version: 0.1.0
+dependencies:
+  - name: workload
+    version: 0.1.0
+    alias: envoy
+  - name: workload
+    version: 0.1.0
+    alias: postgres
+  - name: workload
+    version: 0.1.0
+    alias: unity-catalog-rs
+  - name: rustfs
+    version: 1.0.6
+    repository: https://charts.rustfs.com
+    alias: rustfs
+  - name: workload
+    version: 0.1.0
+    alias: rustfs-workload
+  - name: workload
+    version: 0.1.0
+    alias: mlflow

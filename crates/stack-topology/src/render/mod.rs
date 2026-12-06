@@ -31,6 +31,7 @@ pub mod compose;
 pub mod databricks_bundle;
 pub mod deploy;
 pub mod envoy;
+pub mod kubernetes;
 pub mod launch_env;
 pub mod neon_repo;
 pub mod output;
@@ -185,6 +186,15 @@ pub enum RenderError {
         /// The module that emitted the file.
         module: ModuleId,
         /// The file's (rooted) path.
+        path: String,
+    },
+    /// A module's sensitive file spans lines, which the Kubernetes launch Secret's env-file
+    /// form can't hold.
+    #[error("module `{module}` renders the sensitive file `{path}` over several lines")]
+    MultilineSecret {
+        /// The module that emitted the file.
+        module: ModuleId,
+        /// The file's module-relative path.
         path: String,
     },
     /// Two modules declared the same top-level config / secret alias. Aliases share one

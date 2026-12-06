@@ -1,0 +1,273 @@
+# Values for the environment's umbrella chart, rendered by trestle from the plan.
+# Each top-level key below `global` is a dependency alias (see Chart.yaml).
+global:
+  trestle:
+    # Every sensitive value is read from this Secret, which is created before the chart
+    # is installed (see README.md).
+    launchSecret: trestle-launch-env
+    waitImage: busybox:1.37
+    ports:
+      "db": 5432
+      "envoy": 10000
+      "mlflow": 5000
+      "rustfs": 9000
+      "unitycatalog": 8080
+    envFiles:
+      "mlflow/.env/mlflow.env":
+        AWS_ACCESS_KEY_ID: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_AWS_ACCESS_KEY_ID
+        AWS_DEFAULT_REGION: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_AWS_DEFAULT_REGION
+        AWS_SECRET_ACCESS_KEY: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_AWS_SECRET_ACCESS_KEY
+        MLFLOW_ARTIFACTS_DESTINATION: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_MLFLOW_ARTIFACTS_DESTINATION
+        MLFLOW_BACKEND_STORE_URI: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_MLFLOW_BACKEND_STORE_URI
+        MLFLOW_S3_ENDPOINT_URL: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_MLFLOW_S3_ENDPOINT_URL
+        PGPASSWORD: TRESTLE_ENV_MLFLOW_MLFLOW_ENV_PGPASSWORD
+      "postgres/.env/db.env":
+        POSTGRES_DB: TRESTLE_ENV_POSTGRES_DB_ENV_POSTGRES_DB
+        POSTGRES_PASSWORD_FILE: TRESTLE_ENV_POSTGRES_DB_ENV_POSTGRES_PASSWORD_FILE
+        POSTGRES_USER: TRESTLE_ENV_POSTGRES_DB_ENV_POSTGRES_USER
+      "rustfs/.env/rustfs.env":
+        AWS_ACCESS_KEY_ID: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_AWS_ACCESS_KEY_ID
+        AWS_DEFAULT_REGION: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_AWS_DEFAULT_REGION
+        AWS_SECRET_ACCESS_KEY: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_AWS_SECRET_ACCESS_KEY
+        RUSTFS_ACCESS_KEY: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_ACCESS_KEY
+        RUSTFS_SECRET_KEY: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_SECRET_KEY
+        STS_ACCESS_KEY: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_STS_ACCESS_KEY
+        STS_SECRET_KEY: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_STS_SECRET_KEY
+      "unity-catalog-rs/.env/unitycatalog.env":
+        DATABASE_URL: TRESTLE_ENV_UNITY_CATALOG_RS_UNITYCATALOG_ENV_DATABASE_URL
+    configs:
+      "envoy/certs.sh": trestle-envoy-certs-sh
+      "envoy/envoy.yaml": trestle-envoy-envoy-yaml
+      "mlflow/seed_gateway.py": trestle-mlflow-seed-gateway-py
+      "mlflow/uc-registry/METADATA": trestle-mlflow-uc-registry-metadata
+      "mlflow/uc-registry/entry_points.txt": trestle-mlflow-uc-registry-entry-points-txt
+      "mlflow/uc-registry/trestle_mlflow_uc_registry.py": trestle-mlflow-uc-registry-trestle-mlflow-uc-registry-py
+      "postgres/init-databases.sh": trestle-postgres-init-databases-sh
+      "rustfs/sts_shim.py": trestle-rustfs-sts-shim-py
+      "unity-catalog-rs/config.yaml": trestle-unity-catalog-rs-config-yaml
+    secretFiles:
+      "postgres/secrets/postgres_password": TRESTLE_FILE_MODULES_POSTGRES_SECRETS_POSTGRES_PASSWORD
+
+# envoy
+# The Envoy gateway, on trestle's workload chart. Its bootstrap is the plan's, held in a
+# ConfigMap; inside the cluster it is the Service `envoy`, and the README's port-forward
+# reaches its listeners from the host.
+envoy:
+  module: envoy
+  services:
+    envoy:
+      image: "envoyproxy/envoy:v1.40-latest"
+      args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+      ports:
+        - { name: "listener-10000", port: 10000 }
+        - { name: "listener-9100", port: 9100 }
+        - { name: "listener-9901", port: 9901 }
+      # Envoy's admin `/ready` answers 200 once every listener and cluster has initialized.
+      probe:
+        httpGet: { path: /ready, port: 9901 }
+        periodSeconds: 5
+        failureThreshold: 30
+      files:
+        - { path: envoy/envoy.yaml, mountPath: /etc/envoy/envoy.yaml }
+      # The CA and the gateway's certificate for its TLS hostnames, minted when the pod starts.
+      init:
+        - name: "gateway-certs"
+          image: "eclipse-temurin:25-jdk-noble"
+          command: ["bash", "/certs.sh"]
+          env:
+            CERT_DIR: "/certs"
+            CERT_HOSTS: "mlflow.s3.amazonaws.com mlflow.s3.us-east-1.amazonaws.com s3.amazonaws.com s3.us-east-1.amazonaws.com sts.amazonaws.com sts.us-east-1.amazonaws.com"
+          files:
+            - { path: envoy/certs.sh, mountPath: /certs.sh }
+          volumeMounts:
+            - { name: certs, mountPath: "/certs" }
+      volumeMounts:
+        - { name: certs, mountPath: "/certs", readOnly: true }
+      volumes:
+        - { name: certs, emptyDir: {} }
+
+# postgres
+# Postgres, on trestle's workload chart: a StatefulSet keeping its data in a PersistentVolumeClaim.
+postgres:
+  module: postgres
+  services:
+    db:
+      image: "postgres:18"
+      envFiles: ["postgres/.env/db.env"]
+      ports:
+        - { name: sql, port: 5432 }
+      probe:
+        exec: { command: ["pg_isready", "-U", "postgres"] }
+        periodSeconds: 5
+        failureThreshold: 30
+      files:
+        - { path: postgres/init-databases.sh, mountPath: /docker-entrypoint-initdb.d/init-databases.sh }
+        - { path: postgres/secrets/postgres_password, mountPath: /run/secrets/postgres_password }
+      data: { mountPath: /var/lib/postgresql }
+
+# unity-catalog-rs
+# Unity Catalog: mangrove's Rust server, on trestle's workload chart. The migrations run as its
+# init container, after its database accepts connections; `serve` never migrates.
+unity-catalog-rs:
+  module: unity-catalog-rs
+  services:
+    unitycatalog:
+      image: "ghcr.io/open-lakehouse/mangrove:0.0.24"
+      args: ["serve", "--config", "/etc/uc-server/config.yaml"]
+      envFiles: ["unity-catalog-rs/.env/unitycatalog.env"]
+      # No secret server runs in the cluster: the server seals under a local key-encryption key,
+      # passed in through the launch Secret.
+      passEnv: ["UC_SERVER_KEK"]
+      ports:
+        - { name: rest, port: 8080 }
+      waitFor: ["db"]
+      init:
+        - name: unitycatalog-migrate
+          image: "ghcr.io/open-lakehouse/mangrove:0.0.24"
+          args: ["migrate", "--config", "/etc/uc-server/config.yaml"]
+          envFiles: ["unity-catalog-rs/.env/unitycatalog.env"]
+          passEnv: ["UC_SERVER_KEK"]
+          files:
+            - { path: unity-catalog-rs/config.yaml, mountPath: /etc/uc-server/config.yaml }
+      probe:
+        exec: { command: ["/usr/local/bin/uc-server", "healthcheck", "--url", "http://127.0.0.1:8080/health"] }
+        periodSeconds: 10
+        failureThreshold: 30
+      files:
+        - { path: unity-catalog-rs/config.yaml, mountPath: /etc/uc-server/config.yaml }
+
+# rustfs
+# RustFS, on its own chart: one standalone pod, its root credentials from the launch Secret.
+rustfs:
+  fullnameOverride: rustfs
+  replicaCount: 1
+  mode:
+    standalone: { enabled: true }
+    distributed: { enabled: false }
+  image:
+    rustfs: { repository: "rustfs/rustfs", tag: "1.0.6" }
+  # The chart reads `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` from this Secret; the launch
+  # Secret holds them under the env file's keys, which `extraEnv` maps.
+  secret: { existingSecret: trestle-launch-env }
+  extraEnv:
+    - name: RUSTFS_ACCESS_KEY
+      valueFrom: { secretKeyRef: { name: trestle-launch-env, key: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_ACCESS_KEY } }
+    - name: RUSTFS_SECRET_KEY
+      valueFrom: { secretKeyRef: { name: trestle-launch-env, key: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_SECRET_KEY } }
+  config:
+    rustfs:
+      # Virtual-hosted requests for the AWS hostnames the gateway emulates.
+      domains: "s3.us-east-1.amazonaws.com,s3.amazonaws.com"
+      # Logs go to stdout, not to a volume of their own.
+      obs_log_directory: ""
+  ingress: { enabled: false }
+  affinity: { podAntiAffinity: { enabled: false } }
+  # The cluster's default storage class.
+  storageclass: { name: "", dataStorageSize: 1Gi }
+  podLabels:
+    app.kubernetes.io/component: rustfs
+    app.kubernetes.io/part-of: trestle
+    trestle.dev/module: rustfs
+
+# What RustFS's chart doesn't run: the STS shim, the bucket init, and the Service by the
+# compose name (`rustfs`) the plan addresses it at.
+rustfs-workload:
+  module: rustfs
+  serviceAliases:
+    rustfs:
+      selector: { app.kubernetes.io/name: rustfs }
+      ports:
+        - { name: s3, port: 9000 }
+  services:
+    # Unity Catalog's AssumeRole session policy uses action wildcards RustFS can't parse; this
+    # shim expands them, drops the KMS statements, and re-signs.
+    sts-shim:
+      image: "python:3.15-alpine"
+      command: ["python", "/sts_shim.py"]
+      envFiles: ["rustfs/.env/rustfs.env"]
+      env:
+        STS_UPSTREAM: http://rustfs:9000
+        AWS_REGION: us-east-1
+      ports:
+        - { name: http, port: 8080 }
+      waitFor: ["rustfs"]
+      probe:
+        exec: { command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"] }
+        periodSeconds: 2
+        failureThreshold: 30
+      files:
+        - { path: rustfs/sts_shim.py, mountPath: /sts_shim.py }
+  jobs:
+    rustfs-init:
+      image: "amazon/aws-cli:latest"
+      envFiles: ["rustfs/.env/rustfs.env"]
+      waitFor: ["rustfs"]
+      command:
+        - "sh"
+        - "-c"
+        - |
+          aws --endpoint-url http://rustfs:9000 s3 mb s3://mlflow 2>&1 || aws --endpoint-url http://rustfs:9000 s3 ls s3://mlflow;
+          echo "Buckets ready."
+
+# mlflow
+# MLflow's tracking server with its AI Gateway, on trestle's workload chart. (community-charts'
+# MLflow chart builds its own `mlflow server` arguments and probes `/health` without the
+# static prefix the gateway serves MLflow under, so it doesn't fit.)
+mlflow:
+  module: mlflow
+  services:
+    mlflow:
+      image: "ghcr.io/mlflow/mlflow:v3.18.0-full"
+      command: ["sh", "-c", "if [ -z \"$MLFLOW_CRYPTO_KEK_PASSPHRASE\" ]; then echo \"mlflow: MLFLOW_CRYPTO_KEK_PASSPHRASE is not set; add it to the launch Secret (see README.md)\" >&2; exit 64; fi; exec \"$@\"", "mlflow"]
+      args:
+        - "mlflow"
+        - "server"
+        - "--serve-artifacts"
+        - "--host"
+        - "0.0.0.0"
+        - "--port"
+        - "5000"
+        - "--static-prefix"
+        - "/mlflow"
+        - "--registry-store-uri"
+        - "uc:http://unitycatalog:8080"
+      envFiles: ["mlflow/.env/mlflow.env"]
+      passEnv:
+        - "MLFLOW_CRYPTO_KEK_PASSPHRASE"
+      env:
+        MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*,envoy:10000,mlflow:5000"
+        PYTHONPATH: /opt/trestle/mlflow-plugins
+        MLFLOW_TRACKING_URI: "http://127.0.0.1:5000/mlflow"
+      ports:
+        - { name: http, port: 5000 }
+      waitFor: ["db", "rustfs-init", "gateway-certs", "unitycatalog"]
+      probe:
+        httpGet: { path: "/mlflow/health", port: 5000 }
+        periodSeconds: 5
+        failureThreshold: 60
+      files:
+        - { path: mlflow/uc-registry/trestle_mlflow_uc_registry.py, mountPath: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry.py }
+        - { path: mlflow/uc-registry/METADATA, mountPath: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry-0.0.0.dist-info/METADATA }
+        - { path: mlflow/uc-registry/entry_points.txt, mountPath: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry-0.0.0.dist-info/entry_points.txt }
+    # Seeds the AI Gateway with one endpoint per configured model, then stays up, ready once it
+    # has seeded (as in compose). Idempotent: seeds again whenever its pod starts.
+    mlflow-gateway-init:
+      image: "ghcr.io/mlflow/mlflow:v3.18.0-full"
+      command: ["python", "/seed_gateway.py"]
+      env:
+        MLFLOW_URL: "http://mlflow:5000/mlflow"
+        MLFLOW_GATEWAY_MODELS: "anthropic:claude-opus-5-5,anthropic:claude-sonnet-5-5,anthropic:claude-haiku-5-5"
+        MLFLOW_UPSTREAM: "keys"
+      passEnv:
+        - "ANTHROPIC_API_KEY"
+        - "OPENAI_API_KEY"
+        - "GEMINI_API_KEY"
+        - "DATABRICKS_HOST"
+        - "DATABRICKS_TOKEN"
+      waitFor: ["mlflow"]
+      probe:
+        exec: { command: ["test", "-f", "/tmp/seeded"] }
+        periodSeconds: 2
+        failureThreshold: 150
+      files:
+        - { path: mlflow/seed_gateway.py, mountPath: /seed_gateway.py }

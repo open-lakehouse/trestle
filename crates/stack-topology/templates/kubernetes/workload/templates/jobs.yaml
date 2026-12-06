@@ -1,0 +1,37 @@
+{{- range $name, $c := .Values.jobs }}
+{{- $ctx := dict "name" $name "root" $ "c" $c }}
+---
+# A one-shot, run again after every install and upgrade (a Job's spec can't change in place),
+# and deleted once it succeeds: `helm uninstall` leaves hook resources behind.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 30
+  template:
+    metadata:
+      labels:
+        {{- include "workload.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      {{- if $c.waitFor }}
+      initContainers:
+        {{- include "workload.waits" $ctx | nindent 8 }}
+      {{- end }}
+      containers:
+        {{- include "workload.container" $ctx | nindent 8 }}
+      {{- if or $c.files $c.volumes }}
+      volumes:
+        {{- include "workload.fileVolumes" $ctx | nindent 8 }}
+        {{- with $c.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+{{- end }}

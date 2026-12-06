@@ -1,0 +1,97 @@
+{{- range $name, $c := .Values.services }}
+{{- $ctx := dict "name" $name "root" $ "c" $c }}
+---
+apiVersion: apps/v1
+kind: {{ if $c.data }}StatefulSet{{ else }}Deployment{{ end }}
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  {{- if $c.data }}
+  serviceName: {{ $name }}
+  {{- else }}
+  strategy: { type: Recreate }
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "workload.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "workload.labels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      {{- if or $c.waitFor $c.init $c.initContainers }}
+      initContainers:
+        {{- include "workload.waits" $ctx | nindent 8 }}
+        {{- range $i := $c.init }}
+        {{- include "workload.container" (dict "name" $i.name "root" $ "c" $i) | nindent 8 }}
+        {{- end }}
+        {{- with $c.initContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        {{- include "workload.container" $ctx | nindent 8 }}
+      {{- $init := list }}
+      {{- range $c.init }}{{ $init = concat $init .files }}{{ end }}
+      {{- if or $c.files $c.volumes $init }}
+      volumes:
+        {{- include "workload.fileVolumes" $ctx | nindent 8 }}
+        {{- range $i := $c.init }}
+        {{- include "workload.fileVolumes" (dict "name" $i.name "root" $ "c" $i) | nindent 8 }}
+        {{- end }}
+        {{- with $c.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+  {{- with $c.data }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .size | default "1Gi" }}
+  {{- end }}
+{{- if $c.ports }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "workload.selector" $ctx | nindent 4 }}
+  ports:
+    {{- range $c.ports }}
+    - name: {{ .name }}
+      port: {{ .port }}
+      targetPort: {{ .port }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- range $name, $a := .Values.serviceAliases }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/part-of: trestle
+    trestle.dev/module: {{ $.Values.module | default $.Chart.Name | quote }}
+spec:
+  selector:
+    {{- toYaml $a.selector | nindent 4 }}
+  ports:
+    {{- range $a.ports }}
+    - name: {{ .name }}
+      port: {{ .port }}
+      targetPort: {{ .targetPort | default .port }}
+    {{- end }}
+{{- end }}
