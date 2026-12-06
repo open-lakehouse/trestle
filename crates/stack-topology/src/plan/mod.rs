@@ -1359,6 +1359,53 @@ impl Plan {
             .then(|| self.gateway_facts.origin(&Vantage::Host).0)
     }
 
+    /// The origin (`scheme://host:port`, no trailing slash) a caller at `from` reaches the
+    /// gateway listener that publishes `host_port` at: the shared listener as
+    /// [`gateway_url`](Self::gateway_url) gives it from the host, a dedicated one on its own
+    /// port. From a container that is the gateway's compose service (or its secure in-network
+    /// alias) on the listener's internal port. `None` without such a listener, or for a
+    /// [`Remote`](Vantage::Remote) caller, which can't reach the gateway at all.
+    ///
+    /// A front end's service directory joins a service's own base path onto it, so the
+    /// service's clients send their paths under it.
+    pub fn gateway_listener_origin(&self, from: &Vantage, host_port: u16) -> Option<String> {
+        if from.is_remote() {
+            return None;
+        }
+        let (index, listener) = self
+            .gateway
+            .listeners
+            .iter()
+            .enumerate()
+            .find(|(_, l)| l.host_port == host_port)?;
+        let facts = &self.gateway_facts;
+        let (scheme, host, port) = if index == 0 {
+            // The shared listener.
+            facts.shared_listener(from)
+        } else {
+            let port = match from {
+                Vantage::Container => listener.internal_port,
+                _ => listener.host_port,
+            };
+            match &facts.secure {
+                // A gated dedicated listener under forward-auth serves the shared listener's
+                // secure origin, on its own port.
+                Some(_) if listener.gated => {
+                    let (scheme, host, _) = facts.shared_listener(from);
+                    (scheme, host, port)
+                }
+                _ => {
+                    let host = match from {
+                        Vantage::Container => facts.service.clone(),
+                        _ => "localhost".to_owned(),
+                    };
+                    (Scheme::Http, host, port)
+                }
+            }
+        };
+        Some(format!("{}://{host}:{port}", scheme.url_scheme()))
+    }
+
     /// Every host port the environment binds, sorted by port, each with its owner: the ports a
     /// module publishes (the gateway's listeners and admin endpoint, or without a gateway the
     /// direct publishes), as `<module>`, and the host ports internal endpoints declare, as
