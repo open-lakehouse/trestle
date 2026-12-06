@@ -1,0 +1,37 @@
+---
+source: crates/trestle/tests/state_cli.rs
+expression: out
+---
+$ trestle ps
+no instances; `trestle up <ws>/<env>`
+$ trestle up demo/dev@1
+demo/dev r1 is up as demo_dev_r1 (slot 0)
+  gateway: http://localhost:9080
+$ trestle up demo/dev
+demo/dev r2 is up as demo_dev_r2 (slot 1)
+  gateway: http://localhost:10080
+$ trestle ps
+INSTANCE                     SLOT WANTED   CONTAINERS
+demo/dev@1                      0 running  running(1)
+demo/dev@2                      1 running  running(1)
+$ trestle ps demo/dev@2
+INSTANCE                     SLOT WANTED   CONTAINERS
+demo/dev@2                      1 running  running(1)
+$ trestle health demo/dev
+app                      healthy
+$ trestle logs demo/dev@1
+app-1 | app started
+$ trestle logs demo/dev --tail 5 -s app
+app-1 | app started
+$ trestle down demo/dev@1
+stopped demo_dev_r1
+$ trestle down demo/dev@1
+$ trestle health demo/dev@1
+demo_dev_r1 is not running
+$ trestle down demo --rm
+removed demo_dev_r1
+removed demo_dev_r2
+$ trestle down demo
+no instances of demo
+$ trestle ps
+no instances; `trestle up <ws>/<env>`

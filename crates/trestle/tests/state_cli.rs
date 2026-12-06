@@ -441,6 +441,36 @@ fn revisions_run_side_by_side_as_instances() {
     assert!(home.fails(&["health", "demo/dev"]).contains("no instance"));
 }
 
+/// What `up`, `ps`, `health`, `logs` and `down` print for a person, pinned so the runner
+/// behind them can change without their output changing.
+#[test]
+fn the_run_commands_print_the_same_for_a_person() {
+    let home = Home::new();
+    demo(&home);
+    home.ok(&["env", "add-module", "demo/dev", "jaeger"]);
+    home.ok(&["env", "commit", "demo/dev"]);
+    let mut out = String::new();
+    for args in [
+        &["ps"][..],
+        &["up", "demo/dev@1"],
+        &["up", "demo/dev"],
+        &["ps"],
+        &["ps", "demo/dev@2"],
+        &["health", "demo/dev"],
+        &["logs", "demo/dev@1"],
+        &["logs", "demo/dev", "--tail", "5", "-s", "app"],
+        &["down", "demo/dev@1"],
+        &["down", "demo/dev@1"],
+        &["health", "demo/dev@1"],
+        &["down", "demo", "--rm"],
+        &["down", "demo"],
+        &["ps"],
+    ] {
+        out.push_str(&format!("$ trestle {}\n{}", args.join(" "), home.ok(args)));
+    }
+    insta::assert_snapshot!("run_commands", out);
+}
+
 #[test]
 fn environments_and_workspaces_are_renamed_once_no_instance_is_left() {
     let home = Home::new();
