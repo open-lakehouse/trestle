@@ -12,14 +12,17 @@
 //! - [`databricks`]: the Databricks CLI's profiles and the tokens it mints.
 //! - [`neon`]: binding instances to Neon branches, the projects and branches to pick from,
 //!   and a branch's AI Gateway ([`Host::with_neon`]).
+//! - [`models`]: an environment's Models choice (provider keys, a Databricks profile, the
+//!   Neon AI Gateway of its branch), whether each upstream can serve, and how an agent reaches
+//!   a running instance's MLflow AI Gateway.
 //! - [`run`]: the instance runner: start, stop, reconcile, logs and `changes()` over
 //!   olai-stack-runtime's instances, the secrets a start mints and the keyrings it makes.
 //! - `token_endpoint` (feature `token-endpoint`): those tokens for an instance's
 //!   containers, as the Databricks SDK's metadata service.
 //! - `testing` (feature `testing`): a fake Databricks CLI and an in-memory keychain.
 //!
-//! The crate grows one area at a time (see `docs/environment-host.md`): next models and
-//! gateways, and the service directory and proxy.
+//! The crate grows one area at a time (see `docs/environment-host.md`): next the service
+//! directory and proxy.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 use std::path::PathBuf;
@@ -35,6 +38,7 @@ use toolchain::{DoctorReport, HostSystem, System};
 
 pub mod databricks;
 pub mod deploy;
+pub mod models;
 pub mod neon;
 pub mod run;
 #[cfg(any(test, feature = "testing"))]
