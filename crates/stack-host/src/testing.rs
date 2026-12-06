@@ -1,4 +1,4 @@
-//! Fakes for tests of code that drives the host's tools or its Neon binding (feature
+//! Fakes for tests of code that drives the host's tools, its Neon binding or its runner (feature
 //! `testing`).
 
 use std::collections::HashMap;
@@ -111,5 +111,34 @@ impl crate::neon::SecretSink for MemorySecrets {
     fn delete(&self, key: &str) -> Result<(), String> {
         self.values.lock().unwrap().remove(key);
         Ok(())
+    }
+}
+
+/// What a [`MemorySecrets`] holds, as olai-stack-runtime's `keychain` provider: the
+/// secrets the host mints into it resolve through this, as they resolve through the OS
+/// keychain for the CLI.
+#[derive(Clone, Default)]
+pub struct MemoryProvider(pub std::sync::Arc<MemorySecrets>);
+
+impl olai_stack_runtime::SecretProvider for MemoryProvider {
+    fn name(&self) -> &str {
+        "keychain"
+    }
+
+    fn get(
+        &self,
+        key: &str,
+    ) -> Result<olai_stack_runtime::SecretValue, olai_stack_runtime::SecretError> {
+        self.0
+            .values
+            .lock()
+            .unwrap()
+            .get(key)
+            .cloned()
+            .map(olai_stack_runtime::SecretValue::new)
+            .ok_or_else(|| olai_stack_runtime::SecretError::Missing {
+                provider: "keychain".into(),
+                key: key.into(),
+            })
     }
 }
