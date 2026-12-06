@@ -5,18 +5,23 @@
 //! two revisions of one environment run side by side. The rendered tree lives under
 //! `$TRESTLE_HOME/instances/` and holds no credential; they reach Compose as process
 //! environment.
+//!
+//! The commands run on olai-stack-host's runner (`Ctx::host`), as a desktop app does, so either
+//! stops what the other started. A start mints the secrets the revision declares as minted and
+//! gives each key it seals under a keyring, then prints what it did.
 
 use std::collections::BTreeMap;
 
 use clap::Args;
 use futures::StreamExt;
 use olai_stack_host::neon::{Branch, binding_of};
-use olai_stack_runtime::{Health, LogOptions, remove_mesh_if_idle};
+use olai_stack_host::run::{RunError, StartOptions};
+use olai_stack_runtime::{Health, LogOptions};
 use olai_stack_state::{Desired, Instance};
 use serde::Serialize;
 
 use super::output::emit;
-use super::state::{Ctx, host_neon_err, project_of, running_projects};
+use super::state::{Ctx, host_neon_err, project_of};
 use super::target::{Rev, Target, revision};
 use crate::error::{Error, Result};
 
@@ -106,6 +111,8 @@ pub(super) fn instances_of(ctx: &Ctx, target: &Target) -> Result<Vec<Instance>> 
                 instances.retain(|i| i.revision == number);
             }
         }
+        // By revision, so what `down` prints doesn't follow the ids' order.
+        instances.sort_by(|a, b| (a.revision, &a.id.0).cmp(&(b.revision, &b.id.0)));
         out.extend(instances);
     }
     Ok(out)
@@ -142,22 +149,21 @@ pub fn run_up(args: UpArgs) -> Result<()> {
             rev.number()
         );
     }
-    // Every key it seals under has a keyring before anything is created or started.
-    super::key::ensure_keyrings(&ctx, &args.target, &rev)?;
     let existing = ctx
         .store
         .instances_of(&env.id)?
         .into_iter()
         .filter(|i| i.revision == rev.number())
         .min_by_key(|i| i.desired != Desired::Running);
-    let id = match existing {
-        Some(i) => i.id,
-        None => ctx.store.create_instance(&env.id, rev.number())?.id,
-    };
-    let instance = ctx.store.instance(&id)?;
     let req = super::neon::requirements(&rev)?;
     match &args.neon_branch {
         Some(branch) => {
+            // Binding records the branch on the instance, so it is made first; the start
+            // below reuses it.
+            let instance = match existing {
+                Some(i) => i,
+                None => ctx.store.create_instance(&env.id, rev.number())?,
+            };
             let neon = ctx.neon_binding()?;
             let branch = match branch.as_str() {
                 "new" => Branch::New(args.ttl),
@@ -173,7 +179,7 @@ pub fn run_up(args: UpArgs) -> Result<()> {
                 binding.branch_name, binding.branch
             );
         }
-        None if !req.is_empty() && binding_of(&instance).is_none() => {
+        None if !req.is_empty() && existing.as_ref().and_then(binding_of).is_none() => {
             return Err(Error::other(format!(
                 "{}/{} r{} runs on Neon ({}), but the instance is bound to no branch",
                 ws.name,
@@ -185,11 +191,14 @@ pub fn run_up(args: UpArgs) -> Result<()> {
         }
         None => {}
     }
-    let runtime = ctx.instances();
-    let materialized = ctx
-        .block_on(async { Ok(runtime.start(&id).await?) })
+    let opts = StartOptions {
+        revision: Some(rev.number()),
+        ..Default::default()
+    };
+    let started = ctx
+        .block_on(async { Ok(ctx.host().start(&env.id.0, opts).await?) })
         .map_err(|e: Error| match &e {
-            Error::Instance(olai_stack_runtime::InstanceError::MissingSecrets(names))
+            Error::Run(RunError::MissingSecrets { names })
                 if super::key::is_keyring_var(&names[0]) =>
             {
                 let hint = format!(
@@ -200,7 +209,7 @@ pub fn run_up(args: UpArgs) -> Result<()> {
                 );
                 e.with_hint(hint)
             }
-            Error::Instance(olai_stack_runtime::InstanceError::MissingSecrets(names)) => {
+            Error::Run(RunError::MissingSecrets { names }) => {
                 let hint = format!(
                     "export {0} before `trestle up`, or keep it in the keychain: \
                      `printf %s \"$VALUE\" | trestle var set {1}/{2} --secret {0}` (a key \
@@ -211,16 +220,24 @@ pub fn run_up(args: UpArgs) -> Result<()> {
             }
             _ => e,
         })?;
-    let placement = runtime.placement(&id)?;
+    let mut keyrings = false;
+    for note in &started.notes {
+        println!("{note}");
+        keyrings |= note.starts_with("imported `") || note.starts_with("made a keyring");
+    }
+    if keyrings {
+        println!("{}", super::key::BACKUP_WARNING);
+    }
+    let status = started.status;
     println!(
         "{}/{} r{} is up as {} (slot {})",
         ws.name,
         env.name,
         rev.number(),
-        placement.project_name,
-        placement.slot
+        status.project,
+        status.slot.unwrap_or_default()
     );
-    if let Some(url) = materialized.plan.gateway_url() {
+    if let Some(url) = status.gateway_url {
         println!("  gateway: {url}");
     }
     Ok(())
@@ -255,43 +272,18 @@ pub fn run_down(args: DownArgs) -> Result<()> {
         println!("no instances of {}", args.target);
         return Ok(());
     }
-    let runtime = ctx.instances();
-    ctx.block_on(async {
-        let projects = running_projects(&ctx).await?;
-        for instance in &instances {
-            let project = project_of(&ctx.store, instance)?;
-            let known = projects.iter().any(|p| p.name == project);
-            if args.rm {
-                runtime.remove(&instance.id, args.volumes).await?;
-                // A removed instance's storage credential goes too.
-                if let Some(binding) = binding_of(instance) {
-                    ctx.neon_binding()?
-                        .release(&binding)
-                        .await
-                        .map_err(host_neon_err)?;
-                }
-                println!("removed {project}");
-            } else if known || instance.desired == Desired::Running {
-                runtime.stop(&instance.id, args.volumes).await?;
-                println!("stopped {project}");
-            }
-        }
-        // The mesh network goes with the workspace's last running instance.
-        let ws = args.target.workspace(&ctx.store)?;
-        if ws.mesh {
-            let mut members = std::collections::BTreeSet::new();
-            for env in ctx.store.environments(&ws.id)? {
-                for instance in ctx.store.instances_of(&env.id)? {
-                    members.insert(project_of(&ctx.store, &instance)?);
-                }
-            }
-            let network = format!("trestle-{}-mesh", ws.name);
-            if remove_mesh_if_idle(ctx.engine(), &network, &members).await? {
-                println!("removed network {network}");
-            }
-        }
-        Ok(())
-    })
+    let ids: Vec<String> = instances.into_iter().map(|i| i.id.0).collect();
+    let report = ctx.block_on(async { Ok(ctx.host().down(&ids, args.volumes, args.rm).await?) })?;
+    for project in &report.stopped {
+        println!("stopped {project}");
+    }
+    for project in &report.removed {
+        println!("removed {project}");
+    }
+    for network in &report.networks {
+        println!("removed network {network}");
+    }
+    Ok(())
 }
 
 /// An instance in `ps`.
@@ -317,38 +309,21 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
         Some(t) => instances_of(&ctx, t)?,
         None => ctx.store.instances()?,
     };
-    let projects = ctx.block_on(running_projects(&ctx))?;
-    let mut rows = Vec::new();
-    for i in instances {
-        let env = ctx.store.environment(&i.environment)?;
-        let ws = ctx.store.workspace_by_id(&env.workspace)?;
-        let project = project_of(&ctx.store, &i)?;
-        let containers = projects
-            .iter()
-            .find(|p| p.name == project)
-            .map(|p| p.states.clone())
-            .unwrap_or_default();
-        let neon_branch = binding_of(&i).map(|b| b.branch_name);
-        rows.push(PsRow {
-            neon_branch,
-            workspace: ws.name,
-            environment: env.name,
-            revision: i.revision,
-            instance: i.id.0,
-            project,
-            slot: i.slot,
-            desired: i.desired,
-            containers,
-        });
-    }
-    rows.sort_by(|a, b| {
-        (&a.workspace, &a.environment, a.revision, &a.instance).cmp(&(
-            &b.workspace,
-            &b.environment,
-            b.revision,
-            &b.instance,
-        ))
-    });
+    let rows: Vec<PsRow> = ctx
+        .block_on(async { Ok(ctx.host().summaries(instances).await?) })?
+        .into_iter()
+        .map(|r| PsRow {
+            workspace: r.workspace,
+            environment: r.environment,
+            revision: r.revision,
+            instance: r.instance,
+            project: r.project,
+            slot: r.slot,
+            desired: r.desired,
+            containers: r.containers,
+            neon_branch: r.neon_branch,
+        })
+        .collect();
     emit(args.json, "instances", &rows, |rows| {
         if rows.is_empty() {
             println!("no instances; `trestle up <ws>/<env>`");
@@ -388,17 +363,15 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
 pub fn run_logs(args: LogsArgs) -> Result<()> {
     let ctx = Ctx::open()?;
     let instance = instance_for(&ctx, &args.target)?;
-    let project = project_of(&ctx.store, &instance)?;
     let opts = LogOptions {
         follow: args.follow,
         tail: args.tail,
         services: args.services,
     };
     ctx.block_on(async {
-        let mut lines =
-            olai_stack_runtime::ComposeEngine::logs(ctx.engine(), &project, &opts).await?;
+        let mut lines = ctx.host().logs(&instance.id.0, opts).await?;
         while let Some(line) = lines.next().await {
-            let line = line?;
+            let line = line.map_err(Error::other)?;
             match (line.container.is_empty(), &line.timestamp) {
                 (true, _) => println!("{}", line.text),
                 (false, Some(ts)) => println!("{} | {ts} {}", line.container, line.text),
@@ -421,7 +394,7 @@ pub fn run_health(args: HealthArgs) -> Result<()> {
     let ctx = Ctx::open()?;
     let instance = instance_for(&ctx, &args.target)?;
     let project = project_of(&ctx.store, &instance)?;
-    let services = ctx.block_on(async { Ok(ctx.instances().health(&instance.id).await?) })?;
+    let services = ctx.block_on(async { Ok(ctx.host().health(&instance.id.0).await?) })?;
     let doc = HealthDoc {
         instance: instance.id.0,
         project,
