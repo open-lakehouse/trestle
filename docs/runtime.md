@@ -2,7 +2,7 @@
 
 Status: the engine, the state store, and instances with the layered environment
 and secret providers have landed. The CLI runs on them: `trestle ws`, `env
-create`/`commit`, `var`, and `up`/`down`/`ps`/`logs`/`health` (see
+create`/`commit`, `var`, and `up`/`down`/`ps`/`logs`/`health`/`services` (see
 [`multi-env.md`](multi-env.md)).
 
 `olai-stack-topology` plans and renders an environment and never touches Docker.

@@ -441,6 +441,81 @@ fn revisions_run_side_by_side_as_instances() {
     assert!(home.fails(&["health", "demo/dev"]).contains("no instance"));
 }
 
+#[test]
+fn services_lists_each_service_by_its_key_and_root() {
+    let home = Home::new();
+    demo(&home);
+    home.ok(&["env", "add-module", "demo/dev", "mlflow"]);
+    home.ok(&["env", "commit", "demo/dev"]);
+    let err = home.fails(&["services", "demo/dev"]);
+    assert!(
+        err.contains("no instance") && err.contains("trestle up"),
+        "{err}"
+    );
+    home.ok(&["up", "demo/dev"]);
+
+    let doc = home.json(&["services", "demo/dev", "--json"], "services");
+    assert_eq!(doc["project"], "demo_dev_r2");
+    assert_eq!(doc["from"], "host");
+    let services = doc["services"].as_array().unwrap();
+    let service = |key: &str| {
+        services
+            .iter()
+            .find(|s| s["key"] == key)
+            .unwrap_or_else(|| panic!("no {key} in {doc}"))
+            .clone()
+    };
+    // By the API it serves, at the gateway root, where its clients send their own paths.
+    let uc = service("unity-catalog");
+    assert_eq!(uc["placement"], "local");
+    assert!(
+        uc["url"].as_str().unwrap().starts_with("http://localhost:"),
+        "{uc}"
+    );
+    assert!(services.iter().all(|s| s["key"] != "unity-catalog-oss"));
+    // MLflow's UI is on the instance's own host name.
+    let mlflow = service("mlflow");
+    assert!(
+        mlflow["url"].as_str().unwrap().ends_with("/mlflow/"),
+        "{mlflow}"
+    );
+    assert!(
+        mlflow["ui"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://demo-dev-r2.localhost:"),
+        "{mlflow}"
+    );
+
+    // From a container on the instance's network: the gateway's service, no UIs.
+    let inside = home.json(
+        &["services", "demo/dev", "--from", "container", "--json"],
+        "services",
+    );
+    assert_eq!(inside["from"], "container");
+    for s in inside["services"].as_array().unwrap() {
+        assert!(
+            s["url"].as_str().unwrap().starts_with("http://envoy:"),
+            "{s}"
+        );
+        assert!(s.get("ui").is_none(), "{s}");
+    }
+
+    let human = home.ok(&["services", "demo/dev"]);
+    assert!(human.starts_with("KEY"), "{human}");
+    assert!(
+        human.contains("unity-catalog") && human.contains("ui: http://demo-dev-r2.localhost:"),
+        "{human}"
+    );
+
+    // A stopped instance keeps its slot, so its roots; a removed one has none.
+    home.ok(&["down", "demo", "--rm"]);
+    assert!(
+        home.fails(&["services", "demo/dev"])
+            .contains("no instance")
+    );
+}
+
 /// What `up`, `ps`, `health`, `logs` and `down` print for a person, pinned so the runner
 /// behind them can change without their output changing.
 #[test]
@@ -765,6 +840,31 @@ fn a_hybrid_environment_runs_on_a_bound_neon_branch() {
         .filter(|c| c.starts_with("credentials create"))
         .count();
     assert_eq!(minted, 1);
+
+    // The branch's functions are the instance's remote services, keyed by their modules (by
+    // the API Unity Catalog serves), at their URLs unless the gateway fronts them; the
+    // credential the binding minted reaches none of it.
+    let services = home.json(&["services", "demo/dev", "--json"], "services");
+    let listed = services["services"].as_array().unwrap();
+    let service = |key: &str| {
+        listed
+            .iter()
+            .find(|s| s["key"] == key)
+            .unwrap_or_else(|| panic!("no {key} in {services}"))
+    };
+    let uc = service("unity-catalog");
+    assert_eq!(uc["placement"], "remote");
+    // The gateway fronts it (and signs users in), so it is reached there, still remote.
+    assert_eq!(uc["url"], "https://demo-dev-r1.localhost:9080/");
+    assert!(
+        listed.iter().any(|s| s["placement"] == "local"),
+        "{services}"
+    );
+    assert!(
+        listed.iter().all(|s| s["key"] != "unitycatalog"),
+        "{services}"
+    );
+    assert!(!services.to_string().contains("<s3-secret-access-key-2>"));
 
     // Removing the instance revokes its credential and forgets the secret.
     home.ok(&["down", "demo", "--rm"]);

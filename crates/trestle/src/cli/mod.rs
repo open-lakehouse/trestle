@@ -112,6 +112,9 @@ pub enum Commands {
     Logs(run::LogsArgs),
     /// Show the health of an instance's services.
     Health(run::HealthArgs),
+    /// List an instance's services by the key a service directory lists them under, where
+    /// each runs, and its root (and UI) from this machine or a container.
+    Services(run::ServicesArgs),
     /// Branches of a workspace's Neon project, which instances bind to with
     /// `up --neon-branch`.
     #[command(subcommand)]
@@ -148,6 +151,7 @@ pub fn run() -> Result<()> {
         Commands::Ps(args) => run::run_ps(args),
         Commands::Logs(args) => run::run_logs(args),
         Commands::Health(args) => run::run_health(args),
+        Commands::Services(args) => run::run_services(args),
         Commands::Neon(cmd) => neon::run(cmd),
         Commands::Workspace(cmd) => workspace::run(cmd),
         Commands::ListTemplates => list::run_templates(),

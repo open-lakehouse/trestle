@@ -134,7 +134,7 @@ CLI flags win over the file. A `--set` overrides the same `variables:` key, a
 ## Running environments
 
 The store-backed commands (`ws`, `env create`/`commit`, `var`, `up`, `down`, `ps`,
-`logs`, `health`, `neon`, `state`) are listed in
+`logs`, `health`, `services`, `neon`, `state`) are listed in
 [`docs/multi-env.md`](../../docs/multi-env.md#cli). Running instances are covered in
 [`docs/runtime.md`](../../docs/runtime.md).
 
