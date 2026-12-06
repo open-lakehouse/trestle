@@ -155,6 +155,15 @@ fn run_message(e: &olai_stack_host::run::RunError) -> String {
 }
 
 // Not `#[from]`: that would make the runner's error the source too, and the CLI print it twice.
+impl From<olai_stack_host::models::Error> for Error {
+    fn from(e: olai_stack_host::models::Error) -> Self {
+        match e {
+            olai_stack_host::models::Error::State(e) => Error::State(e),
+            olai_stack_host::models::Error::Invalid(message) => Error::Other(message),
+        }
+    }
+}
+
 impl From<olai_stack_host::run::RunError> for Error {
     fn from(e: olai_stack_host::run::RunError) -> Self {
         Error::Run(e)

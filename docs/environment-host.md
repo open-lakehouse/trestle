@@ -259,7 +259,8 @@ a pin bump. Three things keep that cheap:
    Models are in too: `models` (the upstream choice of keys, a Databricks profile or the
    branch's Neon AI Gateway, as two literal variables and the `upstream` knob of `mlflow`
    or `omnigent`; whether each upstream can serve; how an agent reaches a running
-   instance's MLflow AI Gateway).
+   instance's MLflow AI Gateway). `trestle env models` shows and sets it from the CLI, under
+   the desktop's rule: the knob commits when it's the draft's only change.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.

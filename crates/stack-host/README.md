@@ -74,7 +74,8 @@ that knob is all it changes from the head. `models::info`, `models::set` and
 `models::neon_seeded_models` need only a `Store`. `Host::check_models` says whether an
 upstream can serve now: the keys something sets, the profile minting a token, or the branch
 gateway's problem or models (`Host::models_neon_gateway`). `Host::connect_agent` says how an
-agent on the laptop reaches a running instance's MLflow AI Gateway.
+agent on the laptop reaches a running instance's MLflow AI Gateway. `trestle env models`
+shows and sets the choice.
 
 ## Features
 
