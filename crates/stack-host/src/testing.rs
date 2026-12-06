@@ -1,4 +1,5 @@
-//! Fakes for tests of code that drives the host's tools (feature `testing`).
+//! Fakes for tests of code that drives the host's tools or its Neon binding (feature
+//! `testing`).
 
 use std::collections::HashMap;
 use std::io;
@@ -81,5 +82,34 @@ pub fn failed(stderr: &str) -> CommandOutput {
         success: false,
         stdout: String::new(),
         stderr: stderr.to_owned(),
+    }
+}
+
+/// A keychain in memory, for tests of the Neon binding: what it holds, by key. With
+/// `refuse` set, every write fails.
+#[derive(Default)]
+pub struct MemorySecrets {
+    /// The secrets, by key.
+    pub values: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Fail every [`set`](crate::neon::SecretSink::set).
+    pub refuse: std::sync::atomic::AtomicBool,
+}
+
+impl crate::neon::SecretSink for MemorySecrets {
+    fn provider(&self) -> &str {
+        "keychain"
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(format!("refused to store {key}"));
+        }
+        self.values.lock().unwrap().insert(key.into(), value.into());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        self.values.lock().unwrap().remove(key);
+        Ok(())
     }
 }

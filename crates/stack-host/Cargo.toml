@@ -19,7 +19,11 @@ token-endpoint = ["dep:axum", "dep:getrandom", "dep:tracing", "tokio/net", "toki
 # generates TypeScript bindings with specta. Needs Rust 1.93 (the pinned specta release
 # candidate's), above the crate's MSRV.
 specta = ["dep:specta"]
-# `testing::FakeCli`: a fake Databricks CLI for tests of code that drives one.
+# `SecretSink` for olai-stack-runtime's `KeychainProvider`: the Neon binding keeps its
+# credentials' secrets in the OS keychain.
+keychain = ["olai-stack-runtime/keychain"]
+# `testing::FakeCli` and `testing::MemorySecrets`: a fake Databricks CLI and an in-memory
+# keychain for tests of code that drives the host.
 testing = []
 
 [dependencies]
@@ -55,9 +59,11 @@ tar = "0.4"
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+# The Neon AI Gateway's `/v1/models` listing, over HTTP.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 olai-stack-runtime = { path = "../stack-runtime", version = "0.0.23", features = ["neon", "testing"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
