@@ -1,0 +1,217 @@
+use std::sync::Arc;
+
+use olai_stack_runtime::{FakeEngine, SecretProviders};
+use olai_stack_state::{DB_FILE, Draft, EnvironmentId, InstanceId, SourceBinding, Store};
+use olai_stack_topology::manifest::EnvManifest;
+use olai_stack_topology::{PlanCtx, Selection, SiteId, Vantage, baseline_selection};
+
+use super::*;
+use crate::run::{START_TIMEOUT, StartOptions};
+use crate::testing::{MemoryProvider, MemorySecrets};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    store: Arc<Store>,
+    host: Host,
+    dev: String,
+}
+
+/// Workspace `local` with environment `dev` on the baseline plus `modules`, committed, on a
+/// fake engine.
+fn fixture(modules: &[&str]) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join(DB_FILE)).unwrap());
+    let ws = store.create_workspace("local", false).unwrap();
+    let mut selection: Selection = baseline_selection();
+    for m in modules {
+        selection.modules.push((*m).into());
+    }
+    let env = store
+        .create_environment(
+            &ws.id,
+            "dev",
+            Draft::new(EnvManifest::new(selection, PlanCtx::default())),
+        )
+        .unwrap();
+    store.commit_draft(&env.id).unwrap();
+    let keychain = Arc::new(MemorySecrets::default());
+    let host = Host::new(Arc::clone(&store), Arc::new(FakeEngine::new()))
+        .without_port_probe()
+        .with_start_timeout(START_TIMEOUT)
+        .with_secrets(
+            keychain.clone(),
+            SecretProviders::new().with(MemoryProvider(keychain)),
+        );
+    Fixture {
+        _dir: dir,
+        store,
+        host,
+        dev: env.id.0,
+    }
+}
+
+impl Fixture {
+    async fn start(&self) -> String {
+        self.host
+            .start(&self.dev, StartOptions::default())
+            .await
+            .unwrap()
+            .status
+            .id
+    }
+}
+
+fn at<'a>(roots: &'a [ServiceRoot], key: &str) -> &'a str {
+    roots
+        .iter()
+        .find(|r| r.key == key)
+        .map(|r| r.url.as_str())
+        .unwrap_or_else(|| panic!("no `{key}` in {roots:?}"))
+}
+
+#[tokio::test]
+async fn a_running_instance_binds_each_service_at_its_own_root_on_the_gateway() {
+    let f = fixture(&["headwaters"]);
+    let id = f.start().await;
+    let roots = f.host.service_roots(&id, &Vantage::Host).unwrap();
+    // By the API it serves, at the gateway root: its clients send their own paths.
+    assert_eq!(at(&roots, "unity-catalog"), "http://localhost:9080/");
+    // headwaters serves itself under /lineage behind the gateway: that's its root.
+    assert_eq!(at(&roots, "headwaters"), "http://localhost:9080/lineage/");
+    // RustFS has its own (S3) listener.
+    let rustfs = at(&roots, "rustfs");
+    assert!(
+        rustfs.starts_with("http://localhost:") && rustfs != "http://localhost:9080/",
+        "{roots:?}"
+    );
+    let mut keys: Vec<&str> = roots.iter().map(|r| r.key.as_str()).collect();
+    let sorted = {
+        let mut k = keys.clone();
+        k.sort();
+        k
+    };
+    assert_eq!(keys, sorted);
+    keys.dedup();
+    assert_eq!(keys.len(), roots.len());
+
+    // The directory binds them all as local (no branch, so no functions).
+    let dir = f.host.directory(&id, &Vantage::Host).await.unwrap();
+    assert_eq!(dir.list().len(), roots.len());
+    assert!(dir.list().iter().all(|s| s.placement == Placement::Local));
+    assert_eq!(
+        dir.resolve("unity-catalog").unwrap().base_url.as_str(),
+        "http://localhost:9080/"
+    );
+}
+
+#[tokio::test]
+async fn a_container_reaches_the_gateway_by_its_service_name() {
+    let f = fixture(&["headwaters"]);
+    let id = f.start().await;
+    let roots = f.host.service_roots(&id, &Vantage::Container).unwrap();
+    let internal = PlanCtx::default().gateway_internal_port;
+    assert_eq!(
+        at(&roots, "unity-catalog"),
+        format!("http://envoy:{internal}/")
+    );
+    assert_eq!(
+        at(&roots, "headwaters"),
+        format!("http://envoy:{internal}/lineage/")
+    );
+    assert!(
+        at(&roots, "rustfs").starts_with("http://envoy:"),
+        "{roots:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_remote_caller_reaches_no_local_service() {
+    let f = fixture(&[]);
+    let id = f.start().await;
+    let remote = Vantage::Remote {
+        site: SiteId {
+            cloud: "neon".into(),
+            name: None,
+        },
+    };
+    assert!(f.host.service_roots(&id, &remote).unwrap().is_empty());
+    assert!(
+        f.host
+            .directory(&id, &remote)
+            .await
+            .unwrap()
+            .list()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_instance_without_a_slot_has_no_roots_and_gets_none() {
+    let f = fixture(&[]);
+    let env = EnvironmentId(f.dev.clone());
+    let instance = f.store.create_instance(&env, 1).unwrap();
+    assert_eq!(instance.slot, None);
+    assert!(
+        f.host
+            .service_roots(&instance.id.0, &Vantage::Host)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(f.host.service_uis(&instance.id.0).unwrap().is_empty());
+    // Asking leased nothing.
+    assert_eq!(f.store.instance(&instance.id).unwrap().slot, None);
+}
+
+#[tokio::test]
+async fn an_instance_on_a_kube_context_has_no_local_roots() {
+    let f = fixture(&[]);
+    let id = f.start().await;
+    f.store
+        .set_sources(
+            &InstanceId(id.clone()),
+            &[SourceBinding {
+                name: crate::kube::SOURCE.into(),
+                config: serde_json::to_value(crate::kube::KubeBinding::new("kind-dev")).unwrap(),
+            }],
+        )
+        .unwrap();
+    assert!(
+        f.host
+            .service_roots(&id, &Vantage::Host)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn service_uis_open_on_the_instance_s_own_host_name() {
+    let f = fixture(&["mlflow", "jaeger", "omnigent"]);
+    let id = f.start().await;
+    let uis = f.host.service_uis(&id).unwrap();
+    let url = |key: &str| {
+        uis.iter()
+            .find(|u| u.key == key)
+            .map(|u| u.url.clone())
+            .unwrap_or_else(|| panic!("no `{key}` UI in {uis:?}"))
+    };
+    assert_eq!(url("mlflow"), "http://local-dev-r1.localhost:9080/mlflow/");
+    assert_eq!(
+        url("omnigent"),
+        "http://local-dev-r1.localhost:9080/omnigent/"
+    );
+    assert!(
+        url("jaeger").starts_with("http://local-dev-r1.localhost:"),
+        "{uis:?}"
+    );
+    // A service with no UI endpoint isn't listed.
+    assert!(uis.iter().all(|u| u.key != "rustfs"), "{uis:?}");
+}
+
+#[test]
+fn dns_labels() {
+    assert_eq!(dns_label("local-dev-r1"), "local-dev-r1");
+    assert_eq!(dns_label("My_WS-dev-r2"), "my-ws-dev-r2");
+    assert_eq!(dns_label("--"), "trestle");
+    let long = dns_label(&format!("{}-x", "a".repeat(62)));
+    assert_eq!(long.len(), 62, "no trailing dash: {long}");
+}

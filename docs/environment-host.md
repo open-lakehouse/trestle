@@ -251,9 +251,8 @@ a pin bump. Three things keep that cheap:
    a branch's AI Gateway). `trestle up --neon-branch` and `down --rm` bind through it.
    The instance runner is in as well: `run` (start, stop, `down`, reconcile, `changes()`,
    logs, health, the effective environment, missing secrets, minted secrets and
-   keyrings, and the Neon and Databricks bindings at start). Front ends name modules
-   through the `ModuleKeys` seam and refuse revisions through a `StartCheck`. The
-   service UIs and their bindings stay with the service directory's slice.
+   keyrings, and the Neon and Databricks bindings at start). Front ends refuse
+   revisions through a `StartCheck`.
    `trestle up`, `down`, `ps`, `logs` and `health` run on it, so the CLI and a desktop
    app run one runner, mint the same secrets and make keyrings by the same rule.
    Models are in too: `models` (the upstream choice of keys, a Databricks profile or the
@@ -261,6 +260,14 @@ a pin bump. Three things keep that cheap:
    or `omnigent`; whether each upstream can serve; how an agent reaches a running
    instance's MLflow AI Gateway). `trestle env models` shows and sets it from the CLI, under
    the desktop's rule: the knob commits when it's the draft's only change.
+   The service directory and proxy are in: `services` (each service's key, the API it
+   serves else its module id, with a Neon function keyed by its module; each service's
+   root on a running instance's gateway from the host, a container or a remote site, and
+   on its branch; its UI on the instance's own host name; the directory a front end keeps
+   for the environment it shows, with remote services' tokens; and, with the `proxy`
+   feature, the proxy behind `ServiceBinding.fetch`). The runner names services by these
+   keys too, so the `ModuleKeys` seam is gone. A test generates a fixture of the keys and
+   placements that `@open-lakehouse/host`'s own test checks, so the two sides can't drift.
    The Kubernetes binding is in (#486 step 5): `kube` (a kube context and namespace per
    instance, recorded as its `kube` source, the doctor's `kubectl`/`helm`/`kind` gating the
    start) and, with the `kubernetes` feature, an engine over `helm` and `kubectl` behind the

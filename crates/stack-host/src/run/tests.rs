@@ -291,28 +291,10 @@ async fn each_container_names_the_module_it_belongs_to() {
     assert_eq!(
         modules(&started),
         [
-            ("unitycatalog".into(), Some("unity-catalog-oss".into())),
+            // By the API it serves, as a front end's service directory lists it.
+            ("unitycatalog".into(), Some("unity-catalog".into())),
             ("not-in-the-plan".into(), None)
         ]
-    );
-
-    // A front end's keys name it as its views do.
-    struct Api;
-    impl FunctionKeys for Api {
-        fn function(&self, slug: &str) -> String {
-            slug.to_owned()
-        }
-    }
-    impl ModuleKeys for Api {
-        fn module(&self, id: &str) -> String {
-            id.strip_suffix("-oss").unwrap_or(id).to_owned()
-        }
-    }
-    let host = host_on(&f.store, &f.engine).with_keys(Arc::new(|_, _| Box::new(Api)));
-    let run = host.workspace(&f.workspace).await.unwrap();
-    assert_eq!(
-        modules(&run.environments[0].instances[0])[0].1.as_deref(),
-        Some("unity-catalog")
     );
 }
 
@@ -1141,10 +1123,11 @@ async fn a_revision_on_neon_refuses_to_start_unbound() {
     let (f, _) = neon_fixture();
     let needs = f.host.neon_needs(&f.dev).unwrap();
     assert!(needs.needed);
-    assert_eq!(needs.functions, ["headwaters", "authz", "unitycatalog"]);
+    // By their modules' service keys: the PDP's module, the API Unity Catalog serves.
+    assert_eq!(needs.functions, ["headwaters", "olai-pdp", "unity-catalog"]);
     assert!(matches!(
         f.start().await,
-        Err(RunError::NeedsBranch { env, needs }) if env == "dev" && needs.contains("unitycatalog")
+        Err(RunError::NeedsBranch { env, needs }) if env == "dev" && needs.contains("unity-catalog")
     ));
     assert_eq!(ups(&f.engine), 0);
 }
@@ -1184,7 +1167,11 @@ async fn start_on_a_branch_binds_it_and_its_functions() {
     let status = started.status;
     let branch = status.branch.clone().unwrap();
     assert_eq!(branch.name, "main");
-    assert_eq!(branch.functions, ["authz", "headwaters", "unitycatalog"]);
+    // Its functions by their service keys (in slug order).
+    assert_eq!(
+        branch.functions,
+        ["olai-pdp", "headwaters", "unity-catalog"]
+    );
     // Nothing of the functions runs locally.
     let (dir, env) = last_up(&f.engine);
     let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
@@ -1192,7 +1179,7 @@ async fn start_on_a_branch_binds_it_and_its_functions() {
     assert!(env.contains_key("PGHOST"), "the branch's Postgres");
     let roots = f.host.function_roots(&status.id).await.unwrap();
     let keys: Vec<&str> = roots.iter().map(|r| r.key.as_str()).collect();
-    assert_eq!(keys, ["authz", "headwaters", "unitycatalog"]);
+    assert_eq!(keys, ["headwaters", "olai-pdp", "unity-catalog"]);
     assert_eq!(
         f.host.branch_binding(&f.dev).unwrap().unwrap().branch_name,
         "main"
