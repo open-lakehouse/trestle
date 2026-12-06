@@ -1,4 +1,5 @@
-//! `trestle up` / `down` / `ps` / `logs` / `health`: run the store's revisions as instances.
+//! `trestle up` / `down` / `ps` / `logs` / `health` / `services`: run the store's revisions as
+//! instances.
 //!
 //! `up <ws>/<env>[@<rev>]` starts an instance of the revision (the head by default), creating
 //! it the first time: its own compose project (`<ws>_<env>_r<n>`), slot and host label, so
@@ -9,15 +10,23 @@
 //! The commands run on olai-stack-host's runner (`Ctx::host`), as a desktop app does, so either
 //! stops what the other started. A start mints the secrets the revision declares as minted and
 //! gives each key it seals under a keyring, then prints what it did.
+//!
+//! `services <ws>/<env>[@<rev>]` lists what `ps` doesn't: each of the instance's services by
+//! the key a front end's service directory lists it under, where it runs (`local` on the
+//! instance, `remote` on its Neon branch) and its root from the host or from a container on
+//! the instance's network, with its UI where it has one. No credential: a remote service's
+//! token is the front end's, and the CLI never holds one.
 
 use std::collections::BTreeMap;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use futures::StreamExt;
 use olai_stack_host::neon::{Branch, binding_of};
 use olai_stack_host::run::{RunError, StartOptions};
+use olai_stack_host::services::Placement;
 use olai_stack_runtime::{Health, LogOptions};
 use olai_stack_state::{Desired, Instance};
+use olai_stack_topology::Vantage;
 use serde::Serialize;
 
 use super::output::emit;
@@ -101,6 +110,31 @@ pub struct HealthArgs {
     /// Print as JSON.
     #[clap(long)]
     pub json: bool,
+}
+
+#[derive(Args, Clone)]
+pub struct ServicesArgs {
+    /// `<ws>/<env>[@<rev>]`.
+    pub target: Target,
+
+    /// Where the roots are reached from: this machine, or a container on the instance's
+    /// network.
+    #[clap(long, value_enum, default_value_t = Reach::Host)]
+    pub from: Reach,
+
+    /// Print as JSON.
+    #[clap(long)]
+    pub json: bool,
+}
+
+/// Where `services` gives the roots from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reach {
+    /// This machine.
+    Host,
+    /// A container on the instance's network.
+    Container,
 }
 
 /// The instances `target` names: a workspace's, an environment's, or one revision's.
@@ -472,6 +506,85 @@ pub fn run_health(args: HealthArgs) -> Result<()> {
                 Health::Unhealthy => "unhealthy",
             };
             println!("{service:<24} {h}");
+        }
+    })
+}
+
+/// An instance's services, in `services`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServicesDoc {
+    instance: String,
+    project: String,
+    from: Reach,
+    services: Vec<ServiceDoc>,
+}
+
+/// One service of an instance.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServiceDoc {
+    key: String,
+    placement: Placement,
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ui: Option<String>,
+}
+
+pub fn run_services(args: ServicesArgs) -> Result<()> {
+    let ctx = Ctx::open()?;
+    let instance = instance_for(&ctx, &args.target)?;
+    let project = project_of(&ctx.store, &instance)?;
+    let from = match args.from {
+        Reach::Host => Vantage::Host,
+        Reach::Container => Vantage::Container,
+    };
+    let host = ctx.host();
+    let dir = ctx.block_on(async { Ok(host.directory(&instance.id.0, &from).await?) })?;
+    // The UIs are on the instance's own host name, which only this machine resolves.
+    let uis: BTreeMap<String, String> = match args.from {
+        Reach::Host => host
+            .service_uis(&instance.id.0)?
+            .into_iter()
+            .map(|ui| (ui.key, ui.url))
+            .collect(),
+        Reach::Container => BTreeMap::new(),
+    };
+    let services = dir
+        .roots()
+        .into_iter()
+        .map(|(info, url)| ServiceDoc {
+            ui: uis.get(&info.key).cloned(),
+            key: info.key,
+            placement: info.placement,
+            url,
+        })
+        .collect();
+    let doc = ServicesDoc {
+        instance: instance.id.0,
+        project,
+        from: args.from,
+        services,
+    };
+    emit(args.json, "services", &doc, |d| {
+        if d.services.is_empty() {
+            println!(
+                "{} has no services to reach (start it with `trestle up {}`)",
+                d.project, args.target
+            );
+            return;
+        }
+        let width = d.services.iter().map(|s| s.key.len()).max().unwrap_or(0);
+        println!("{:<width$}  PLACEMENT  URL", "KEY");
+        for s in &d.services {
+            let placement = match s.placement {
+                Placement::Local => "local",
+                Placement::Remote => "remote",
+            };
+            println!("{:<width$}  {placement:<9}  {}", s.key, s.url);
+            if let Some(ui) = &s.ui {
+                println!("{:<width$}  {:<9}  ui: {ui}", "", "");
+            }
         }
     })
 }

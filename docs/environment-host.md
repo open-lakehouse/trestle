@@ -268,6 +268,8 @@ a pin bump. Three things keep that cheap:
    feature, the proxy behind `ServiceBinding.fetch`). The runner names services by these
    keys too, so the `ModuleKeys` seam is gone. A test generates a fixture of the keys and
    placements that `@open-lakehouse/host`'s own test checks, so the two sides can't drift.
+   `trestle services <ws>/<env>` lists an instance's services by key, where each runs, and
+   its root and UI from the host or (`--from container`) a container, never a credential.
    The Kubernetes binding is in (#486 step 5): `kube` (a kube context and namespace per
    instance, recorded as its `kube` source, the doctor's `kubectl`/`helm`/`kind` gating the
    start) and, with the `kubernetes` feature, an engine over `helm` and `kubectl` behind the

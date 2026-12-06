@@ -402,6 +402,7 @@ trestle key rotate demo/dev <module>/<key>                         # a module ke
 trestle up demo/dev                     # the head; `demo/dev@1` for a revision
 trestle ps
 trestle health demo/dev
+trestle services demo/dev              # each service by key, local or remote, its root and UI
 trestle logs demo/dev -f
 trestle env show demo/dev@1 --effective
 trestle env diff demo/dev               # head → draft
@@ -413,7 +414,7 @@ trestle neon branch list|create|delete|reset demo …
 
 Every read command takes `--json` and prints `{"version": 1, "kind": …, "data":
 …}`: `ws list`, `ws show`, `env show`, `env revisions`, `env models`, `var list`,
-`ps` and `health`. `env new`, `env render` and `env diagram` keep working on directories.
+`ps`, `health` and `services`. `env new`, `env render` and `env diagram` keep working on directories.
 
 ### Sharing with a team
 
