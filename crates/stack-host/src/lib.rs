@@ -193,7 +193,7 @@ impl HostBuilder {
 
     /// Fetch environments' releases with `releases`, with the front end's
     /// [`ReleaseDefaults`](release::ReleaseDefaults): the release a new environment on Neon is
-    /// pinned to, the repository a pin without one names. Without it, releases come from
+    /// pinned to, the repository and web origin a pin without them names. Without it, releases come from
     /// GitHub and nothing is pinned for you.
     pub fn releases(mut self, releases: Arc<release::Releases>) -> Self {
         self.releases = Some(releases);

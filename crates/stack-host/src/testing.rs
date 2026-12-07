@@ -149,6 +149,9 @@ pub const FIXTURE_RELEASE: &str = "0.0.8";
 /// The repository [`release_fixture`] pins to.
 pub const FIXTURE_REPOSITORY: &str = "example/distribution";
 
+/// The Neon Auth web origin [`release_fixture`]'s pins name.
+pub const FIXTURE_WEB_ORIGIN: &str = "https://auth.example.com";
+
 /// A tagged release's `manifest.json` and `SHA256SUMS` (`tests/fixtures/release-v0.0.8`), in
 /// memory.
 pub struct FixtureRelease;
@@ -172,7 +175,7 @@ impl crate::release::ReleaseSource for FixtureRelease {
 
 /// Releases that serve the fixture release, v[`FIXTURE_RELEASE`], whatever is asked for (so
 /// another version is the wrong release), pinning new environments on Neon to it, of
-/// [`FIXTURE_REPOSITORY`]. No test reaches the network.
+/// [`FIXTURE_REPOSITORY`], with [`FIXTURE_WEB_ORIGIN`]. No test reaches the network.
 pub fn release_fixture() -> crate::release::Releases {
     crate::release::Releases::new(fixture_defaults(), |_, _| Ok(Box::new(FixtureRelease)))
 }
@@ -186,6 +189,7 @@ fn fixture_defaults() -> crate::release::ReleaseDefaults {
     crate::release::ReleaseDefaults {
         version: Some(FIXTURE_RELEASE.into()),
         repository: Some(FIXTURE_REPOSITORY.into()),
+        web_origin: Some(FIXTURE_WEB_ORIGIN.into()),
         hint: Some("choose another release".into()),
     }
 }

@@ -62,7 +62,7 @@ pub fn on_release(mut ctx: PlanCtx, selection: &Selection, catalog: &Catalog) ->
     ctx.neon_release = Some(NeonRelease {
         version: RELEASE.into(),
         repository: None,
-        web_origin: None,
+        web_origin: Some("https://auth.example.com".into()),
     });
     ctx.release_manifest = Some(DistributionManifest {
         schema: 1,

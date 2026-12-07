@@ -348,10 +348,10 @@ a pin bump. Three things keep that cheap:
    both call it, and the host only adds the release lookup before it plans. A parity test runs
    the wasm build under node against what the native planner records. `trestle var`, `secret
    rotate`, `key` and `env create` / `add-module` / `set-release` / `commit` / `rm` run on the
-   same `Host` calls. Trestle no longer names a default release repository
-   (`TRESTLE_RELEASE_REPOSITORY` for the CLI); the default Neon Auth origin
-   (`DEFAULT_WEB_ORIGIN`) is the last product default left, to move into `ReleaseDefaults`
-   next.
+   same `Host` calls. Trestle no longer names a default release repository or Neon Auth
+   web origin: both are the front end's `ReleaseDefaults` (`TRESTLE_RELEASE_REPOSITORY` and
+   `TRESTLE_RELEASE_WEB_ORIGIN` for the CLI), and a pin with Neon Functions to deploy and
+   no web origin doesn't plan (#566).
    With the six slices in, `Host` became one API ([Host API](#host-api)): one builder with
    the front end's seams, one error type with kinds, async wherever an operation can block,
    the Neon branch operations and the deploy engine on `Host` itself, and specta types for

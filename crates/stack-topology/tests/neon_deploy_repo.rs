@@ -84,10 +84,7 @@ fn the_rendered_deploy_toml_is_a_valid_deploy_config() {
             ][..]
         )
     );
-    assert_eq!(
-        config.web.origin,
-        "https://luminescent-lakehouse.vercel.app"
-    );
+    assert_eq!(config.web.origin, "https://auth.example.com");
     let rules: Vec<_> = config.branches.iter().map(|b| b.pattern.as_str()).collect();
     assert_eq!(rules, ["@default", "preview/*"]);
     assert!(!rendered.contains("authz_reset"), "{rendered}");
@@ -267,6 +264,16 @@ fn a_manifest_that_doesnt_fit_is_refused() {
         .remove("headwaters");
     let reason = refused(&missing);
     assert!(reason.contains("no function `headwaters`"), "{reason}");
+
+    // A pin without the Neon Auth pages' origin: deploy.toml needs `[web] origin`, and
+    // trestle has no default of its own.
+    let mut originless = scenario(true);
+    originless.context.neon_release.as_mut().unwrap().web_origin = None;
+    let reason = refused(&originless);
+    assert!(
+        reason.contains("no `web_origin`") && reason.contains("`[web] origin`"),
+        "{reason}"
+    );
 
     // A release manifest of another schema doesn't parse at all.
     let newer = std::fs::read_to_string(scenario_dir().join(RELEASE_MANIFEST_FILE))

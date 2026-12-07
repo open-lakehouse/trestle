@@ -1363,3 +1363,532 @@ async fn an_instance_that_never_ran_sealed_nothing() {
         ["made a keyring for unity-catalog-rs/server-kek on local/dev"]
     );
 }
+
+// ---- Ported from the desktop's instance tests ------------------------------------------------
+//
+// What a front end relies on the host for when it starts an environment: the Neon binding and
+// its functions, the AI Gateway's credential, slots, and the effective view. Each one checks
+// the host only, so any front end gets the same.
+
+/// `modules` (the baseline's object store and Unity Catalog left out), each of `functions` a
+/// Neon Function. With a Unity Catalog function comes olai-pdp's (`authz`), which the
+/// fixture release's `unitycatalog` requires.
+fn on_neon(modules: &[&str], functions: &[&str]) -> Selection {
+    let uc = functions.iter().any(|m| m.starts_with("unity-catalog"));
+    let mut modules = modules.to_vec();
+    let mut functions = functions.to_vec();
+    if uc {
+        modules.push("olai-pdp");
+        functions.push("olai-pdp");
+    }
+    let hosted: serde_json::Map<String, serde_json::Value> = functions
+        .iter()
+        .map(|m| {
+            (
+                (*m).to_owned(),
+                serde_json::json!({ "vendor": "neon-function", "connection": { "kind": "function" } }),
+            )
+        })
+        .collect();
+    serde_json::from_value(serde_json::json!({ "modules": modules, "hosted": hosted })).unwrap()
+}
+
+/// The fixture planning Neon drafts from the fixture release, binding through a fake Neon CLI
+/// whose project `p` runs the release's functions on `main`. A workspace without a project of
+/// its own takes `fallback`.
+fn functions_fixture(fallback: &str) -> (Fixture, Arc<FakeNeon>) {
+    let f = fixture();
+    let fake = Arc::new(FakeNeon::new("p"));
+    for slug in ["unitycatalog", "headwaters", "authz"] {
+        fake.deploy_function("main", slug);
+    }
+    let host = f
+        .host
+        .with_releases(Arc::new(crate::testing::release_fixture()))
+        .with_neon(
+            fake.clone(),
+            f.keychain.clone(),
+            ProjectDefaults {
+                env_var: None,
+                fallback: Some(fallback.into()),
+            },
+        );
+    (Fixture { host, ..f }, fake)
+}
+
+impl Fixture {
+    /// Set the draft's selection as an editor does (its release attached), then commit it.
+    async fn commit_selection(&self, selection: Selection) {
+        self.host
+            .modify_draft(&self.dev, |d| {
+                d.manifest.selection = selection;
+                Ok(())
+            })
+            .unwrap();
+        self.host.commit(&self.dev, None).await.unwrap();
+    }
+
+    async fn start_on(&self, target: Option<NeonTarget>) -> Result<Started> {
+        self.host
+            .start(
+                &self.dev,
+                StartOptions {
+                    bind: target,
+                    ..Default::default()
+                },
+            )
+            .await
+    }
+
+    fn roots(&self, instance: &str) -> Vec<crate::services::ServiceRoot> {
+        self.host
+            .service_roots(instance, &olai_stack_topology::Vantage::Host)
+            .unwrap()
+    }
+
+    fn binding(&self, instance: &str) -> olai_stack_runtime::neon::NeonBinding {
+        let instance = self
+            .store
+            .instance(&olai_stack_state::InstanceId(instance.into()))
+            .unwrap();
+        crate::neon::binding_of(&instance).expect("bound to a branch")
+    }
+}
+
+fn root_of(roots: &[crate::services::ServiceRoot], key: &str) -> String {
+    roots
+        .iter()
+        .find(|r| r.key == key)
+        .map(|r| r.url.clone())
+        .unwrap_or_else(|| panic!("no `{key}` in {roots:?}"))
+}
+
+#[tokio::test]
+async fn a_draft_from_before_the_unity_catalog_split_still_plans_on_neon() {
+    // `unity-catalog` as a Neon Function, in a draft stored before the split into
+    // `unity-catalog-oss` and `-rs` (manifest version 5): it reads as `unity-catalog-rs`,
+    // still hosted, and is bound as `unity-catalog`.
+    let (f, _) = functions_fixture("p");
+    let mut draft = f.store.environment(&f.env()).unwrap().draft;
+    let mut stored = draft.manifest.clone();
+    stored.version = 5;
+    stored.selection = on_neon(&["unity-catalog"], &["unity-catalog"]);
+    // Read back as the store reads a stored draft.
+    draft.manifest = EnvManifest::from_toml(&stored.to_toml().unwrap()).unwrap();
+    f.store.update_draft(&f.env(), &draft).unwrap();
+    f.host.commit(&f.dev, None).await.unwrap();
+    let needs = f.host.neon_needs(&f.dev).unwrap();
+    assert_eq!(needs.functions, ["olai-pdp", "unity-catalog"]);
+    let started = f.start_on(Some(main_branch())).await.unwrap().status;
+    let roots = f.host.function_roots(&started.id).await.unwrap();
+    let keys: Vec<&str> = roots.iter().map(|r| r.key.as_str()).collect();
+    assert_eq!(keys, ["olai-pdp", "unity-catalog"]);
+}
+
+#[tokio::test]
+async fn either_unity_catalog_starts_and_is_bound_as_unity_catalog() {
+    for implementation in ["unity-catalog-oss", "unity-catalog-rs"] {
+        let f = fixture();
+        f.commit_with(|s| run_unity_catalog(s, implementation));
+        f.engine
+            .script("local_dev_r1", [("unitycatalog", Health::Healthy)]);
+        let started = f.start().await.unwrap().status;
+        assert_eq!(
+            started.services[0].module.as_deref(),
+            Some("unity-catalog"),
+            "{implementation}"
+        );
+        let roots = f.roots(&started.id);
+        assert!(
+            roots.iter().any(|r| r.key == "unity-catalog"),
+            "{implementation}: {roots:?}"
+        );
+        assert!(
+            roots.iter().all(|r| r.key != implementation),
+            "{implementation}: {roots:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_branch_s_functions_are_reached_at_their_urls_and_through_the_gateway() {
+    let (f, _) = functions_fixture("p");
+    f.commit_selection(on_neon(
+        &["unity-catalog-rs", "headwaters"],
+        &["unity-catalog-rs", "headwaters"],
+    ))
+    .await;
+    let started = f.start_on(Some(main_branch())).await.unwrap().status;
+    assert_eq!(
+        started.branch.clone().unwrap().functions,
+        ["olai-pdp", "headwaters", "unity-catalog"]
+    );
+    let roots = f.host.function_roots(&started.id).await.unwrap();
+    let urls: Vec<(&str, &str)> = roots
+        .iter()
+        .map(|r| (r.key.as_str(), r.url.as_str()))
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            (
+                "headwaters",
+                "https://br-main-headwaters.compute.fake.neon.tech/"
+            ),
+            ("olai-pdp", "https://br-main-authz.compute.fake.neon.tech/"),
+            (
+                "unity-catalog",
+                "https://br-main-unitycatalog.compute.fake.neon.tech/"
+            ),
+        ]
+    );
+    // The gateway fronts them too: each has its root there, headwaters under the base path its
+    // container serves at (the gateway cuts it on the way to the function).
+    let gateway = f.roots(&started.id);
+    assert!(
+        root_of(&gateway, "unity-catalog").starts_with("http://localhost:"),
+        "{gateway:?}"
+    );
+    assert!(
+        root_of(&gateway, "headwaters").ends_with("/lineage/"),
+        "{gateway:?}"
+    );
+    // The gateway's config routes to the functions over TLS.
+    let (dir, _) = last_up(&f.engine);
+    let envoy = std::fs::read_to_string(dir.join("modules/envoy/envoy.yaml")).unwrap();
+    assert!(
+        envoy.contains("sni: br-main-unitycatalog.compute.fake.neon.tech"),
+        "{envoy}"
+    );
+}
+
+#[tokio::test]
+async fn a_start_s_own_project_wins_over_the_workspace_s() {
+    // The workspace's project is one the fake Neon CLI doesn't know.
+    let (f, _) = functions_fixture("unknown");
+    f.commit_selection(on_neon(&["unity-catalog-rs"], &["unity-catalog-rs"]))
+        .await;
+    let main = |project: Option<&str>| NeonTarget {
+        project: project.map(Into::into),
+        ..main_branch()
+    };
+    assert!(f.start_on(Some(main(None))).await.is_err());
+    let started = f.start_on(Some(main(Some("p")))).await.unwrap().status;
+    assert_eq!(started.branch.unwrap().name, "main");
+    let roots = f.host.function_roots(&started.id).await.unwrap();
+    assert!(roots.iter().any(|r| r.key == "unity-catalog"), "{roots:?}");
+}
+
+#[tokio::test]
+async fn a_branch_without_the_functions_is_refused_before_anything_runs() {
+    let (f, _) = functions_fixture("p");
+    f.commit_selection(on_neon(&["unity-catalog-rs"], &["unity-catalog-rs"]))
+        .await;
+    let nope = NeonTarget {
+        project: None,
+        branch: BranchChoice::Existing {
+            branch: "nope".into(),
+        },
+    };
+    assert!(matches!(
+        f.start_on(Some(nope)).await,
+        Err(Error::Neon { .. })
+    ));
+    assert!(f.engine.calls().is_empty(), "{:?}", f.engine.calls());
+}
+
+#[tokio::test]
+async fn a_second_revision_binds_its_own_services_on_its_own_slot() {
+    let f = fixture();
+    f.commit_with(|s| {
+        s.modules.retain(|m| m.as_str() != "headwaters");
+    });
+    let first = f.start().await.unwrap().status;
+    f.commit_with(|s| add_module(s, "headwaters"));
+    let second = f.start().await.unwrap().status;
+    assert_ne!(first.id, second.id);
+    assert_eq!(second.slot, Some(1));
+    let roots = f.roots(&second.id);
+    assert_eq!(root_of(&roots, "unity-catalog"), "http://localhost:10080/");
+    assert_eq!(
+        root_of(&roots, "headwaters"),
+        "http://localhost:10080/lineage/"
+    );
+}
+
+/// The fixture with MLflow's models from the Neon AI Gateway, binding through a fake Neon CLI
+/// whose project `p` has `main` with its AI Gateway on.
+fn gateway_fixture(extra: &[&str]) -> (Fixture, Arc<FakeNeon>) {
+    let f = fixture();
+    let fake = Arc::new(FakeNeon::new("p"));
+    fake.set_ai_gateway("main", true);
+    let host = f.host.with_neon(
+        fake.clone(),
+        f.keychain.clone(),
+        ProjectDefaults {
+            env_var: None,
+            fallback: Some("p".into()),
+        },
+    );
+    let f = Fixture { host, ..f };
+    f.commit_with(|s| {
+        add_module(s, "mlflow");
+        if extra.contains(&"neon-storage") {
+            // One object store per environment.
+            s.modules.retain(|m| m.as_str() != "rustfs");
+        }
+        for m in extra {
+            add_module(s, m);
+        }
+        s.knob_overrides
+            .entry(ModuleId("mlflow".into()))
+            .or_default()
+            .insert("upstream".into(), "neon".into());
+    });
+    (f, fake)
+}
+
+#[tokio::test]
+async fn the_ai_gateway_is_bound_with_the_branch_and_reaches_only_the_launch() {
+    let (f, fake) = gateway_fixture(&[]);
+    // The gateway's token comes from a branch: no start without one.
+    assert!(f.host.neon_needs(&f.dev).unwrap().needed);
+    assert!(matches!(f.start().await, Err(Error::NeedsBranch { .. })));
+    let started = f.start_on(Some(main_branch())).await.unwrap().status;
+    let credential = f
+        .binding(&started.id)
+        .ai_gateway_credential
+        .expect("a gateway credential");
+    assert_eq!(
+        fake.credentials("main"),
+        std::slice::from_ref(&credential.token_id)
+    );
+    let token = f
+        .keychain
+        .values
+        .lock()
+        .unwrap()
+        .get(&credential.secret.key)
+        .cloned()
+        .expect("the token in the keychain");
+    assert!(token.starts_with("nt_fake_"), "{token}");
+    // The launch gets the branch's gateway…
+    let (dir, env) = last_up(&f.engine);
+    assert_eq!(env.get("NEON_AI_GATEWAY_TOKEN"), Some(&token));
+    assert!(
+        env.get("NEON_AI_GATEWAY_BASE_URL")
+            .is_some_and(|u| u.ends_with(".aws.neon.tech")),
+        "{env:?}"
+    );
+    // …and no file holds the token: not SQLite, not the instance's tree.
+    let mut files = files_under(f._dir.path());
+    files.extend(files_under(&dir));
+    for file in files {
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(&token),
+            "{} holds the token",
+            file.display()
+        );
+    }
+    // Unbinding revokes it and forgets the token.
+    f.host.stop_environment(&f.dev).await.unwrap();
+    f.host.unbind(&started.id).await.unwrap();
+    assert!(fake.credentials("main").is_empty());
+    assert!(
+        !f.keychain
+            .values
+            .lock()
+            .unwrap()
+            .contains_key(&credential.secret.key)
+    );
+}
+
+#[tokio::test]
+async fn an_instance_bound_before_the_ai_gateway_gets_its_credential_at_start() {
+    let (f, fake) = gateway_fixture(&[]);
+    let started = f.start_on(Some(main_branch())).await.unwrap().status;
+    // As if a host that didn't know the gateway had bound it.
+    let id = olai_stack_state::InstanceId(started.id.clone());
+    let mut binding = f.binding(&started.id);
+    let old = binding.ai_gateway_credential.take().unwrap();
+    olai_stack_runtime::neon::NeonControl::revoke_credential(
+        fake.as_ref(),
+        "p",
+        &binding.branch,
+        &old.token_id,
+    )
+    .await
+    .unwrap();
+    f.store
+        .set_sources(
+            &id,
+            &[
+                olai_stack_state::SourceBinding::new(olai_stack_runtime::neon::NEON_SOURCE)
+                    .with_config(serde_json::to_value(&binding).unwrap()),
+            ],
+        )
+        .unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
+    // Started again, with no target and with one: one credential, the binding's.
+    for target in [None, Some(main_branch())] {
+        f.start_on(target).await.unwrap();
+        let credential = f.binding(&started.id).ai_gateway_credential.unwrap();
+        assert_eq!(fake.credentials("main"), [credential.token_id]);
+        f.host.stop_environment(&f.dev).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_branch_without_the_ai_gateway_leaves_no_credential_behind() {
+    let (f, fake) = gateway_fixture(&["neon-storage"]);
+    fake.set_ai_gateway("main", false);
+    let err = f.start_on(Some(main_branch())).await.unwrap_err();
+    assert!(err.to_string().contains("no AI Gateway"), "{err}");
+    // The storage credential minted first is revoked again, its secret forgotten.
+    use olai_stack_runtime::neon::NeonCall;
+    let calls = fake.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| matches!(c, NeonCall::CreateCredential(..)))
+            && calls
+                .iter()
+                .any(|c| matches!(c, NeonCall::RevokeCredential(..))),
+        "{calls:?}"
+    );
+    assert!(fake.credentials("main").is_empty());
+    let keys: Vec<String> = f.keychain.values.lock().unwrap().keys().cloned().collect();
+    assert!(keys.iter().all(|k| !k.starts_with("neon/")), "{keys:?}");
+}
+
+/// The view and the launch go through one resolver: what the view shows is what the instance
+/// launched with, layer by layer, and the editors' secrets reach the launch and no file.
+#[tokio::test]
+async fn the_view_shows_what_the_launch_gets_and_no_editor_secret_reaches_a_file() {
+    use crate::vars::{VarInput, VarTarget};
+    let (f, _) = gateway_fixture(&[]);
+    let set = |target: VarTarget, key: &str, input: VarInput| {
+        f.host
+            .set_vars(target, vec![(key.to_owned(), input)], Default::default())
+            .unwrap();
+    };
+    let ws = || VarTarget::Workspace {
+        workspace: f.workspace.clone(),
+    };
+    let env = || VarTarget::Environment {
+        environment: f.dev.clone(),
+    };
+    let draft = || VarTarget::Draft {
+        environment: f.dev.clone(),
+    };
+    let local = || VarTarget::Local {
+        environment: f.dev.clone(),
+    };
+    let secrets = [
+        ("WS_SECRET", "ws-s3cret-value-1"),
+        ("ENV_SECRET", "env-s3cret-value-2"),
+        ("DRAFT_SECRET", "draft-s3cret-value-3"),
+        ("LOCAL_SECRET", "local-s3cret-value-4"),
+        ("INSTANCE_SECRET", "instance-s3cret-value-5"),
+    ];
+    let secret = |i: usize| VarInput::Secret(secrets[i].1.into());
+    set(ws(), secrets[0].0, secret(0));
+    set(env(), secrets[1].0, secret(1));
+    set(draft(), secrets[2].0, secret(2));
+    set(local(), secrets[3].0, secret(3));
+    for (target, value) in [(ws(), "ws"), (env(), "env"), (local(), "local")] {
+        set(target, "SHARED", VarInput::Literal(value.into()));
+    }
+    set(local(), "LOCAL_ONLY", VarInput::Literal("one".into()));
+    // The draft's vars go into the next revision.
+    f.host.commit(&f.dev, None).await.unwrap();
+    let started = f.start_on(Some(main_branch())).await.unwrap().status;
+    let instance = || VarTarget::Instance {
+        instance: started.id.clone(),
+    };
+    set(instance(), secrets[4].0, secret(4));
+    set(instance(), "SHARED", VarInput::Literal("instance".into()));
+    f.host.stop_environment(&f.dev).await.unwrap();
+    f.start().await.unwrap();
+
+    let view = f.host.effective_view(&started.id).await.unwrap();
+    let (dir, launch) = last_up(&f.engine);
+    assert_eq!(view.instance, started.id);
+    for e in &view.entries {
+        let launched = launch
+            .get(&e.key)
+            .unwrap_or_else(|| panic!("{} is in the view, not the launch", e.key));
+        if e.secret {
+            assert_eq!(e.value, olai_stack_runtime::MASK, "{}", e.key);
+        } else {
+            assert_eq!(&e.value, launched, "{}", e.key);
+        }
+    }
+    let entry = |key: &str| {
+        view.entries
+            .iter()
+            .find(|e| e.key == key)
+            .unwrap_or_else(|| panic!("{key} not in the view"))
+    };
+    // Each editor secret reached the launch with its value, shown by reference.
+    for (key, value) in secrets {
+        assert_eq!(launch.get(key).map(String::as_str), Some(value), "{key}");
+        let e = entry(key);
+        assert!(e.secret);
+        assert!(
+            e.reference
+                .as_deref()
+                .is_some_and(|r| r.starts_with("keychain:")),
+            "{e:?}"
+        );
+    }
+    assert_eq!(entry("DRAFT_SECRET").layer.name, "revision vars");
+    assert_eq!(entry("LOCAL_SECRET").layer.name, "local vars");
+    // The instance's override wins, and the view says what it shadows.
+    let shared = entry("SHARED");
+    assert_eq!(shared.value, "instance");
+    assert_eq!(shared.layer.name, "instance overrides");
+    let shadowed: Vec<&str> = shared.shadowed.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(
+        shadowed,
+        ["workspace vars", "environment vars", "local vars"]
+    );
+    // The branch's keys come from the branch.
+    for key in ["DATABASE_URL", "PGHOST", "NEON_AI_GATEWAY_TOKEN"] {
+        let e = entry(key);
+        assert_eq!(e.layer.name, "source:neon", "{key}");
+        assert_eq!(e.layer.label, "Neon branch main", "{key}");
+    }
+    assert!(
+        view.dotenv.contains("# Neon branch main\nPGHOST="),
+        "{}",
+        view.dotenv
+    );
+    // No secret value is in a file: not SQLite (with its journal), not the tree.
+    let mut files = files_under(f._dir.path());
+    files.extend(files_under(&dir));
+    for file in files {
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        for (key, value) in secrets {
+            assert!(
+                !bytes.windows(value.len()).any(|w| w == value.as_bytes()),
+                "{key}'s value is in {}",
+                file.display()
+            );
+        }
+    }
+    for (_, value) in secrets {
+        assert!(!view.dotenv.contains(value));
+        assert!(!format!("{view:?}").contains(value));
+    }
+    // An edit reaches both at the next start.
+    set(local(), "LOCAL_ONLY", VarInput::Literal("two".into()));
+    f.host.stop_environment(&f.dev).await.unwrap();
+    f.start().await.unwrap();
+    let view = f.host.effective_view(&started.id).await.unwrap();
+    let launched = last_up(&f.engine).1;
+    let value = view.entries.iter().find(|e| e.key == "LOCAL_ONLY").unwrap();
+    assert_eq!(value.value, "two");
+    assert_eq!(launched.get("LOCAL_ONLY").map(String::as_str), Some("two"));
+}

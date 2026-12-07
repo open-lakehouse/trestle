@@ -475,7 +475,7 @@ impl Host {
             None => NeonRelease {
                 version: version.to_owned(),
                 repository: defaults.repository.clone(),
-                web_origin: None,
+                web_origin: defaults.web_origin.clone(),
             },
         };
         self.releases.set(&mut draft, release)?;

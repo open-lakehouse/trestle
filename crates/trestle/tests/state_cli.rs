@@ -102,7 +102,8 @@ esac
             .env("NEON_AUTH_CLIENT_ID", "state-cli-client")
             .env("NEON_AUTH_CLIENT_SECRET", "state-cli-client-secret")
             .env("NEON_AUTH_COOKIE_KEY", "state-cli-cookie-key")
-            .env_remove("TRESTLE_LOG");
+            .env_remove("TRESTLE_LOG")
+            .env_remove("TRESTLE_RELEASE_WEB_ORIGIN");
         cmd
     }
 
@@ -2119,6 +2120,101 @@ fn a_pinned_environment_without_its_manifest_fetches_its_release() {
     );
     let shown = home.json(&["env", "show", "demo/dev", "--json"], "environment");
     assert_eq!(shown["release_manifest"], "0.0.8");
+}
+
+#[test]
+fn a_pin_without_a_web_origin_takes_the_cli_s() {
+    let home = Home::new();
+    home.ok(&["ws", "create", "demo"]);
+    // The neon-hybrid scenario, its pin without the Neon Auth pages' origin.
+    let dir = home.path("pinned");
+    std::fs::create_dir_all(&dir).unwrap();
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/neon-hybrid");
+    let toml = std::fs::read_to_string(scenario.join("env.toml")).unwrap();
+    let originless: String = toml
+        .lines()
+        .filter(|l| !l.starts_with("web_origin"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(originless, toml);
+    std::fs::write(dir.join("env.toml"), originless).unwrap();
+    std::fs::copy(scenario.join("secrets.env"), dir.join("secrets.env")).unwrap();
+    let from = dir.to_str().unwrap();
+    let release =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../stack-host/tests/fixtures/release-v0.0.8");
+    let create = |origin: Option<&str>| {
+        let mut cmd = home.cmd(&["env", "create", "demo/dev", "--from", from]);
+        cmd.env("TRESTLE_RELEASE_REPOSITORY", "example/distribution")
+            .env("TRESTLE_FAKE_RELEASES", &release);
+        if let Some(origin) = origin {
+            cmd.env("TRESTLE_RELEASE_WEB_ORIGIN", origin);
+        }
+        cmd.output().unwrap()
+    };
+
+    // The deploy repository needs one, and the CLI has none: it says what's missing.
+    let out = create(None);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("no `web_origin`") && err.contains("`[web] origin`"),
+        "{err}"
+    );
+
+    // TRESTLE_RELEASE_WEB_ORIGIN's goes into the pin, and from it into deploy.toml.
+    let out = create(Some("https://pages.example.com"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    home.ok(&["env", "commit", "demo/dev"]);
+    home.ok(&["env", "export", "demo/dev@1", "out/dev"]);
+    let exported = std::fs::read_to_string(home.path("out/dev/env.toml")).unwrap();
+    assert!(
+        exported.contains("web_origin = \"https://pages.example.com\""),
+        "{exported}"
+    );
+}
+
+#[test]
+fn a_file_pin_without_a_web_origin_renders_with_the_cli_s() {
+    let home = Home::new();
+    let dir = home.path("env");
+    std::fs::create_dir_all(&dir).unwrap();
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/neon-hybrid");
+    let toml = std::fs::read_to_string(scenario.join("env.toml")).unwrap();
+    let originless: String = toml
+        .lines()
+        .filter(|l| !l.starts_with("web_origin"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(dir.join("env.toml"), originless).unwrap();
+    for file in ["secrets.env", "neon-manifest.json"] {
+        std::fs::copy(scenario.join(file), dir.join(file)).unwrap();
+    }
+
+    let err = home.fails(&["env", "render", "env"]);
+    assert!(
+        err.contains("no `web_origin`") && err.contains("TRESTLE_RELEASE_WEB_ORIGIN"),
+        "{err}"
+    );
+
+    let out = home
+        .cmd(&["env", "render", "env"])
+        .env("TRESTLE_RELEASE_WEB_ORIGIN", "https://pages.example.com")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let deploy = std::fs::read_to_string(dir.join("neon/deploy.toml")).unwrap();
+    assert!(
+        deploy.contains("origin = \"https://pages.example.com\""),
+        "{deploy}"
+    );
 }
 
 #[test]

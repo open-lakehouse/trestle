@@ -61,9 +61,10 @@ repository through `release::fetch_manifest`, and an environment editor plans an
 environment on Neon from its release's manifest through `release::Releases`, which fetches
 each release once (checked against its `SHA256SUMS` and the pinned version) and remembers a
 failed fetch for 30 seconds. Which release a new environment on Neon is pinned to, and which
-repository a pin without one names, is the front end's (`release::ReleaseDefaults`, given
-with `HostBuilder::releases`): a desktop app pins the release it ships with; the CLI pins
-nothing and reads `TRESTLE_RELEASE_REPOSITORY`.
+repository and Neon Auth web origin a pin without them names, is the front end's
+(`release::ReleaseDefaults`, given with `HostBuilder::releases`): a desktop app pins the
+release it ships with; the CLI pins nothing and reads `TRESTLE_RELEASE_REPOSITORY` and
+`TRESTLE_RELEASE_WEB_ORIGIN`.
 
 ## The editor's state and planner
 

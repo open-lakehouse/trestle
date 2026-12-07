@@ -8,9 +8,10 @@
 //! fetches each release once and remembers a failed fetch for a while, so saving a draft as
 //! you edit doesn't wait on the network every time while it is down.
 //!
-//! Which release a new environment on Neon is pinned to, and which repository a pin without
-//! one names, is the front end's ([`ReleaseDefaults`]): a desktop app pins the release it
-//! ships with, the CLI reads [`RELEASE_REPOSITORY_VAR`].
+//! Which release a new environment on Neon is pinned to, and which repository and Neon Auth
+//! web origin a pin without them names, is the front end's ([`ReleaseDefaults`]): a desktop
+//! app pins the release it ships with, the CLI reads [`RELEASE_REPOSITORY_VAR`] and
+//! [`RELEASE_WEB_ORIGIN_VAR`].
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -236,8 +237,13 @@ pub async fn fetch_manifest(
 /// repository a pin without one names.
 pub const RELEASE_REPOSITORY_VAR: &str = "TRESTLE_RELEASE_REPOSITORY";
 
+/// The environment variable naming the CLI's default Neon Auth web origin (`https://…`): the
+/// origin a pin without one names, which a deploy repository's `deploy.toml` needs.
+pub const RELEASE_WEB_ORIGIN_VAR: &str = "TRESTLE_RELEASE_WEB_ORIGIN";
+
 /// The front end's releases, as `neon::ProjectDefaults` is its Neon project: what an
-/// environment that goes onto Neon is pinned to, and the repository a pin without one names.
+/// environment that goes onto Neon is pinned to, and the repository and web origin a pin
+/// without them names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReleaseDefaults {
     /// The version a draft that goes onto Neon is pinned to when it pins none (a desktop
@@ -245,29 +251,39 @@ pub struct ReleaseDefaults {
     pub version: Option<String>,
     /// The repository (`owner/name`) a pin without one names.
     pub repository: Option<String>,
+    /// The origin serving the Neon Auth pages (`https://…`, no path) a pin without one names:
+    /// `deploy.toml`'s `[web] origin`. `None`: a pin plans with Neon Functions to deploy only
+    /// once it names one.
+    pub web_origin: Option<String>,
     /// What to do when a release can't be fetched, in the front end's words (`choose another
     /// release in Settings`), appended to the error.
     pub hint: Option<String>,
 }
 
 impl ReleaseDefaults {
-    /// The CLI's: no default version, the repository from [`RELEASE_REPOSITORY_VAR`].
+    /// The CLI's: no default version, the repository from [`RELEASE_REPOSITORY_VAR`] and the
+    /// web origin from [`RELEASE_WEB_ORIGIN_VAR`].
     pub fn from_env() -> Self {
-        ReleaseDefaults {
-            repository: std::env::var(RELEASE_REPOSITORY_VAR)
+        let var = |name| {
+            std::env::var(name)
                 .ok()
-                .map(|r| r.trim().to_owned())
-                .filter(|r| !r.is_empty()),
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        ReleaseDefaults {
+            repository: var(RELEASE_REPOSITORY_VAR),
+            web_origin: var(RELEASE_WEB_ORIGIN_VAR),
             ..Default::default()
         }
     }
 
-    /// The pin a draft that goes onto Neon gets when it has none, naming the repository.
+    /// The pin a draft that goes onto Neon gets when it has none, naming the repository and
+    /// the web origin.
     pub fn pin(&self) -> Option<NeonRelease> {
         Some(NeonRelease {
             version: self.version.clone()?,
             repository: self.repository.clone(),
-            web_origin: None,
+            web_origin: self.web_origin.clone(),
         })
     }
 
@@ -276,10 +292,12 @@ impl ReleaseDefaults {
         pin.repository.as_deref().or(self.repository.as_deref())
     }
 
-    /// `pin`, naming its repository ([`repository_of`](Self::repository_of)).
+    /// `pin`, naming its repository ([`repository_of`](Self::repository_of)) and its web
+    /// origin: its own, else the default.
     pub fn resolve(&self, pin: &NeonRelease) -> NeonRelease {
         NeonRelease {
             repository: self.repository_of(pin).map(str::to_owned),
+            web_origin: pin.web_origin.clone().or_else(|| self.web_origin.clone()),
             ..pin.clone()
         }
     }
@@ -482,8 +500,8 @@ impl Releases {
     }
 
     /// Give `draft` the release it plans from, if it runs on Neon ([`on_neon`]): pin the
-    /// default ([`ReleaseDefaults::pin`]) when it pins none, and fetch the pinned release's
-    /// manifest when the draft holds none. A fetch that fails is the error (the pin is kept).
+    /// default ([`ReleaseDefaults::pin`]) when it pins none, give a pin without a web origin
+    /// the default one, and fetch the pinned release's manifest when the draft holds none. A fetch that fails is the error (the pin is kept).
     /// A manifest the draft holds is left as it is, another release's too, so planning says
     /// it doesn't fit; [`set`](Self::set) replaces it.
     pub fn attach(&self, draft: &mut Draft, catalog: &Catalog) -> AttachResult {
@@ -491,19 +509,24 @@ impl Releases {
             return AttachResult::default();
         }
         let ctx = &mut draft.manifest.context;
-        let pinned = ctx.neon_release.is_none();
-        if pinned {
+        let mut changed = ctx.neon_release.is_none();
+        if changed {
             match self.defaults.pin() {
                 Some(pin) => ctx.neon_release = Some(pin),
                 None => return AttachResult::default(),
             }
         }
-        let release = ctx.neon_release.clone().expect("pinned above");
+        let pin = ctx.neon_release.as_mut().expect("pinned above");
+        if pin.web_origin.is_none() && self.defaults.web_origin.is_some() {
+            pin.web_origin = self.defaults.web_origin.clone();
+            changed = true;
+        }
+        let release = pin.clone();
         // A manifest the draft holds is kept, even another release's: the plan then says it
         // doesn't fit the pin, rather than one given by hand being replaced unseen.
         if draft.release_manifest.is_some() {
             return AttachResult {
-                changed: pinned,
+                changed,
                 error: None,
             };
         }
@@ -516,7 +539,7 @@ impl Releases {
                 }
             }
             Err(error) => AttachResult {
-                changed: pinned,
+                changed,
                 error: Some(error),
             },
         }

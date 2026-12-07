@@ -2,7 +2,9 @@ use olai_stack_topology::manifest::EnvManifest;
 use olai_stack_topology::{PlanCtx, baseline_catalog};
 
 use super::*;
-use crate::testing::{FIXTURE_RELEASE, FIXTURE_REPOSITORY, offline_releases, release_fixture};
+use crate::testing::{
+    FIXTURE_RELEASE, FIXTURE_REPOSITORY, FIXTURE_WEB_ORIGIN, offline_releases, release_fixture,
+};
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/release-v0.0.8")
@@ -226,4 +228,91 @@ fn the_cli_s_defaults_pin_nothing_and_resolve_the_repository() {
         ..pin
     };
     assert_eq!(defaults.repository_of(&own), Some("a/b"));
+}
+
+/// Unity Catalog and the policy decision point it needs in the fixture release, both on Neon.
+fn uc_and_pdp_on_neon() -> Draft {
+    draft(serde_json::json!({
+        "modules": ["unity-catalog-rs", "olai-pdp"],
+        "hosted": {
+            "unity-catalog-rs": { "vendor": "neon-function", "connection": { "kind": "function" } },
+            "olai-pdp": { "vendor": "neon-function", "connection": { "kind": "function" } }
+        }
+    }))
+}
+
+#[test]
+fn the_defaults_name_the_web_origin_a_pin_without_one_takes() {
+    let defaults = ReleaseDefaults {
+        version: Some("1".into()),
+        web_origin: Some("https://pages.example.com".into()),
+        ..Default::default()
+    };
+    let pin = defaults.pin().unwrap();
+    assert_eq!(pin.web_origin.as_deref(), Some("https://pages.example.com"));
+    let bare = NeonRelease {
+        web_origin: None,
+        ..pin.clone()
+    };
+    assert_eq!(defaults.resolve(&bare), pin);
+    // A pin's own wins.
+    let own = NeonRelease {
+        web_origin: Some("https://own.example.com".into()),
+        ..pin
+    };
+    assert_eq!(defaults.resolve(&own), own);
+    // Without one, there is none to resolve.
+    assert_eq!(ReleaseDefaults::default().resolve(&bare).web_origin, None);
+}
+
+#[test]
+fn an_auto_pinned_draft_plans_its_deploy_repository_with_the_default_web_origin() {
+    let catalog = baseline_catalog();
+    let mut d = uc_and_pdp_on_neon();
+    let done = release_fixture().attach(&mut d, &catalog);
+    assert!(done.changed && done.error.is_none(), "{done:?}");
+    let plan = catalog
+        .plan(&d.manifest.selection, &d.plan_ctx().unwrap())
+        .unwrap();
+    let deploy = plan.stack_facts.neon_deploy.expect("a deploy repository");
+    assert_eq!(deploy.web_origin, FIXTURE_WEB_ORIGIN);
+}
+
+#[test]
+fn a_pin_without_a_web_origin_takes_the_default_when_attached() {
+    let catalog = baseline_catalog();
+    let mut d = uc_and_pdp_on_neon();
+    let done = release_fixture().attach(&mut d, &catalog);
+    assert!(done.changed && done.error.is_none(), "{done:?}");
+    d.manifest.context.neon_release.as_mut().unwrap().web_origin = None;
+    let done = release_fixture().attach(&mut d, &catalog);
+    assert!(done.changed && done.error.is_none(), "{done:?}");
+    assert_eq!(
+        d.manifest
+            .context
+            .neon_release
+            .as_ref()
+            .unwrap()
+            .web_origin
+            .as_deref(),
+        Some(FIXTURE_WEB_ORIGIN)
+    );
+    // An own origin is kept.
+    d.manifest.context.neon_release.as_mut().unwrap().web_origin =
+        Some("https://own.example.com".into());
+    assert!(!release_fixture().attach(&mut d, &catalog).changed);
+    // Front ends without one leave the pin without one, and the plan says what's missing.
+    d.manifest.context.neon_release.as_mut().unwrap().web_origin = None;
+    let defaults = ReleaseDefaults {
+        web_origin: None,
+        ..release_fixture().defaults().clone()
+    };
+    let releases = Releases::new(defaults, |_, _| {
+        Ok(Box::new(crate::testing::FixtureRelease))
+    });
+    assert!(!releases.attach(&mut d, &catalog).changed);
+    let err = catalog
+        .plan(&d.manifest.selection, &d.plan_ctx().unwrap())
+        .unwrap_err();
+    assert!(err.to_string().contains("no `web_origin`"), "{err}");
 }
