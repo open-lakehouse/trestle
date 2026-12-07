@@ -6,7 +6,7 @@
 //! holds what the editor doesn't show (vars, sources, instances), which these calls leave as
 //! they are. Selections cross the boundary as the editor's JSON `Selection` (the serde shape
 //! of [`Selection`]). An environment that goes onto Neon plans from its release, which these
-//! calls pin and fetch with the host's [releases](Host::with_releases).
+//! calls pin and fetch with the host's [releases](crate::HostBuilder::releases).
 //!
 //! The store's API is synchronous, and so are these calls; a fetch may take seconds, so call
 //! them off an async runtime's worker threads (a desktop app runs them on a blocking thread).
@@ -29,7 +29,7 @@ use olai_stack_topology::{
 };
 use serde::Serialize;
 
-use crate::release::{ReleaseDefaults, ReleaseError, Releases};
+use crate::release::{ReleaseDefaults, Releases};
 use crate::{Host, Json};
 
 /// How often [`Host::state_changes`] checks the store for other processes' writes, by
@@ -71,7 +71,7 @@ pub struct EnvironmentDraft {
     /// The draft's `Selection`, as JSON.
     pub selection: Json,
     /// How many times its draft was edited, as read with it: what
-    /// [`Host::set_selection_if`] checks so it doesn't overwrite an edit made since (by the
+    /// [`Host::set_selection`] checks so it doesn't overwrite an edit made since (by the
     /// CLI, another window, a colleague). A JS number: it counts edits.
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub draft_version: u64,
@@ -177,72 +177,10 @@ pub enum Imported {
     },
 }
 
-/// Why a state call failed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum StateError {
-    #[error("{message}")]
-    NotFound { message: String },
-    #[error("{message}")]
-    Duplicate { message: String },
-    /// A name, a selection or a draft that doesn't plan.
-    #[error("{message}")]
-    Invalid { message: String },
-    /// Committing a draft that equals its head revision.
-    #[error("nothing to commit: the draft is the same as revision {head}")]
-    NoChanges { head: u32 },
-    /// The draft was edited since it was read (by the CLI, another window, a colleague):
-    /// nothing was written. Reload and edit again.
-    #[error("{message}")]
-    Conflict { message: String },
-    #[error("{message}")]
-    Store { message: String },
-    /// The release an environment on Neon plans from couldn't be fetched.
-    #[error("{message}")]
-    Release { message: String },
-}
+use crate::error::{Error, Result, blocking};
 
-impl From<ReleaseError> for StateError {
-    fn from(e: ReleaseError) -> Self {
-        StateError::Release {
-            message: e.to_string(),
-        }
-    }
-}
-
-impl From<StoreError> for StateError {
-    fn from(e: StoreError) -> Self {
-        let message = e.to_string();
-        match e {
-            StoreError::NotFound { .. } => StateError::NotFound { message },
-            StoreError::Duplicate { .. } => StateError::Duplicate { message },
-            StoreError::Conflict { .. } => StateError::Conflict { message },
-            StoreError::InvalidName(_) | StoreError::Manifest(_) | StoreError::Export(_) => {
-                StateError::Invalid { message }
-            }
-            _ => StateError::Store { message },
-        }
-    }
-}
-
-impl From<crate::models::Error> for StateError {
-    fn from(e: crate::models::Error) -> Self {
-        match e {
-            crate::models::Error::State(e) => e.into(),
-            crate::models::Error::Invalid(message) => StateError::Invalid { message },
-        }
-    }
-}
-
-type Result<T, E = StateError> = std::result::Result<T, E>;
-
-fn invalid(message: impl Into<String>) -> StateError {
-    StateError::Invalid {
+fn invalid(message: impl Into<String>) -> Error {
+    Error::Invalid {
         message: message.into(),
     }
 }
@@ -294,7 +232,7 @@ fn attach_and_validate(releases: &Releases, draft: &mut Draft) -> Result<()> {
 fn toml_as(name: &str, manifest: &EnvManifest) -> Result<String> {
     let mut manifest = manifest.clone();
     manifest.context.env_name = name.to_owned();
-    manifest.to_toml().map_err(|e| StateError::Store {
+    manifest.to_toml().map_err(|e| Error::Store {
         message: format!("serializing the manifest: {e}"),
     })
 }
@@ -319,7 +257,7 @@ pub fn draft_differs(env: &Environment, rev: &Revision) -> Result<bool> {
 pub fn open_store(home: Option<&Path>) -> Result<Store> {
     Ok(match home {
         Some(home) => {
-            std::fs::create_dir_all(home).map_err(|e| StateError::Store {
+            std::fs::create_dir_all(home).map_err(|e| Error::Store {
                 message: format!("creating {}: {e}", home.display()),
             })?;
             Store::open(&home.join(olai_stack_state::DB_FILE))?
@@ -335,11 +273,11 @@ fn fresh_dir(parent: &Path, name: &str) -> Result<PathBuf> {
     }
     let dir = parent.join(name);
     if dir.exists() {
-        return Err(StateError::Duplicate {
+        return Err(Error::Duplicate {
             message: format!("{} already exists", dir.display()),
         });
     }
-    std::fs::create_dir(&dir).map_err(|e| StateError::Store {
+    std::fs::create_dir(&dir).map_err(|e| Error::Store {
         message: format!("creating {}: {e}", dir.display()),
     })?;
     Ok(dir)
@@ -383,7 +321,8 @@ impl Host {
         first_env: &str,
     ) -> Result<WorkspaceInfo> {
         let ws = self.store.create_workspace(name, mesh)?;
-        self.create_environment(&ws.id.0, first_env, None)?;
+        // The baseline selection doesn't run on Neon: nothing to fetch.
+        self.create_environment_blocking(&ws.id.0, first_env, None)?;
         Ok(WorkspaceInfo {
             id: ws.id.0,
             name: ws.name,
@@ -411,8 +350,19 @@ impl Host {
     }
 
     /// A new environment in `workspace`, its draft on `selection` (the baseline when
-    /// `None`), as `trestle env create` makes one. Refused if it doesn't plan.
-    pub fn create_environment(
+    /// `None`), as `trestle env create` makes one, with its release when it goes onto Neon
+    /// (which may be fetched). Refused if it doesn't plan.
+    pub async fn create_environment(
+        &self,
+        workspace: &str,
+        name: &str,
+        selection: Option<Json>,
+    ) -> Result<EnvironmentDraft> {
+        let (host, workspace, name) = (self.clone(), workspace.to_owned(), name.to_owned());
+        blocking(move || host.create_environment_blocking(&workspace, &name, selection)).await
+    }
+
+    fn create_environment_blocking(
         &self,
         workspace: &str,
         name: &str,
@@ -423,12 +373,22 @@ impl Host {
             None => baseline_selection(),
         };
         let draft = Draft::new(EnvManifest::new(selection, PlanCtx::default()));
-        self.create_environment_from(workspace, name, draft)
+        self.create_environment_from_blocking(workspace, name, draft)
     }
 
     /// A new environment in `workspace` with `draft` (read from an `env.toml`, say), given
-    /// its release when it goes onto Neon. Refused if it doesn't plan.
-    pub fn create_environment_from(
+    /// its release when it goes onto Neon (which may be fetched). Refused if it doesn't plan.
+    pub async fn create_environment_from(
+        &self,
+        workspace: &str,
+        name: &str,
+        draft: Draft,
+    ) -> Result<EnvironmentDraft> {
+        let (host, workspace, name) = (self.clone(), workspace.to_owned(), name.to_owned());
+        blocking(move || host.create_environment_from_blocking(&workspace, &name, draft)).await
+    }
+
+    fn create_environment_from_blocking(
         &self,
         workspace: &str,
         name: &str,
@@ -443,10 +403,16 @@ impl Host {
 
     /// Replace the draft's selection, keeping its context, module manifests and vars, if the
     /// draft is still at `expected` (the [`EnvironmentDraft::draft_version`] the editor loaded
-    /// it at). Returns the new version; [`StateError::Conflict`] when it was edited since, and
+    /// it at). Returns the new version; [`Error::Conflict`] when it was edited since, and
     /// nothing is written. Not validated: an editor saves as you edit, and may pass through
-    /// selections that don't plan yet; a commit checks.
-    pub fn set_selection_if(&self, id: &str, selection: Json, expected: u64) -> Result<u64> {
+    /// selections that don't plan yet; a commit checks. A selection that goes onto Neon gets
+    /// its release, which may be fetched.
+    pub async fn set_selection(&self, id: &str, selection: Json, expected: u64) -> Result<u64> {
+        let (host, id) = (self.clone(), id.to_owned());
+        blocking(move || host.set_selection_blocking(&id, selection, expected)).await
+    }
+
+    fn set_selection_blocking(&self, id: &str, selection: Json, expected: u64) -> Result<u64> {
         let selection = selection_from(selection)?;
         let id = env_id(id);
         // The draft read here may be newer than `expected`; then the write is refused, so
@@ -464,7 +430,8 @@ impl Host {
 
     /// Change the draft with `f`, give it its release, and write it if it still plans (in one
     /// write transaction, so a concurrent edit isn't lost): what `trestle env add-module` and
-    /// its kin do.
+    /// its kin do. It may fetch the draft's release, on this thread: call it off the async
+    /// runtime's worker threads.
     pub fn modify_draft(
         &self,
         id: &str,
@@ -479,14 +446,19 @@ impl Host {
     }
 
     /// The release the draft pins, if it pins one.
-    pub fn release(&self, id: &str) -> Result<Option<ReleaseInfo>> {
+    pub fn draft_release(&self, id: &str) -> Result<Option<ReleaseInfo>> {
         let env = self.store.environment(&env_id(id))?;
         Ok(ReleaseInfo::of(&env.draft, self.releases.defaults()))
     }
 
     /// Pin the draft's Neon Functions to release `version` (of its repository, or the
     /// default one) and fetch its manifest. Nothing is written when it can't be fetched.
-    pub fn set_release(&self, id: &str, version: &str) -> Result<EnvironmentDraft> {
+    pub async fn set_release(&self, id: &str, version: &str) -> Result<EnvironmentDraft> {
+        let (host, id, version) = (self.clone(), id.to_owned(), version.to_owned());
+        blocking(move || host.set_release_blocking(&id, &version)).await
+    }
+
+    fn set_release_blocking(&self, id: &str, version: &str) -> Result<EnvironmentDraft> {
         let version = version.trim().trim_start_matches('v');
         if version.is_empty() {
             return Err(invalid("a release has a version"));
@@ -560,15 +532,16 @@ impl Host {
         }
     }
 
-    /// Commit the draft as the next revision. Refused if it doesn't plan, or if it would
-    /// commit as the head revision ([`draft_differs`]; `trestle env commit` says "nothing to
-    /// commit").
-    pub fn commit(&self, id: &str) -> Result<RevisionInfo> {
-        self.commit_with(id, None)
+    /// Commit the draft as the next revision, recording `message` as why (`trestle env commit
+    /// -m`). The draft gets its release first, which may be fetched. Refused if it doesn't
+    /// plan, or if it would commit as the head revision ([`draft_differs`];
+    /// [`Error::NoChanges`], where `trestle env commit` says "nothing to commit").
+    pub async fn commit(&self, id: &str, message: Option<&str>) -> Result<RevisionInfo> {
+        let (host, id, message) = (self.clone(), id.to_owned(), message.map(str::to_owned));
+        blocking(move || host.commit_blocking(&id, message.as_deref())).await
     }
 
-    /// [`commit`](Self::commit), recording `message` as why (`trestle env commit -m`).
-    pub fn commit_with(&self, id: &str, message: Option<&str>) -> Result<RevisionInfo> {
+    fn commit_blocking(&self, id: &str, message: Option<&str>) -> Result<RevisionInfo> {
         let env_id = env_id(id);
         let mut env = self.store.environment(&env_id)?;
         let before = env.draft.clone();
@@ -581,7 +554,7 @@ impl Host {
         if let Some(head) = env.head {
             let revision = self.store.revision(&env_id, head)?;
             if !draft_differs(&env, &revision)? {
-                return Err(StateError::NoChanges { head });
+                return Err(Error::NoChanges { head });
             }
         }
         let message = message.map(str::trim).filter(|m| !m.is_empty());
@@ -597,8 +570,24 @@ impl Host {
     /// - with an `env.toml`, as a new environment of `workspace`, named `name` or else after
     ///   the directory. It must plan, and is committed as revision 1.
     ///
-    /// All or nothing: a failed import leaves nothing behind.
-    pub fn import(
+    /// All or nothing: a failed import leaves nothing behind. An environment on Neon gets its
+    /// release, which may be fetched.
+    pub async fn import(
+        &self,
+        dir: &Path,
+        workspace: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Imported> {
+        let host = self.clone();
+        let (dir, workspace, name) = (
+            dir.to_owned(),
+            workspace.map(str::to_owned),
+            name.map(str::to_owned),
+        );
+        blocking(move || host.import_blocking(&dir, workspace.as_deref(), name.as_deref())).await
+    }
+
+    fn import_blocking(
         &self,
         dir: &Path,
         workspace: Option<&str>,
@@ -675,7 +664,7 @@ impl Host {
     /// for it; of the workspace whose member's compose project `project_name` is
     /// (`<workspace>-<env>`, as the editor plans it), when given. What the editor's plans of
     /// that environment plan from.
-    pub fn draft_release(
+    pub(crate) fn release_for_plan(
         &self,
         project_name: Option<&str>,
         env_name: &str,

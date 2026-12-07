@@ -86,7 +86,6 @@ fn run_rotate(ctx: &Ctx, args: RotateArgs) -> Result<()> {
 
     let running = running_instances(ctx, &args.target)?;
     check_route_secret(ctx, &args.target, &running, name)?;
-    let runtime = ctx.instances();
     // A value stored where a higher layer overrides it would never reach the secret server.
     let stored_at = if local {
         Layer::LocalVars
@@ -94,7 +93,8 @@ fn run_rotate(ctx: &Ctx, args: RotateArgs) -> Result<()> {
         Layer::EnvironmentVars
     };
     for instance in &running {
-        let effective = ctx.block_on(async { Ok(runtime.effective_env(&instance.id).await?) })?;
+        let effective =
+            ctx.block_on(async { Ok(ctx.host().effective_env(&instance.id.0).await?) })?;
         if let Some(var) = effective.masked().get(name.as_str())
             && var.provenance > stored_at
         {
@@ -127,19 +127,23 @@ fn run_rotate(ctx: &Ctx, args: RotateArgs) -> Result<()> {
     recreate_secret_server(ctx, &running)
 }
 
-/// Recreate `secret-server` in each of `running`, with the launch environment it resolves to
-/// now.
+/// Recreate `secret-server` in the running instances of `running`'s environment, with the
+/// launch environment each resolves to now.
 pub(super) fn recreate_secret_server(ctx: &Ctx, running: &[Instance]) -> Result<()> {
-    let runtime = ctx.instances();
-    for instance in running {
-        ctx.block_on(async {
-            Ok(runtime
-                .recreate_service(&instance.id, SECRET_SERVER_SERVICE)
-                .await?)
-        })?;
+    let Some(first) = running.first() else {
+        return Ok(());
+    };
+    let recreated = ctx.block_on(async {
+        Ok(ctx
+            .host()
+            .recreate_secret_server(&first.environment.0)
+            .await?)
+    })?;
+    for id in recreated {
+        let instance = ctx.store.instance(&olai_stack_state::InstanceId(id))?;
         println!(
             "recreated {SECRET_SERVER_SERVICE} in {}",
-            project_of(&ctx.store, instance)?
+            project_of(&ctx.store, &instance)?
         );
     }
     Ok(())

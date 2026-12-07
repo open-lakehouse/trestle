@@ -375,7 +375,9 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
                 parent: Some("staging".into())
             },
             Event::EnabledAuth,
-            Event::CreatedDatabase("jobs".into()),
+            Event::CreatedDatabase {
+                name: "jobs".into()
+            },
             // `api` requires `jobs`, which requires `pdp`: each runs its own step, in
             // manifest order.
             ran(StepPhase::Migrate, "migrate pdp"),
@@ -392,10 +394,16 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
             // Resources, the domain, the server, the client.
             Event::AuthSetup { changes: 4 },
             // The fake deploys with no env: jobs' key.
-            Event::SecretsMissing(1),
-            Event::Healthy("api".into()),
-            Event::Healthy("jobs".into()),
-            Event::Healthy("pdp".into()),
+            Event::SecretsMissing { count: 1 },
+            Event::Healthy {
+                function: "api".into()
+            },
+            Event::Healthy {
+                function: "jobs".into()
+            },
+            Event::Healthy {
+                function: "pdp".into()
+            },
         ]
     );
     assert_eq!(
@@ -482,10 +490,16 @@ async fn runs_the_steps_in_order_and_a_second_run_changes_nothing() {
             },
             ran(StepPhase::PostApply, "admin seed"),
             Event::AuthSetup { changes: 0 },
-            Event::SecretsMissing(1),
-            Event::Healthy("api".into()),
-            Event::Healthy("jobs".into()),
-            Event::Healthy("pdp".into()),
+            Event::SecretsMissing { count: 1 },
+            Event::Healthy {
+                function: "api".into()
+            },
+            Event::Healthy {
+                function: "jobs".into()
+            },
+            Event::Healthy {
+                function: "pdp".into()
+            },
         ]
     );
     assert_eq!(changes().len(), before, "{:?}", &changes()[before..]);

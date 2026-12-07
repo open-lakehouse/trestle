@@ -103,6 +103,11 @@ pub(super) fn parse_ttl(s: &str) -> std::result::Result<Duration, String> {
     Ok(Duration::from_secs(n * secs))
 }
 
+/// `ttl` in whole hours, rounded up (at least one): how a branch's lifetime reaches the host.
+pub(super) fn ttl_hours(ttl: Duration) -> u32 {
+    u32::try_from(ttl.as_secs().div_ceil(3600).max(1)).unwrap_or(u32::MAX)
+}
+
 /// The workspace's Neon project and parent branch, from `ws set-neon`.
 pub(super) fn neon_project(ws: &Workspace) -> Result<(String, Option<String>)> {
     let config = ws.sources.get(NEON_SOURCE);

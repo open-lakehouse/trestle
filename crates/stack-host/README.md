@@ -19,6 +19,28 @@ lays out: the deploy engine behind `trestle deploy` first, then the doctor and t
 Databricks binding, then the Neon binding, then the instance runner, then the Models
 choice, then the service directory and proxy, and next the host server.
 
+## One API
+
+A front end builds one `Host` with `Host::builder(store, engine)` and fills in its seams on
+the `HostBuilder`: its secret sink (`secrets`, which the Neon binding's credentials share),
+its Neon CLI and `ProjectDefaults` (`neon`), its releases (`releases`), and its own rules: a
+`StartCheck` that refuses a revision it won't run and a `ServiceUiFilter` choosing which
+services get a UI of their own. Every operation returns `olai_stack_host::Result`, whose
+`Error` has kinds a UI switches on (`Error::kind`, or the `kind` tag in TypeScript). An
+operation that runs a tool or reaches the network is `async`; one that only touches the store
+is not. With the `specta` feature, every type an operation takes or returns derives
+`specta::Type`; `specta::types()` registers them, and `bindings/host.ts` is their TypeScript,
+checked in. `docs/environment-host.md`'s "Host API" lists the operations by area.
+
+```rust
+let host = Host::builder(store, Arc::new(DockerCli::new()))
+    .secrets(Arc::new(keychain.clone()), providers)
+    .neon(Arc::new(NeonCli::new()?), ProjectDefaults::default())
+    .start_check(Arc::new(|revision| my_rules(revision)))
+    .service_uis(Arc::new(|key| WINDOWED.contains(&key)))
+    .build();
+```
+
 ## The deploy engine
 
 `deploy` deploys a release to a branch of a Neon project, from a deploy repository
@@ -28,7 +50,9 @@ fetches the release and checks every asset against its `SHA256SUMS` and its
 migrations and grants, programs from its CLI tarball), applies `neon.ts`, configures Neon
 Auth, checks the functions' secrets and their health. A second run changes nothing. The
 engine never names a product: what a release needs beyond functions reaches it as data in
-the manifest.
+the manifest. A front end holding a `Host` deploys with `Host::deploy` and checks a branch's
+secrets with `Host::check_secrets`, through the host's Neon CLI; `trestle deploy` runs in CI
+with no state store, so it calls the engine directly.
 
 ## Releases
 
@@ -38,15 +62,15 @@ environment on Neon from its release's manifest through `release::Releases`, whi
 each release once (checked against its `SHA256SUMS` and the pinned version) and remembers a
 failed fetch for 30 seconds. Which release a new environment on Neon is pinned to, and which
 repository a pin without one names, is the front end's (`release::ReleaseDefaults`, given
-with `Host::with_releases`): a desktop app pins the release it ships with; the CLI pins
+with `HostBuilder::releases`): a desktop app pins the release it ships with; the CLI pins
 nothing and reads `TRESTLE_RELEASE_REPOSITORY`.
 
 ## The editor's state and planner
 
 `state` is the state store as an environment editor sees it, behind `Host`: workspaces
-(`workspace_snapshot`), drafts (`create_environment`, `set_selection_if` with its
+(`workspace_snapshot`), drafts (`create_environment`, `set_selection` with its
 draft-version check, `modify_draft`), releases (`set_release` fetches one,
-`set_release_manifest` takes a file's), commits (`commit_with`, refused when the draft would
+`set_release_manifest` takes a file's), commits (`commit`, refused when the draft would
 commit as the head, a rename alone included), revisions, imports and exports, and
 `state_changes`, the change feed that picks up the CLI's writes. Its DTOs are the editor's
 JSON (`specta` types with that feature); `tests/fixtures/editor-contract.json` records their
@@ -54,7 +78,7 @@ shapes.
 
 `vars` is the var sets (workspace, environment, draft, this machine's, an instance's
 overrides) as `trestle var` and an editor set them: `Host::set_vars` writes several in one
-transaction, a secret's value goes to the host's secret sink (`Host::with_secrets`) under a
+transaction, a secret's value goes to the host's secret sink (`HostBuilder::secrets`) under a
 key built from ids, and the same rules hold for every front end: a keyring is refused, a key
 something else refers to is refused, and a dropped secret is forgotten unless a revision or an
 instance still refers to it. `Host::effective_view` is an instance's effective environment
@@ -80,9 +104,9 @@ prints the report, and `trestle doctor --json` prints it as JSON in the shape a 
 A revision on the Kubernetes target (`[context] target = "kubernetes"`) runs on a kube
 context, not Compose. `Host::start` binds the instance to the context `StartOptions::kube`
 names (`kube::KubeBinding`, kept as its `kube` source, so later starts reuse it), or refuses
-an unbound one (`RunError::NeedsKubeContext`). A start is gated on the doctor's `kubectl` and
+an unbound one (`Error::NeedsKubeContext`). A start is gated on the doctor's `kubectl` and
 `helm` (and `kind`, for a `kind-*` context) and on the context being in the kubeconfig
-(`RunError::Toolchain`); a plan that reaches the host (`[context.kubernetes] host_access`) runs
+(`Error::Toolchain`); a plan that reaches the host (`[context.kubernetes] host_access`) runs
 only on kind. With the `kubernetes` feature, `kube::KubeEngine` runs bound instances behind the
 runner's engine seam (`run::HostEngine` routes each instance to it or to Compose): `up`
 server-side-applies the release's namespace and its launch Secret on `kubectl`'s stdin, then
@@ -107,13 +131,13 @@ host's store and engine, so every front end on a machine sees the same instances
 `Host::start` mints the secrets a revision declares as minted and gives each key it seals
 under a keyring (`run::secrets`). It binds the instance to a Neon branch when asked, or
 refuses a revision on Neon that has none. With `token-endpoint` it also serves the
-environment's Databricks profile. `down`, `stop` and `stop_instance` take instances down
+environment's Databricks profile. `down`, `stop_environment` and `stop_instance` take instances down
 and drop an idle mesh network. `reconcile` matches the store to what runs after a
 restart, and `changes()` streams every instance's container and health events. The host
-also has `logs`, `health`, `summaries` (one `compose ls`), `workspace`, `effective_env`
-and `missing_secrets`. It names modules and functions by their service keys (below). A
-`StartCheck` keeps products out: it refuses a revision a front end won't run
-(`Host::with_start_check`).
+also has `logs`, `health`, `instance_summaries` (one `compose ls`), `workspace_run`,
+`effective_env` and `missing_secrets`. It names modules and functions by their service keys
+(below). A `StartCheck` keeps products out: it refuses a revision a front end won't run
+(`HostBuilder::start_check`).
 
 ## Models
 
@@ -121,8 +145,7 @@ and `missing_secrets`. It names modules and functions by their service keys (bel
 profile (two literal variables, its tokens from the token endpoint), or the Neon AI Gateway
 of its branch (from the branch binding at start). The choice is those variables plus an
 `upstream` knob on `mlflow`, else on `omnigent`. `Host::set_models` commits the draft when
-that knob is all it changes from the head. `models::info`, `models::set` and
-`models::neon_seeded_models` need only a `Store`. `Host::check_models` says whether an
+that knob is all it changes from the head. `Host::check_models` says whether an
 upstream can serve now: the keys something sets, the profile minting a token, or the branch
 gateway's problem or models (`Host::models_neon_gateway`). `Host::connect_agent` says how an
 agent on the laptop reaches a running instance's MLflow AI Gateway. `trestle env models`
@@ -138,8 +161,8 @@ service's root on a running instance's gateway (under its own base path) from th
 a container on the instance's network, or from a remote site, which reaches none of them.
 `Host::function_roots` gives the branch's functions, `Host::directory` binds both as a
 `StaticDirectory` (a function the gateway fronts is reached there but shows as remote), and
-`Host::service_uis` lists each UI on the instance's own host name (`<label>.localhost`), for
-a front end to pick the ones it opens in a window. A `CurrentDirectory` follows the
+`Host::service_uis` lists each UI on the instance's own host name (`<label>.localhost`) that
+the front end's `ServiceUiFilter` keeps: the ones it opens in a window. A `CurrentDirectory` follows the
 environment a front end shows, under services bound by hand, and sends each remote service's
 bearer token (`ServiceTokens`). With the `proxy` feature, `services::Proxy` is the proxy behind
 `ServiceBinding.fetch`: it resolves a key and a path to a URL under the service's root
@@ -154,12 +177,14 @@ package's.
 |---|---|
 | `token-endpoint` | `token_endpoint` (an axum listener) and `Host::token_endpoints` |
 | `proxy` | `services::Proxy`, the proxy behind `ServiceBinding.fetch` (axum for in-process routers) |
-| `specta` | `specta::Type` on the doctor's, the profiles', the runner's, the Models and the services' types (Rust 1.93+) |
+| `specta` | `specta::Type` on every type a `Host` operation takes or returns, and `specta::types()` (Rust 1.93+) |
+| `keychain` | `neon::SecretSink` for olai-stack-runtime's `KeychainProvider` |
+| `kubernetes` | `kube::KubeEngine`, running instances bound to a kube context, and `HostBuilder::kube_cli` |
 | `testing` | `testing::FakeCli`, a fake Databricks CLI, and `testing::MemorySecrets` / `MemoryProvider`, a keychain in memory |
 
 ## Neon
 
-`neon::NeonEnvironments` (on a `Host` through `Host::with_neon`) binds an instance to a
+The Neon binding (a `Host` built with `HostBuilder::neon`) binds an instance to a
 branch of a Neon project, the way `trestle up --neon-branch` does: it checks the branch for
 the plan's functions, creates its missing databases and buckets, and mints storage and AI
 Gateway credentials whose secrets go to a `SecretSink` (the OS keychain with the `keychain`
@@ -167,5 +192,6 @@ feature). The binding is the instance's `neon` source, which `olai-stack-runtime
 start. Each environment may target its own branch and project (`NeonTarget`). Without one, the
 project is the workspace's (`trestle ws set-neon`), else the one the front end's
 `ProjectDefaults` name. It also lists and creates branches and projects, deletes or resets only
-branches trestle created, and reports what a branch's AI Gateway can serve
-(`neon::gateway`).
+branches trestle created (`Host::neon_projects`, `neon_branches`, `create_neon_branch`,
+`delete_neon_branch`, `reset_neon_branch`), and reports what a branch's AI Gateway can serve
+(`neon::gateway`). A host built without one fails these with `Error::NoNeon`.

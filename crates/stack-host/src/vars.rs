@@ -13,7 +13,7 @@
 //! - an **instance**'s overrides ([`Store::set_overrides`]).
 //!
 //! Any value can be a secret: the value goes to the host's secret sink (the keychain,
-//! [`Host::with_secrets`]), the var set holds only a [`SecretRef`] to it, under a key built
+//! [`HostBuilder::secrets`](crate::HostBuilder::secrets)), the var set holds only a [`SecretRef`] to it, under a key built
 //! from ids ([`VarTarget`]'s scopes), so a rename never makes two scopes share keys. On a
 //! team's store a secret goes to this machine's local vars, and a workspace or draft secret is
 //! refused ([`VarTarget::for_secret`]): no colleague's keychain holds it. Every front end gets
@@ -34,11 +34,8 @@ use olai_stack_state::{
 use serde::{Deserialize, Serialize};
 
 use crate::Host;
+use crate::error::{Error, Result};
 use crate::neon::SecretSink;
-use crate::run::RunError;
-use crate::state::StateError;
-
-type Result<T, E = StateError> = std::result::Result<T, E>;
 
 /// The keychain provider secrets are kept under.
 pub const KEYCHAIN: &str = "keychain";
@@ -94,7 +91,9 @@ impl std::fmt::Debug for VarInput {
 }
 
 /// Where a secret goes on a team's store ([`Host::set_vars`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub enum SecretRoute {
     /// As [`VarTarget::for_secret`] routes it: an environment's to this machine's local vars,
     /// a workspace's or draft's refused.
@@ -195,7 +194,7 @@ pub fn check_key(key: &str) -> Result<()> {
     if valid {
         Ok(())
     } else {
-        Err(StateError::Invalid {
+        Err(Error::Invalid {
             message: format!(
                 "`{key}` is not a variable name (letters, digits and `_`, not starting with a digit)"
             ),
@@ -211,7 +210,7 @@ pub fn is_keyring_var(var: &str) -> bool {
 
 fn refuse_keyring(key: &str) -> Result<()> {
     if is_keyring_var(key) {
-        return Err(StateError::Invalid {
+        return Err(Error::Invalid {
             message: format!(
                 "`{key}` holds a keyring, which only `trestle key` changes: keyrings are add-only"
             ),
@@ -299,7 +298,7 @@ impl VarTarget {
         }
         match self {
             VarTarget::Environment { environment } => Ok(VarTarget::Local { environment }),
-            VarTarget::Workspace { .. } | VarTarget::Draft { .. } => Err(StateError::Invalid {
+            VarTarget::Workspace { .. } | VarTarget::Draft { .. } => Err(Error::Invalid {
                 message: "a secret here would be shared with the team, whose keychains don't \
                           hold it: set it on the environment (kept on this machine)"
                     .into(),
@@ -387,7 +386,7 @@ fn write(
             let mut old = Vec::new();
             store.modify_vars(scope, |vars| {
                 old = apply(vars);
-                Ok::<_, StateError>(())
+                Ok::<_, Error>(())
             })?;
             Ok(old)
         }
@@ -625,7 +624,7 @@ impl Host {
             Some(i) => {
                 let i = store.instance(&InstanceId(i.to_owned()))?;
                 if i.environment != env.id {
-                    return Err(StateError::Invalid {
+                    return Err(Error::Invalid {
                         message: format!("instance {} isn't one of {}", i.id, env.name),
                     });
                 }
@@ -648,11 +647,6 @@ impl Host {
             instance,
             shared: self.is_shared(),
         })
-    }
-
-    /// Set `key` in `target` to `input` ([`set_vars`](Self::set_vars) with one variable).
-    pub fn set_var(&self, target: VarTarget, key: &str, input: VarInput) -> Result<VarTarget> {
-        self.set_vars(target, vec![(key.to_owned(), input)], SecretRoute::Auto)
     }
 
     /// Set each of `vars` in `target`, in one write. A secret's value goes to the host's
@@ -678,7 +672,7 @@ impl Host {
     /// environment's keys), which it then writes in place.
     pub fn store_keyring(&self, target: VarTarget, var: &str, material: &str) -> Result<VarTarget> {
         if !is_keyring_var(var) {
-            return Err(StateError::Invalid {
+            return Err(Error::Invalid {
                 message: format!("`{var}` isn't a keyring"),
             });
         }
@@ -703,7 +697,7 @@ impl Host {
                 refuse_keyring(key)?;
             }
             if matches!(input, VarInput::Secret(s) if s.is_empty()) {
-                return Err(StateError::Invalid {
+                return Err(Error::Invalid {
                     message: format!("no value for the secret {key}"),
                 });
             }
@@ -717,9 +711,10 @@ impl Host {
         let (scope, prefix) = target.prefix(store)?;
         let ws = target.workspace(store)?;
         let sink = if has_secret {
-            Some(self.secret_sink().ok_or_else(|| StateError::Store {
-                message: "there is no keychain to keep the secret in".into(),
-            })?)
+            Some(
+                self.secret_sink()
+                    .ok_or_else(|| Error::secret("there is no keychain to keep the secret in"))?,
+            )
         } else {
             None
         };
@@ -747,7 +742,7 @@ impl Host {
                         && current.as_ref() != Some(&VarValue::Secret(reference.clone()))
                         && in_use.contains(&reference)
                     {
-                        return Err(StateError::Invalid {
+                        return Err(Error::Invalid {
                             message: format!(
                                 "the keychain key {} is in use elsewhere: unset that first",
                                 reference.key
@@ -762,20 +757,14 @@ impl Host {
         }
         if let Some(sink) = sink {
             for (key, sink_key, secret) in &secrets {
-                sink.set(sink_key, secret)
-                    .map_err(|message| StateError::Store {
-                        message: format!("the keychain refused {key}: {message}"),
-                    })?;
+                sink.set(sink_key, secret).map_err(|message| {
+                    Error::secret(format!("the keychain refused {key}: {message}"))
+                })?;
             }
         }
         let old = write(store, &scope, &changes)?;
         self.forget_unused(&ws, old.into_iter().flatten())?;
         Ok(target)
-    }
-
-    /// Unset `key` in `target` ([`unset_vars`](Self::unset_vars) with one key).
-    pub fn unset_var(&self, target: &VarTarget, key: &str) -> Result<()> {
-        self.unset_vars(target, &[key.to_owned()]).map(drop)
     }
 
     /// Unset each of `keys` in `target`, in one write; a secret among them is forgotten unless
@@ -831,8 +820,8 @@ impl Host {
             return Ok(());
         };
         for r in refs.into_iter().filter(|r| r.provider == sink.provider()) {
-            sink.delete(&r.key).map_err(|message| StateError::Store {
-                message: format!("the keychain kept {}: {message}", r.key),
+            sink.delete(&r.key).map_err(|message| {
+                Error::secret(format!("the keychain kept {}: {message}", r.key))
             })?;
         }
         Ok(())
@@ -855,16 +844,10 @@ impl Host {
     /// masked, each layer named), as the launch resolves it.
     ///
     /// [`effective_env`]: Self::effective_env
-    pub async fn effective_view(&self, instance_id: &str) -> Result<EffectiveView, RunError> {
+    pub async fn effective_view(&self, instance_id: &str) -> Result<EffectiveView> {
         let env = self.effective_env(instance_id).await?;
-        let other = |e: StateError| RunError::Other {
-            message: e.to_string(),
-        };
-        let instance = self
-            .store
-            .instance(&InstanceId(instance_id.to_owned()))
-            .map_err(|e| other(e.into()))?;
-        effective_view(&self.store, &instance, &env).map_err(other)
+        let instance = self.store.instance(&InstanceId(instance_id.to_owned()))?;
+        effective_view(&self.store, &instance, &env)
     }
 }
 

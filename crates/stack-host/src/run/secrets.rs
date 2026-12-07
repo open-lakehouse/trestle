@@ -45,7 +45,7 @@ use olai_stack_runtime::{Keyring, SecretProviders, SecretValue, kek_id};
 use olai_stack_state::{EnvironmentId, SecretRef, Store, VarScope, VarSet, VarValue};
 use olai_stack_topology::{DeclaredSecret, KeyImport, ModuleId, Plan};
 
-use super::RunError;
+use super::Error;
 use crate::neon::SecretSink;
 
 /// The variable MLflow derives the key that seals its AI Gateway secrets from.
@@ -100,7 +100,7 @@ pub fn ensure_minted(
     sink: &dyn SecretSink,
     secrets: &[DeclaredSecret],
     seed: impl Fn(&str) -> Seed,
-) -> Result<Vec<String>, RunError> {
+) -> Result<Vec<String>, Error> {
     let environment = store.environment(env)?;
     let workspace = store.workspace_by_id(&environment.workspace)?;
     let local = store.local_vars(env)?;
@@ -120,7 +120,7 @@ pub fn ensure_minted(
             Seed::Legacy(value) => value.to_owned(),
         };
         let key = secret_key(env, name);
-        sink.set(&key, &value).map_err(|message| RunError::Other {
+        sink.set(&key, &value).map_err(|message| Error::Other {
             message: format!("the keychain refused {name}: {message}"),
         })?;
         let reference = VarValue::Secret(SecretRef {
@@ -132,16 +132,16 @@ pub fn ensure_minted(
             if vars.get(name).is_none() {
                 vars.set(name, reference);
             }
-            Ok::<_, RunError>(())
+            Ok::<_, Error>(())
         })?;
         minted.push(name.to_owned());
     }
     Ok(minted)
 }
 
-fn random_value(name: &str) -> Result<String, RunError> {
+fn random_value(name: &str) -> Result<String, Error> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| RunError::Other {
+    getrandom::fill(&mut bytes).map_err(|e| Error::Other {
         message: format!("no randomness for {name}: {e}"),
     })?;
     Ok(STANDARD.encode(bytes))
@@ -188,7 +188,7 @@ pub fn ensure_keyrings(
     keys: &[SealingKey],
     shared: bool,
     sealed_before: impl Fn(&SealingKey) -> bool,
-) -> Result<Vec<String>, RunError> {
+) -> Result<Vec<String>, Error> {
     let environment = store.environment(env)?;
     let workspace = store.workspace_by_id(&environment.workspace)?;
     let local = store.local_vars(env)?;
@@ -206,7 +206,7 @@ pub fn ensure_keyrings(
     let label = format!("{}/{}", workspace.name, environment.name);
     if shared {
         let names: Vec<String> = missing.iter().map(|k| format!("`{}`", k.name)).collect();
-        return Err(RunError::Other {
+        return Err(Error::Other {
             message: format!(
                 "{} seals under {}, whose keyring a team's state can't hold yet: keyrings live \
                  in one machine's keychain, so each machine would hold a different one for the \
@@ -232,7 +232,7 @@ pub fn ensure_keyrings(
             Some((import, value)) => {
                 let ring =
                     Keyring::import(value.expose(), import.alias.as_deref()).map_err(|e| {
-                        RunError::Other {
+                        Error::Other {
                             message: format!("importing {} for {}: {e}", import.from, key.name),
                         }
                     })?;
@@ -252,7 +252,7 @@ pub fn ensure_keyrings(
                 (ring, line)
             }
             None if !sealed_before(key) => {
-                let ring = Keyring::generate().map_err(|e| RunError::Other {
+                let ring = Keyring::generate().map_err(|e| Error::Other {
                     message: format!("a keyring for {}: {e}", key.name),
                 })?;
                 (ring, format!("made a keyring for {} on {label}", key.name))
@@ -284,7 +284,7 @@ pub fn ensure_keyrings(
                         key.name
                     ),
                 };
-                return Err(RunError::Other { message });
+                return Err(Error::Other { message });
             }
         };
         write(store, env, sink, providers, &key.var, &ring)?;
@@ -308,9 +308,9 @@ fn lookup(
     layers: [&VarSet; 3],
     providers: &SecretProviders,
     var: &str,
-) -> Result<Option<SecretValue>, RunError> {
+) -> Result<Option<SecretValue>, Error> {
     match layers.iter().find_map(|vars| vars.get(var)) {
-        Some(VarValue::Secret(r)) => providers.resolve(r).map(Some).map_err(|e| RunError::Other {
+        Some(VarValue::Secret(r)) => providers.resolve(r).map(Some).map_err(|e| Error::Other {
             message: format!("reading {var}: {e}"),
         }),
         Some(VarValue::Literal(v)) => Ok(Some(SecretValue::new(v.clone()))),
@@ -330,10 +330,10 @@ fn write(
     providers: &SecretProviders,
     var: &str,
     ring: &Keyring,
-) -> Result<(), RunError> {
+) -> Result<(), Error> {
     let key = secret_key(env, var);
     sink.set(&key, ring.to_secret().expose())
-        .map_err(|message| RunError::Other {
+        .map_err(|message| Error::Other {
             message: format!("the keychain refused {var}: {message}"),
         })?;
     let reference = SecretRef {
@@ -344,7 +344,7 @@ fn write(
         if vars.get(var).is_none() {
             vars.set(var, VarValue::Secret(reference.clone()));
         }
-        Ok::<_, RunError>(())
+        Ok::<_, Error>(())
     })?;
     let stored = match store.environment(env)?.vars.get(var) {
         Some(VarValue::Secret(r)) => providers.resolve(r).ok(),
@@ -352,7 +352,7 @@ fn write(
     };
     match stored.map(|v| Keyring::from_json(v.expose())) {
         Some(Ok(back)) if &back == ring => Ok(()),
-        _ => Err(RunError::Other {
+        _ => Err(Error::Other {
             message: format!(
                 "the keyring {var} read back differs from what was written; check the keychain \
                  entry before starting again"

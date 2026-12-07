@@ -11,14 +11,13 @@
 //! - the project's plan and region, from the Neon CLI ([`ProjectInfo`]);
 //! - the gateway's host, from `ai_gateway`;
 //! - the models the branch serves to this account, listed with a credential minted
-//!   for the listing and revoked right after ([`NeonEnvironments::gateway`]).
+//!   for the listing and revoked right after ([`Host::models_neon_gateway`](crate::Host::models_neon_gateway)).
 //!
 //! Each problem ([`GatewayProblem`]) links to the branch's AI Gateway page in the Neon
 //! Console, where a plan or credits are bought. The fixtures in the crate's
 //! `tests/fixtures/neon/` say which shapes are real.
 //!
-//! [`NeonEnvironments::gateway`]: super::NeonEnvironments::gateway
-
+//!
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 

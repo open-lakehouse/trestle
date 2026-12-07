@@ -58,6 +58,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -p olai-stack-runtime --features testing,keychain,neon,host-endpoint -- -D warnings
       # The host's token endpoint, specta types and fakes are opt-in: lint them explicitly.
       - run: cargo clippy --locked --all-targets -p olai-stack-host --all-features -- -D warnings
+      # `bindings/host.ts`, the host's TypeScript, is fresh. Here, not in the test job: specta
+      # needs a newer Rust than the MSRV the tests run on.
+      - run: cargo test --locked -p olai-stack-host --features specta,proxy --test specta_bindings
       # Shared stores on Postgres are opt-in: lint them explicitly.
       - run: cargo clippy --locked --all-targets -p olai-stack-state --features postgres -- -D warnings
       - run: cargo clippy --locked --all-targets -p olai-trestle --features test-engine -- -D warnings

@@ -8,14 +8,13 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use olai_stack_host::Host;
-use olai_stack_host::neon::{NeonEnvironments, ProjectDefaults, SecretSink};
+use olai_stack_host::neon::{ProjectDefaults, SecretSink};
 use olai_stack_host::release::{ReleaseDefaults, Releases};
-use olai_stack_host::run::HostEngine;
 use olai_stack_runtime::neon::{NeonCli, NeonError};
 use olai_stack_runtime::{
     ComposeEngine, DockerCli, DownOptions, EngineEvent, EngineStream, EnvProvider, EventFilter,
-    Instances, LogLine, LogOptions, ProjectStatus, SecretError, SecretProvider, SecretProviders,
-    SecretValue, ServiceStatus, UpOptions, instance_project,
+    LogLine, LogOptions, ProjectStatus, SecretError, SecretProvider, SecretProviders, SecretValue,
+    ServiceStatus, UpOptions, instance_project,
 };
 use olai_stack_state::{DB_FILE, Instance, Store, TRESTLE_HOME_VAR, trestle_home};
 
@@ -117,11 +116,6 @@ impl Ctx {
         &self.engine
     }
 
-    /// The store's instances, as the host runs them (see [`host`](Self::host)).
-    pub fn instances(&self) -> &Instances<HostEngine> {
-        self.host.instances()
-    }
-
     /// Whether the store is a team's shared state rather than this machine's own.
     pub fn is_shared(&self) -> bool {
         self.store.attachment_id().is_some()
@@ -145,16 +139,6 @@ impl Ctx {
         &self.host
     }
 
-    /// The host's Neon binding, or an error saying how to get the Neon CLI.
-    pub fn neon_binding(&self) -> Result<Arc<NeonEnvironments>> {
-        match self.host.neon() {
-            Some(neon) => Ok(Arc::clone(neon)),
-            None => Err(self.neon().err().unwrap_or_else(|| {
-                Error::other("the Neon CLI appeared after trestle started; run it again")
-            })),
-        }
-    }
-
     /// Run `fut` to completion on a single-threaded runtime, then save what a fake engine
     /// holds.
     pub fn block_on<T>(&self, fut: impl std::future::Future<Output = Result<T>>) -> Result<T> {
@@ -169,24 +153,19 @@ fn host(store: &Arc<Store>, engine: &CliEngine, secrets: &SecretStore, home: &Pa
     let providers = SecretProviders::new()
         .with(EnvProvider)
         .with(secrets.clone());
-    let mut host = Host::new(Arc::clone(store), Arc::new(engine.clone()))
-        .with_home(home)
-        .with_secrets(Arc::new(secrets.clone()), providers)
-        .with_releases(Arc::new(releases()));
+    let mut host = Host::builder(Arc::clone(store), Arc::new(engine.clone()))
+        .home(home)
+        .secrets(Arc::new(secrets.clone()), providers)
+        .releases(Arc::new(releases()));
     // Instances bound to a Neon branch take its overlay. Without the Neon CLI nothing can be
     // bound, and a pure compose environment never needs it.
     if let Ok(neon) = NeonCli::new() {
-        host = host.with_neon(
-            Arc::new(neon),
-            Arc::new(secrets.clone()),
-            ProjectDefaults::default(),
-        );
+        host = host.neon(Arc::new(neon), ProjectDefaults::default());
     }
     if engine.is_fake() {
-        host.without_port_probe()
-    } else {
-        host
+        host = host.without_port_probe();
     }
+    host.build()
 }
 
 /// The CLI's releases: from GitHub, pinning nothing for you, a pin without a repository
@@ -219,20 +198,6 @@ pub(super) fn neon_err(e: NeonError) -> Error {
     match hint {
         Some(h) => Error::from(e).with_hint(h),
         None => e.into(),
-    }
-}
-
-/// The host's Neon `e`, with a hint at what to do about it.
-pub(super) fn host_neon_err(e: olai_stack_host::neon::Error) -> Error {
-    use olai_stack_host::neon::Error as E;
-    match e {
-        E::Neon(e) => neon_err(e),
-        E::State(e) => e.into(),
-        E::NoProject { workspace } => {
-            Error::other(format!("workspace `{workspace}` has no Neon project"))
-                .with_hint(format!("`trestle ws set-neon {workspace} --project <id>`"))
-        }
-        e => Error::other(e.to_string()),
     }
 }
 

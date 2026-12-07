@@ -12,8 +12,9 @@ use olai_stack_topology::{PlanCtx, Selection, TargetId};
 
 use super::engine::parse_pods;
 use super::*;
+use crate::Error;
 use crate::Host;
-use crate::run::{RunError, StartOptions};
+use crate::run::{DownOptions, StartOptions};
 use crate::testing::{MemoryProvider, MemorySecrets, ok};
 use crate::toolchain::{CommandOutput, System};
 
@@ -113,17 +114,15 @@ fn fixture(tools: Tools) -> Fixture {
     let kube = Arc::new(FakeKubeCli::new());
     kube.answer("config get-contexts", "kind-trestle\nprod\n");
     let keychain = Arc::new(MemorySecrets::default());
-    let host = Host::with_system(
-        Arc::clone(&store),
-        Arc::new(engine.clone()),
-        Arc::new(tools),
-    )
-    .without_port_probe()
-    .with_kube_cli(kube.clone())
-    .with_secrets(
-        keychain.clone(),
-        SecretProviders::new().with(MemoryProvider(keychain)),
-    );
+    let host = Host::builder(Arc::clone(&store), Arc::new(engine.clone()))
+        .system(Arc::new(tools))
+        .without_port_probe()
+        .kube_cli(kube.clone())
+        .secrets(
+            keychain.clone(),
+            SecretProviders::new().with(MemoryProvider(keychain)),
+        )
+        .build();
     Fixture {
         _dir: dir,
         store,
@@ -136,13 +135,13 @@ fn fixture(tools: Tools) -> Fixture {
 }
 
 impl Fixture {
-    async fn start_on(&self, context: &str) -> Result<crate::run::Started, RunError> {
+    async fn start_on(&self, context: &str) -> Result<crate::run::Started, Error> {
         let binding = KubeBinding::new(context);
         self.host
             .start(
                 &self.cluster,
                 StartOptions {
-                    kube: Some(&binding),
+                    kube: Some(binding.clone()),
                     ..StartOptions::default()
                 },
             )
@@ -201,7 +200,7 @@ async fn a_start_on_a_kube_context_installs_the_chart_and_records_the_binding() 
     assert!(!format!("{apply:?}").contains(password));
 
     let lines = f.kube.lines();
-    let dir = f.host.instances().dir(&olai_stack_state::InstanceId(
+    let dir = f.host.runtime().dir(&olai_stack_state::InstanceId(
         f.instance_ids(&f.cluster)[0].clone(),
     ));
     let chart = dir.join("kubernetes");
@@ -225,7 +224,7 @@ async fn a_start_on_a_kube_context_installs_the_chart_and_records_the_binding() 
     );
 
     // A later start runs on the recorded context.
-    f.host.stop(&f.cluster).await.unwrap();
+    f.host.stop_environment(&f.cluster).await.unwrap();
     f.host
         .start(&f.cluster, StartOptions::default())
         .await
@@ -258,7 +257,11 @@ async fn ps_and_down_go_to_the_cluster_and_compose_instances_stay_on_compose() {
 
     let mut all = f.store.instances().unwrap();
     all.sort_by_key(|i| i.revision);
-    let summaries = f.host.summaries(all).await.unwrap();
+    let summaries = f
+        .host
+        .instance_summaries(&crate::run::tests::ids_of(all))
+        .await
+        .unwrap();
     let cluster = summaries
         .iter()
         .find(|s| s.environment == "cluster")
@@ -271,7 +274,16 @@ async fn ps_and_down_go_to_the_cluster_and_compose_instances_stay_on_compose() {
     assert_eq!(dev.kube_context, None);
 
     let ids = f.instance_ids(&f.cluster);
-    f.host.down(&ids, true, false).await.unwrap();
+    f.host
+        .down(
+            &ids,
+            DownOptions {
+                volumes: true,
+                remove: false,
+            },
+        )
+        .await
+        .unwrap();
     let lines = f.kube.lines();
     assert!(
         lines.contains(
@@ -305,7 +317,7 @@ async fn a_revision_on_kubernetes_needs_a_context() {
         .unwrap_err();
     assert_eq!(
         err,
-        RunError::NeedsKubeContext {
+        Error::NeedsKubeContext {
             env: "cluster".into()
         }
     );
@@ -319,7 +331,7 @@ async fn the_doctors_tools_gate_a_start() {
         kind: false,
         ..ALL
     });
-    let Err(RunError::Toolchain { problems }) = f.start_on("kind-trestle").await else {
+    let Err(Error::Toolchain { problems }) = f.start_on("kind-trestle").await else {
         panic!("a start without helm and kind must fail")
     };
     assert_eq!(problems.len(), 2, "{problems:?}");
@@ -341,7 +353,7 @@ async fn the_doctors_tools_gate_a_start() {
 #[tokio::test]
 async fn an_unknown_context_is_refused() {
     let f = fixture(ALL);
-    let Err(RunError::Toolchain { problems }) = f.start_on("kind-gone").await else {
+    let Err(Error::Toolchain { problems }) = f.start_on("kind-gone").await else {
         panic!("an unknown context must fail")
     };
     assert!(
@@ -359,14 +371,14 @@ async fn a_compose_revision_refuses_a_kube_context() {
         .start(
             &f.compose,
             StartOptions {
-                kube: Some(&binding),
+                kube: Some(binding.clone()),
                 ..StartOptions::default()
             },
         )
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, RunError::Kubernetes { message } if message.contains("runs on `compose`")),
+        matches!(&err, Error::Kubernetes { message } if message.contains("runs on `compose`")),
         "{err}"
     );
 }
@@ -379,7 +391,7 @@ async fn a_plan_that_reaches_the_host_runs_only_on_kind() {
     draft.manifest.context.kubernetes.host_access = true;
     f.store.update_draft(&env, &draft).unwrap();
     f.store.commit_draft(&env).unwrap();
-    let Err(RunError::Toolchain { problems }) = f.start_on("prod").await else {
+    let Err(Error::Toolchain { problems }) = f.start_on("prod").await else {
         panic!("host access on a real cluster must fail")
     };
     assert!(

@@ -15,7 +15,9 @@ pub(crate) fn temp_host() -> (tempfile::TempDir, Host) {
 
 pub(crate) fn host_at(home: &Path) -> Host {
     let store = open_store(Some(home)).unwrap();
-    Host::new(store, Arc::new(FakeEngine::default())).with_releases(Arc::new(release_fixture()))
+    Host::builder(store, Arc::new(FakeEngine::default()))
+        .releases(Arc::new(release_fixture()))
+        .build()
 }
 
 fn modules(selection: &Value) -> Vec<String> {
@@ -27,10 +29,10 @@ fn modules(selection: &Value) -> Vec<String> {
         .collect()
 }
 
-/// [`Host::set_selection_if`] at the draft's current version.
-fn set_selection(host: &Host, id: &str, selection: Json) -> Result<u64> {
+/// [`Host::set_selection`] at the draft's current version.
+async fn set_selection(host: &Host, id: &str, selection: Json) -> Result<u64> {
     let expected = host.store().environment(&env_id(id))?.draft_version;
-    host.set_selection_if(id, selection, expected)
+    host.set_selection(id, selection, expected).await
 }
 
 #[test]
@@ -52,26 +54,26 @@ fn a_new_workspace_has_a_baseline_environment() {
     );
 }
 
-#[test]
-fn duplicates_and_bad_names_are_typed_errors() {
+#[tokio::test]
+async fn duplicates_and_bad_names_are_typed_errors() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     assert!(matches!(
-        host.create_environment(&ws.id, "dev", None),
-        Err(StateError::Duplicate { .. })
+        host.create_environment(&ws.id, "dev", None).await,
+        Err(Error::Duplicate { .. })
     ));
     assert!(matches!(
-        host.create_environment(&ws.id, "not a name!", None),
-        Err(StateError::Invalid { .. })
+        host.create_environment(&ws.id, "not a name!", None).await,
+        Err(Error::Invalid { .. })
     ));
     assert!(matches!(
         host.workspace_snapshot("no-such-id"),
-        Err(StateError::NotFound { .. })
+        Err(Error::NotFound { .. })
     ));
 }
 
-#[test]
-fn selection_edits_commit_as_revisions() {
+#[tokio::test]
+async fn selection_edits_commit_as_revisions() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -80,7 +82,7 @@ fn selection_edits_commit_as_revisions() {
         .environments
         .remove(0);
 
-    let first = host.commit(&dev.id).unwrap();
+    let first = host.commit(&dev.id, None).await.unwrap();
     assert_eq!(first.number, 1);
     assert!(
         first.manifest_toml.contains("[selection]"),
@@ -88,8 +90,8 @@ fn selection_edits_commit_as_revisions() {
         first.manifest_toml
     );
     assert_eq!(
-        host.commit(&dev.id),
-        Err(StateError::NoChanges { head: 1 }),
+        host.commit(&dev.id, None).await,
+        Err(Error::NoChanges { head: 1 }),
         "an unchanged draft doesn't commit"
     );
 
@@ -100,7 +102,9 @@ fn selection_edits_commit_as_revisions() {
         .as_array_mut()
         .unwrap()
         .retain(|m| m.as_str() != Some(&dropped));
-    set_selection(&host, &dev.id, Json(selection.clone())).unwrap();
+    set_selection(&host, &dev.id, Json(selection.clone()))
+        .await
+        .unwrap();
     assert_eq!(
         host.workspace_snapshot(&ws.id).unwrap().environments[0]
             .selection
@@ -108,7 +112,7 @@ fn selection_edits_commit_as_revisions() {
         selection
     );
 
-    let second = host.commit(&dev.id).unwrap();
+    let second = host.commit(&dev.id, None).await.unwrap();
     assert_eq!(second.number, 2);
     assert!(!modules(&second.selection.0).contains(&dropped));
     assert_eq!(
@@ -127,8 +131,8 @@ fn selection_edits_commit_as_revisions() {
     assert_eq!(host.revision(&dev.id, 9).unwrap(), None);
 }
 
-#[test]
-fn a_rename_alone_is_nothing_to_commit() {
+#[tokio::test]
+async fn a_rename_alone_is_nothing_to_commit() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -136,13 +140,16 @@ fn a_rename_alone_is_nothing_to_commit() {
         .unwrap()
         .environments
         .remove(0);
-    host.commit(&dev.id).unwrap();
+    host.commit(&dev.id, None).await.unwrap();
     host.rename_environment(&dev.id, "staging").unwrap();
-    assert_eq!(host.commit(&dev.id), Err(StateError::NoChanges { head: 1 }));
+    assert_eq!(
+        host.commit(&dev.id, None).await,
+        Err(Error::NoChanges { head: 1 })
+    );
 }
 
-#[test]
-fn a_selection_saved_over_a_stale_draft_version_is_refused() {
+#[tokio::test]
+async fn a_selection_saved_over_a_stale_draft_version_is_refused() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -161,13 +168,15 @@ fn a_selection_saved_over_a_stale_draft_version_is_refused() {
     let mut theirs = dev.selection.0.clone();
     theirs["modules"].as_array_mut().unwrap().clear();
     let edited = host
-        .set_selection_if(&dev.id, Json(theirs.clone()), dev.draft_version)
+        .set_selection(&dev.id, Json(theirs.clone()), dev.draft_version)
+        .await
         .unwrap();
     assert_eq!(edited, dev.draft_version + 1);
 
     assert!(matches!(
-        host.set_selection_if(&dev.id, Json(mine.clone()), dev.draft_version),
-        Err(StateError::Conflict { .. })
+        host.set_selection(&dev.id, Json(mine.clone()), dev.draft_version)
+            .await,
+        Err(Error::Conflict { .. })
     ));
     let now = host
         .workspace_snapshot(&ws.id)
@@ -179,14 +188,15 @@ fn a_selection_saved_over_a_stale_draft_version_is_refused() {
 
     // Reloaded, the edit goes through.
     assert_eq!(
-        host.set_selection_if(&dev.id, Json(mine.clone()), now.draft_version)
+        host.set_selection(&dev.id, Json(mine.clone()), now.draft_version)
+            .await
             .unwrap(),
         edited + 1
     );
 }
 
-#[test]
-fn environments_rename_and_commits_keep_their_message() {
+#[tokio::test]
+async fn environments_rename_and_commits_keep_their_message() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -205,7 +215,7 @@ fn environments_rename_and_commits_keep_their_message() {
         (dev.id.as_str(), "staging")
     );
 
-    let first = host.commit_with(&dev.id, Some("  first cut\n")).unwrap();
+    let first = host.commit(&dev.id, Some("  first cut\n")).await.unwrap();
     assert_eq!(first.message.as_deref(), Some("first cut"));
     assert!(
         chrono::DateTime::parse_from_rfc3339(&first.created_at).is_ok(),
@@ -249,8 +259,8 @@ fn function_modules() -> Vec<(String, String)> {
         .collect()
 }
 
-#[test]
-fn every_module_an_editor_hosts_as_a_function_plans_from_its_release() {
+#[tokio::test]
+async fn every_module_an_editor_hosts_as_a_function_plans_from_its_release() {
     // trestle refuses a Neon Function that doesn't authenticate its callers unless a
     // release's manifest says how it does (#525): every module an editor offers to host as
     // one plans from the pinned release, and those that authenticate their callers
@@ -277,7 +287,7 @@ fn every_module_an_editor_hosts_as_a_function_plans_from_its_release() {
         ));
         match (module.as_str(), validate(&unreleased)) {
             ("olai-pdp", result) => assert!(result.is_ok(), "{result:?}"),
-            (_, Err(StateError::Invalid { message })) => assert!(
+            (_, Err(Error::Invalid { message })) => assert!(
                 message.contains("without authenticating its callers"),
                 "{module}: {message}"
             ),
@@ -285,6 +295,7 @@ fn every_module_an_editor_hosts_as_a_function_plans_from_its_release() {
         }
         let env = host
             .create_environment(&ws.id, &format!("fn-{slug}"), Some(selection.into()))
+            .await
             .unwrap_or_else(|e| panic!("{module}: {e}"));
         assert_eq!(
             env.release,
@@ -295,12 +306,12 @@ fn every_module_an_editor_hosts_as_a_function_plans_from_its_release() {
             }),
             "{module}"
         );
-        host.commit(&env.id).unwrap();
+        host.commit(&env.id, None).await.unwrap();
     }
 }
 
-#[test]
-fn identity_on_neon_signs_in_with_neon_auth_from_the_release() {
+#[tokio::test]
+async fn identity_on_neon_signs_in_with_neon_auth_from_the_release() {
     // On Neon, identity defaults to the branch's Neon Auth (#514), whose audiences are the
     // release's functions'.
     let (_dir, host) = temp_host();
@@ -309,6 +320,7 @@ fn identity_on_neon_signs_in_with_neon_auth_from_the_release() {
     selection["platform"] = serde_json::json!({ "identity": true });
     let env = host
         .create_environment(&ws.id, "signed", Some(selection.into()))
+        .await
         .unwrap();
     let draft = host.store().environment(&env_id(&env.id)).unwrap().draft;
     let plan = catalog_for(&draft.modules)
@@ -325,16 +337,17 @@ fn identity_on_neon_signs_in_with_neon_auth_from_the_release() {
     );
 }
 
-#[test]
-fn a_neon_environment_whose_release_can_t_be_fetched_says_so() {
+#[tokio::test]
+async fn a_neon_environment_whose_release_can_t_be_fetched_says_so() {
     let (_dir, host) = temp_host();
     let host = host.with_releases(Arc::new(offline_releases()));
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
     let err = host
         .create_environment(&ws.id, "offline", Some(selection.clone().into()))
+        .await
         .unwrap_err();
-    let StateError::Release { message } = &err else {
+    let Error::Release { message } = &err else {
         panic!("{err:?}");
     };
     assert!(
@@ -347,7 +360,9 @@ fn a_neon_environment_whose_release_can_t_be_fetched_says_so() {
         .unwrap()
         .environments
         .remove(0);
-    set_selection(&host, &dev.id, selection.into()).unwrap();
+    set_selection(&host, &dev.id, selection.into())
+        .await
+        .unwrap();
     let read = host
         .workspace_snapshot(&ws.id)
         .unwrap()
@@ -358,13 +373,13 @@ fn a_neon_environment_whose_release_can_t_be_fetched_says_so() {
         Some((FIXTURE_RELEASE.into(), false))
     );
     assert!(matches!(
-        host.commit(&dev.id),
-        Err(StateError::Release { .. })
+        host.commit(&dev.id, None).await,
+        Err(Error::Release { .. })
     ));
 }
 
-#[test]
-fn without_a_default_release_an_environment_on_neon_must_be_pinned() {
+#[tokio::test]
+async fn without_a_default_release_an_environment_on_neon_must_be_pinned() {
     let (_dir, host) = temp_host();
     let host = host.with_releases(Arc::new(crate::release::Releases::new(
         crate::release::ReleaseDefaults::default(),
@@ -374,35 +389,38 @@ fn without_a_default_release_an_environment_on_neon_must_be_pinned() {
     let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
     let err = host
         .create_environment(&ws.id, "unpinned", Some(selection.into()))
+        .await
         .unwrap_err();
     assert!(
-        matches!(&err, StateError::Invalid { message } if message.contains("without authenticating its callers")),
+        matches!(&err, Error::Invalid { message } if message.contains("without authenticating its callers")),
         "{err:?}"
     );
 }
 
-#[test]
-fn a_draft_is_pinned_to_another_release_only_once_it_is_fetched() {
+#[tokio::test]
+async fn a_draft_is_pinned_to_another_release_only_once_it_is_fetched() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
     let env = host
         .create_environment(&ws.id, "pinned", Some(selection.into()))
+        .await
         .unwrap();
     // The fixture holds v0.0.8 only.
-    let err = host.set_release(&env.id, "0.0.7").unwrap_err();
-    assert!(matches!(err, StateError::Release { .. }), "{err:?}");
-    let set = host.set_release(&env.id, "v0.0.8").unwrap();
+    let err = host.set_release(&env.id, "0.0.7").await.unwrap_err();
+    assert!(matches!(err, Error::Release { .. }), "{err:?}");
+    let set = host.set_release(&env.id, "v0.0.8").await.unwrap();
     assert_eq!(set.release.unwrap().version, "0.0.8");
 }
 
-#[test]
-fn a_release_manifest_from_a_file_pins_its_version() {
+#[tokio::test]
+async fn a_release_manifest_from_a_file_pins_its_version() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
     let env = host
         .create_environment(&ws.id, "from-file", Some(selection.into()))
+        .await
         .unwrap();
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -413,26 +431,27 @@ fn a_release_manifest_from_a_file_pins_its_version() {
     assert_eq!(set.release.unwrap().version, FIXTURE_RELEASE);
     assert!(matches!(
         host.set_release_manifest(&env.id, "{}".into()),
-        Err(StateError::Invalid { .. })
+        Err(Error::Invalid { .. })
     ));
 }
 
-#[test]
-fn a_new_release_manifest_is_a_change_to_commit() {
+#[tokio::test]
+async fn a_new_release_manifest_is_a_change_to_commit() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
     let env = host
         .create_environment(&ws.id, "rel", Some(selection.into()))
+        .await
         .unwrap();
-    host.commit(&env.id).unwrap();
+    host.commit(&env.id, None).await.unwrap();
     let id = env_id(&env.id);
     let mut draft = host.store().environment(&id).unwrap().draft;
     let text = draft.release_manifest.take().unwrap();
     // The same release, another manifest text (as a re-fetch keeping fields).
     draft.release_manifest = Some(format!("{text}\n"));
     host.store().update_draft(&id, &draft).unwrap();
-    assert_eq!(host.commit(&env.id).unwrap().number, 2);
+    assert_eq!(host.commit(&env.id, None).await.unwrap().number, 2);
     let revision = host.store().revision(&id, 2).unwrap();
     assert!(revision.release_manifest().is_some());
 }
@@ -472,8 +491,8 @@ fn a_draft_with_gateway_sign_in_reads_as_the_identity_feature() {
     );
 }
 
-#[test]
-fn a_draft_that_does_not_plan_does_not_commit() {
+#[tokio::test]
+async fn a_draft_that_does_not_plan_does_not_commit() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -483,14 +502,16 @@ fn a_draft_that_does_not_plan_does_not_commit() {
         .remove(0);
     let mut selection = dev.selection.0.clone();
     selection["modules"] = serde_json::json!(["no-such-module"]);
-    set_selection(&host, &dev.id, Json(selection)).unwrap();
+    set_selection(&host, &dev.id, Json(selection))
+        .await
+        .unwrap();
     assert!(matches!(
-        host.commit(&dev.id),
-        Err(StateError::Invalid { .. })
+        host.commit(&dev.id, None).await,
+        Err(Error::Invalid { .. })
     ));
     assert!(matches!(
-        set_selection(&host, &dev.id, Json(serde_json::json!({ "modules": 7 }))),
-        Err(StateError::Invalid { .. })
+        set_selection(&host, &dev.id, Json(serde_json::json!({ "modules": 7 }))).await,
+        Err(Error::Invalid { .. })
     ));
 }
 
@@ -509,7 +530,7 @@ fn a_draft_edit_that_does_not_plan_is_not_written() {
             Ok(())
         })
         .unwrap_err();
-    assert!(matches!(err, StateError::Invalid { .. }), "{err:?}");
+    assert!(matches!(err, Error::Invalid { .. }), "{err:?}");
     let now = host
         .workspace_snapshot(&ws.id)
         .unwrap()
@@ -518,11 +539,14 @@ fn a_draft_edit_that_does_not_plan_is_not_written() {
     assert_eq!(now.draft_version, dev.draft_version);
 }
 
-#[test]
-fn deleting_an_environment() {
+#[tokio::test]
+async fn deleting_an_environment() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
-    let staging = host.create_environment(&ws.id, "staging", None).unwrap();
+    let staging = host
+        .create_environment(&ws.id, "staging", None)
+        .await
+        .unwrap();
     host.delete_environment(&staging.id).unwrap();
     let names: Vec<String> = host
         .workspace_snapshot(&ws.id)
@@ -542,7 +566,9 @@ async fn another_process_writing_is_seen() {
 
     // A second connection to the same file, as the CLI would be.
     let cli = host_at(dir.path());
-    cli.create_environment(&ws.id, "staging", None).unwrap();
+    cli.create_environment(&ws.id, "staging", None)
+        .await
+        .unwrap();
 
     tokio::time::timeout(Duration::from_secs(5), changes.next())
         .await
@@ -558,8 +584,8 @@ async fn another_process_writing_is_seen() {
     assert_eq!(names, ["dev", "staging"]);
 }
 
-#[test]
-fn a_workspace_round_trips_through_its_directory() {
+#[tokio::test]
+async fn a_workspace_round_trips_through_its_directory() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -567,7 +593,7 @@ fn a_workspace_round_trips_through_its_directory() {
         .unwrap()
         .environments
         .remove(0);
-    host.commit(&dev.id).unwrap();
+    host.commit(&dev.id, None).await.unwrap();
 
     let out = tempfile::tempdir().unwrap();
     let written = host.export_workspace(&ws.id, out.path()).unwrap();
@@ -577,14 +603,15 @@ fn a_workspace_round_trips_through_its_directory() {
     assert!(
         matches!(
             host.export_workspace(&ws.id, out.path()),
-            Err(StateError::Duplicate { .. })
+            Err(Error::Duplicate { .. })
         ),
         "an export never writes over a directory"
     );
 
     // The same name is taken in this store: import into another one.
     let (_other_dir, other) = temp_host();
-    let Imported::Workspace { workspace } = other.import(&written, None, None).unwrap() else {
+    let Imported::Workspace { workspace } = other.import(&written, None, None).await.unwrap()
+    else {
         panic!("a workspace directory imports as a workspace");
     };
     assert_eq!(
@@ -600,14 +627,14 @@ fn a_workspace_round_trips_through_its_directory() {
     assert_eq!(imported.selection, dev.selection);
 
     assert!(matches!(
-        host.import(&written, None, None),
-        Err(StateError::Duplicate { .. })
+        host.import(&written, None, None).await,
+        Err(Error::Duplicate { .. })
     ));
     assert_eq!(host.workspaces().unwrap().len(), 1, "nothing left behind");
 }
 
-#[test]
-fn an_exported_revision_imports_as_an_environment() {
+#[tokio::test]
+async fn an_exported_revision_imports_as_an_environment() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let dev = host
@@ -617,16 +644,18 @@ fn an_exported_revision_imports_as_an_environment() {
         .remove(0);
     assert!(matches!(
         host.export_revision(&dev.id, 1, Path::new("/")),
-        Err(StateError::NotFound { .. })
+        Err(Error::NotFound { .. })
     ));
-    host.commit(&dev.id).unwrap();
+    host.commit(&dev.id, None).await.unwrap();
 
     let out = tempfile::tempdir().unwrap();
     let written = host.export_revision(&dev.id, 1, out.path()).unwrap();
     assert_eq!(written, out.path().join("dev-r1"));
 
-    let Imported::Environment { environment, .. } =
-        host.import(&written, Some(&ws.id), Some("copy")).unwrap()
+    let Imported::Environment { environment, .. } = host
+        .import(&written, Some(&ws.id), Some("copy"))
+        .await
+        .unwrap()
     else {
         panic!("an environment directory imports as an environment");
     };
@@ -638,28 +667,28 @@ fn an_exported_revision_imports_as_an_environment() {
 
     // Named after the directory without a name.
     let Imported::Environment { environment, .. } =
-        host.import(&written, Some(&ws.id), None).unwrap()
+        host.import(&written, Some(&ws.id), None).await.unwrap()
     else {
         panic!("an environment");
     };
     assert_eq!(environment.name, "dev-r1");
     assert!(matches!(
-        host.import(&written, Some(&ws.id), None),
-        Err(StateError::Duplicate { .. })
+        host.import(&written, Some(&ws.id), None).await,
+        Err(Error::Duplicate { .. })
     ));
     assert!(matches!(
-        host.import(&written, None, None),
-        Err(StateError::Invalid { .. })
+        host.import(&written, None, None).await,
+        Err(Error::Invalid { .. })
     ));
 }
 
-#[test]
-fn a_directory_without_a_manifest_is_refused() {
+#[tokio::test]
+async fn a_directory_without_a_manifest_is_refused() {
     let (_dir, host) = temp_host();
     let empty = tempfile::tempdir().unwrap();
     assert!(matches!(
-        host.import(empty.path(), None, None),
-        Err(StateError::Invalid { .. })
+        host.import(empty.path(), None, None).await,
+        Err(Error::Invalid { .. })
     ));
     assert!(host.workspaces().unwrap().is_empty());
 }
@@ -691,56 +720,45 @@ pub(crate) fn shape(value: &Value) -> Value {
 /// The serde shapes of the editor's DTOs and errors, which a front end's TypeScript types
 /// (generated with specta, or hand-kept) rely on: `tests/fixtures/editor-contract.json`.
 /// `BLESS=1 cargo test -p olai-stack-host --lib editor_contract` regenerates it.
-#[test]
-fn the_editor_contract_keeps_its_shapes() {
+#[tokio::test]
+async fn the_editor_contract_keeps_its_shapes() {
     let (_dir, host) = temp_host();
     let ws = host.create_workspace("local", false, "dev").unwrap();
     let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
     let lake = host
         .create_environment(&ws.id, "lake", Some(selection.into()))
+        .await
         .unwrap();
-    let revision = host.commit_with(&lake.id, Some("first")).unwrap();
+    let revision = host.commit(&lake.id, Some("first")).await.unwrap();
     let export = tempfile::tempdir().unwrap();
     let exported = host.export_revision(&lake.id, 1, export.path()).unwrap();
-    let imported = host.import(&exported, Some(&ws.id), Some("copy")).unwrap();
+    let imported = host
+        .import(&exported, Some(&ws.id), Some("copy"))
+        .await
+        .unwrap();
     let errors: Vec<Value> = [
-        StateError::NotFound {
+        Error::NotFound {
             message: "m".into(),
         },
-        StateError::Duplicate {
+        Error::Duplicate {
             message: "m".into(),
         },
-        StateError::Invalid {
+        Error::Invalid {
             message: "m".into(),
         },
-        StateError::NoChanges { head: 1 },
-        StateError::Conflict {
+        Error::NoChanges { head: 1 },
+        Error::Conflict {
             message: "m".into(),
         },
-        StateError::Store {
+        Error::Store {
             message: "m".into(),
         },
-        StateError::Release {
+        Error::Release {
             message: "m".into(),
         },
     ]
     .iter()
     .map(|e| serde_json::to_value(e).unwrap())
-    .chain(
-        [
-            crate::planner::PlanError::Input {
-                message: "m".into(),
-            },
-            crate::planner::PlanError::Plan {
-                message: "m".into(),
-            },
-            crate::planner::PlanError::Release {
-                message: "m".into(),
-            },
-        ]
-        .iter()
-        .map(|e| serde_json::to_value(e).unwrap()),
-    )
     .collect();
     let doc = serde_json::json!({
         "$comment": "Generated by crates/stack-host/src/state/tests.rs (BLESS=1 to regenerate): the serde shapes of the editor's DTOs.",

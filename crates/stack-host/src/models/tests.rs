@@ -8,7 +8,8 @@ use olai_stack_topology::{PlanCtx, Selection, baseline_selection};
 use super::*;
 use crate::neon::ProjectDefaults;
 use crate::neon::gateway::GatewayProblem;
-use crate::run::{BindTo, StartOptions};
+use crate::neon::gateway::ModelsApi;
+use crate::run::StartOptions;
 use crate::testing::{self, FakeCli, MemoryProvider, MemorySecrets};
 
 struct Fixture {
@@ -38,16 +39,14 @@ fn fixture_with(modules: &[&str], cli: FakeCli) -> Fixture {
         .unwrap();
     store.commit_draft(&env.id).unwrap();
     let keychain = Arc::new(MemorySecrets::default());
-    let host = Host::with_system(
-        Arc::clone(&store),
-        Arc::new(FakeEngine::new()),
-        Arc::new(cli),
-    )
-    .without_port_probe()
-    .with_secrets(
-        keychain.clone(),
-        olai_stack_runtime::SecretProviders::new().with(MemoryProvider(keychain.clone())),
-    );
+    let host = Host::builder(Arc::clone(&store), Arc::new(FakeEngine::new()))
+        .system(Arc::new(cli))
+        .without_port_probe()
+        .secrets(
+            keychain.clone(),
+            olai_stack_runtime::SecretProviders::new().with(MemoryProvider(keychain.clone())),
+        )
+        .build();
     Fixture {
         _dir: dir,
         store,
@@ -131,7 +130,7 @@ fn a_profile_writes_two_literals_and_commits_mlflow_s_upstream() {
     assert!(before.wants_models);
 
     let applied = f.set(&profile(), false).unwrap();
-    assert_eq!(applied.committed, Some(2));
+    assert_eq!(applied.committed.as_ref().map(|r| r.number), Some(2));
     assert!(!applied.needs_commit);
     assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("databricks"));
     let head = f.store.revision(&f.env(), 2).unwrap();
@@ -227,7 +226,7 @@ fn the_neon_ai_gateway_is_the_knob_alone_and_commits() {
     let f = fixture(&["mlflow"]);
     f.set(&profile(), false).unwrap();
     let applied = f.set(&ModelsChoice::NeonAiGateway, true).unwrap();
-    assert_eq!(applied.committed, Some(3));
+    assert_eq!(applied.committed.as_ref().map(|r| r.number), Some(3));
     assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("neon"));
     let info = f.info();
     assert_eq!(info.choice, ModelsChoice::NeonAiGateway);
@@ -290,14 +289,14 @@ fn the_neon_ai_gateway_is_refused_without_a_branch_or_models() {
     let f = fixture(&["mlflow"]);
     let refused = f.set(&ModelsChoice::NeonAiGateway, false);
     assert!(
-        matches!(&refused, Err(Error::Invalid(message)) if message.contains("Neon branch")),
+        matches!(&refused, Err(Error::Invalid { message }) if message.contains("Neon branch")),
         "{refused:?}"
     );
     assert_eq!(f.head_knob(MLFLOW), None, "nothing written");
     let f = fixture(&[]);
     assert!(matches!(
         f.set(&ModelsChoice::NeonAiGateway, true),
-        Err(Error::Invalid(message)) if message.contains("takes models")
+        Err(Error::Invalid { message }) if message.contains("takes models")
     ));
 }
 
@@ -396,7 +395,9 @@ async fn the_neon_gateway_is_the_target_s_branch_and_its_listing_is_revoked() {
     let (f, fake) = with_neon(fixture(&["mlflow"]));
     let gateway = f
         .host
-        .models_neon_gateway(&f.dev, Some(&main_branch()), &CannedModels(200, ENABLED))
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .models_neon_gateway(&f.dev, Some(&main_branch()))
         .await
         .unwrap();
     assert_eq!(gateway.problem, None);
@@ -420,7 +421,9 @@ async fn a_branch_still_to_make_reads_as_the_project_s_default() {
     };
     let gateway = f
         .host
-        .models_neon_gateway(&f.dev, Some(&target), &CannedModels(200, CREDITS))
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, CREDITS)))
+        .models_neon_gateway(&f.dev, Some(&target))
         .await
         .unwrap();
     assert_eq!(gateway.branch_name, "main");
@@ -435,14 +438,18 @@ async fn the_neon_gateway_needs_a_branch_and_the_neon_cli() {
     let f = fixture(&["mlflow"]);
     let err = f
         .host
-        .models_neon_gateway(&f.dev, Some(&main_branch()), &CannedModels(200, ENABLED))
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .models_neon_gateway(&f.dev, Some(&main_branch()))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Neon CLI"), "{err}");
     let (f, _fake) = with_neon(f);
     let err = f
         .host
-        .models_neon_gateway(&f.dev, None, &CannedModels(200, ENABLED))
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .models_neon_gateway(&f.dev, None)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no Neon branch"), "{err}");
@@ -459,7 +466,7 @@ async fn an_instance_s_branch_comes_before_the_target() {
         .start(
             &f.dev,
             StartOptions {
-                bind: Some(BindTo::from(&target)),
+                bind: Some(target.clone()),
                 ..Default::default()
             },
         )
@@ -479,7 +486,9 @@ async fn an_instance_s_branch_comes_before_the_target() {
     };
     let gateway = f
         .host
-        .models_neon_gateway(&f.dev, Some(&other), &CannedModels(200, ENABLED))
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .models_neon_gateway(&f.dev, Some(&other))
         .await
         .unwrap();
     assert_eq!(gateway.branch_name, "main");
@@ -488,10 +497,11 @@ async fn an_instance_s_branch_comes_before_the_target() {
 #[tokio::test]
 async fn keys_are_available_when_something_sets_one() {
     let f = fixture(&["mlflow"]);
-    let models = CannedModels(200, ENABLED);
     let check = f
         .host
-        .check_models(&f.dev, &ModelsChoice::Keys, None, &models)
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .check_models(&f.dev, &ModelsChoice::Keys, None)
         .await
         .unwrap();
     // The process environment counts: only judge the keys it doesn't set.
@@ -511,7 +521,9 @@ async fn keys_are_available_when_something_sets_one() {
         .unwrap();
     let check = f
         .host
-        .check_models(&f.dev, &ModelsChoice::Keys, None, &models)
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .check_models(&f.dev, &ModelsChoice::Keys, None)
         .await
         .unwrap();
     let UpstreamCheck::Keys { set, missing } = &check else {
@@ -537,20 +549,23 @@ fn profiles_cli() -> FakeCli {
 #[tokio::test]
 async fn a_profile_is_available_when_the_cli_mints_its_token() {
     let f = fixture_with(&["mlflow"], profiles_cli());
-    let models = CannedModels(200, ENABLED);
     let check = |profile: &str| ModelsChoice::DatabricksProfile {
         profile: profile.into(),
         host: "https://dbc-1.cloud.databricks.com".into(),
     };
     let ok = f
         .host
-        .check_models(&f.dev, &check("work"), None, &models)
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .check_models(&f.dev, &check("work"), None)
         .await
         .unwrap();
     assert_eq!(ok.problem(), None, "{ok:?}");
     let stale = f
         .host
-        .check_models(&f.dev, &check("stale"), None, &models)
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .check_models(&f.dev, &check("stale"), None)
         .await
         .unwrap();
     assert!(
@@ -561,7 +576,9 @@ async fn a_profile_is_available_when_the_cli_mints_its_token() {
     );
     let gone = f
         .host
-        .check_models(&f.dev, &check("gone"), None, &models)
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, ENABLED)))
+        .check_models(&f.dev, &check("gone"), None)
         .await
         .unwrap();
     assert!(gone.problem().unwrap().contains("no profile `gone`"));
@@ -572,12 +589,9 @@ async fn the_neon_check_is_the_branch_s_gateway() {
     let (f, _fake) = with_neon(fixture(&["mlflow"]));
     let check = f
         .host
-        .check_models(
-            &f.dev,
-            &ModelsChoice::NeonAiGateway,
-            Some(&main_branch()),
-            &CannedModels(200, CREDITS),
-        )
+        .clone()
+        .with_models_api(Arc::new(CannedModels(200, CREDITS)))
+        .check_models(&f.dev, &ModelsChoice::NeonAiGateway, Some(&main_branch()))
         .await
         .unwrap();
     assert!(matches!(&check, UpstreamCheck::Neon(g) if g.branch_name == "main"));
@@ -598,7 +612,7 @@ async fn an_agent_connects_to_the_instance_s_mlflow_gateway() {
         .start(
             &f.dev,
             StartOptions {
-                bind: Some(BindTo::from(&target)),
+                bind: Some(target.clone()),
                 ..Default::default()
             },
         )

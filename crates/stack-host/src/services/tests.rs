@@ -35,13 +35,14 @@ fn fixture(modules: &[&str]) -> Fixture {
         .unwrap();
     store.commit_draft(&env.id).unwrap();
     let keychain = Arc::new(MemorySecrets::default());
-    let host = Host::new(Arc::clone(&store), Arc::new(FakeEngine::new()))
+    let host = Host::builder(Arc::clone(&store), Arc::new(FakeEngine::new()))
         .without_port_probe()
-        .with_start_timeout(START_TIMEOUT)
-        .with_secrets(
+        .start_timeout(START_TIMEOUT)
+        .secrets(
             keychain.clone(),
             SecretProviders::new().with(MemoryProvider(keychain)),
-        );
+        )
+        .build();
     Fixture {
         _dir: dir,
         store,
@@ -205,6 +206,24 @@ async fn service_uis_open_on_the_instance_s_own_host_name() {
     );
     // A service with no UI endpoint isn't listed.
     assert!(uis.iter().all(|u| u.key != "rustfs"), "{uis:?}");
+}
+
+#[tokio::test]
+async fn the_front_end_chooses_which_service_uis_are_listed() {
+    let f = fixture(&["mlflow", "jaeger", "omnigent"]);
+    let id = f.start().await;
+    let keep: crate::ServiceUiFilter = Arc::new(|key: &str| key != "jaeger");
+    let host = Host {
+        service_uis: Some(keep),
+        ..f.host.clone()
+    };
+    let keys: Vec<String> = host
+        .service_uis(&id)
+        .unwrap()
+        .into_iter()
+        .map(|u| u.key)
+        .collect();
+    assert_eq!(keys, ["mlflow", "omnigent"]);
 }
 
 #[test]

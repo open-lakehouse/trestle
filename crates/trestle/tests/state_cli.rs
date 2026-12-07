@@ -2024,7 +2024,7 @@ fn the_models_choice_sets_the_upstream_knob_and_commits_it_alone() {
 
     // Keys, chosen: the knob is all the draft changes, so it commits as r2.
     let keys = models(&["--upstream", "keys"]);
-    assert_eq!(keys["applied"]["committed"], 2, "{keys}");
+    assert_eq!(keys["applied"]["committed"]["number"], 2, "{keys}");
     assert_eq!(keys["models"]["applied"]["module"], "mlflow");
     assert_eq!(keys["models"]["applied"]["value"], "keys");
     assert_eq!(keys["models"]["chosen"], true);
@@ -2044,7 +2044,7 @@ fn the_models_choice_sets_the_upstream_knob_and_commits_it_alone() {
     );
     home.ok(&["ws", "set-neon", "demo", "--project", "proj"]);
     let neon = models(&["--upstream", "neon"]);
-    assert_eq!(neon["applied"]["committed"], 3, "{neon}");
+    assert_eq!(neon["applied"]["committed"]["number"], 3, "{neon}");
     assert_eq!(neon["models"]["choice"]["kind"], "neonAiGateway");
     let head: Value = home.json(&["env", "show", "demo/dev@head", "--json"], "environment");
     assert!(head.to_string().contains(r#""upstream":"neon""#), "{head}");

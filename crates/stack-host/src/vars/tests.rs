@@ -7,6 +7,22 @@ use super::*;
 use crate::state::tests::temp_host;
 use crate::testing::{MemoryProvider, MemorySecrets};
 
+/// One variable at a time, as `trestle var set` / `unset` with one key.
+trait OneVar {
+    fn set_var(&self, target: VarTarget, key: &str, input: VarInput) -> Result<VarTarget>;
+    fn unset_var(&self, target: &VarTarget, key: &str) -> Result<()>;
+}
+
+impl OneVar for Host {
+    fn set_var(&self, target: VarTarget, key: &str, input: VarInput) -> Result<VarTarget> {
+        self.set_vars(target, vec![(key.to_owned(), input)], SecretRoute::Auto)
+    }
+
+    fn unset_var(&self, target: &VarTarget, key: &str) -> Result<()> {
+        self.unset_vars(target, &[key.to_owned()]).map(drop)
+    }
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     host: Host,
@@ -125,8 +141,8 @@ fn each_scope_gets_the_cli_s_keychain_key_and_holds_only_a_reference() {
     assert!(!format!("{view:?}").contains("s3cret"));
 }
 
-#[test]
-fn a_literal_replacing_a_secret_drops_its_key_unless_a_revision_holds_it() {
+#[tokio::test]
+async fn a_literal_replacing_a_secret_drops_its_key_unless_a_revision_holds_it() {
     let f = fixture();
     let env = f.env.clone();
     let draft = VarTarget::Draft {
@@ -136,7 +152,7 @@ fn a_literal_replacing_a_secret_drops_its_key_unless_a_revision_holds_it() {
         .set_var(draft.clone(), "TOKEN", secret("one"))
         .unwrap();
     // Committed: revision 1 refers to it, so it stays.
-    f.host.commit(&env).unwrap();
+    f.host.commit(&env, None).await.unwrap();
     f.host
         .set_var(draft.clone(), "TOKEN", VarInput::Literal("plain".into()))
         .unwrap();
@@ -153,10 +169,10 @@ fn a_literal_replacing_a_secret_drops_its_key_unless_a_revision_holds_it() {
     assert!(f.host.vars(&env, None).unwrap().local.is_empty());
 }
 
-#[test]
-fn a_secret_an_instance_s_overrides_hold_is_kept() {
+#[tokio::test]
+async fn a_secret_an_instance_s_overrides_hold_is_kept() {
     let f = fixture();
-    f.host.commit(&f.env).unwrap();
+    f.host.commit(&f.env, None).await.unwrap();
     let instance = f
         .host
         .store()
@@ -202,7 +218,7 @@ fn a_key_another_variable_holds_is_refused() {
                     key: crate::run::secrets::secret_key(&id, "UC_SERVER_KEK"),
                 }),
             );
-            Ok::<_, StateError>(())
+            Ok::<_, Error>(())
         })
         .unwrap();
     let err = f
@@ -215,7 +231,7 @@ fn a_key_another_variable_holds_is_refused() {
             secret("other"),
         )
         .unwrap_err();
-    assert!(matches!(err, StateError::Invalid { .. }), "{err:?}");
+    assert!(matches!(err, Error::Invalid { .. }), "{err:?}");
     assert!(keys(&f.keychain).is_empty());
 }
 
@@ -256,7 +272,7 @@ fn only_a_keyring_writer_stores_a_keyring_and_in_place() {
                     key: key.clone(),
                 }),
             );
-            Ok::<_, StateError>(())
+            Ok::<_, Error>(())
         })
         .unwrap();
     let target = VarTarget::Environment {
@@ -380,13 +396,17 @@ fn names_and_empty_secrets_are_checked() {
             secret("x"),
         )
         .unwrap_err();
-    assert!(matches!(err, StateError::Store { .. }), "{err:?}");
+    assert!(matches!(err, Error::Secret { .. }), "{err:?}");
 }
 
-#[test]
-fn deleting_an_environment_forgets_its_secrets_but_keeps_keyrings() {
+#[tokio::test]
+async fn deleting_an_environment_forgets_its_secrets_but_keeps_keyrings() {
     let f = fixture();
-    let staging = f.host.create_environment(&f.ws, "staging", None).unwrap();
+    let staging = f
+        .host
+        .create_environment(&f.ws, "staging", None)
+        .await
+        .unwrap();
     let target = VarTarget::Environment {
         environment: staging.id.clone(),
     };
@@ -410,7 +430,7 @@ fn deleting_an_environment_forgets_its_secrets_but_keeps_keyrings() {
                         key: keyring_key.clone(),
                     }),
                 );
-                Ok::<_, StateError>(())
+                Ok::<_, Error>(())
             },
         )
         .unwrap();
@@ -440,7 +460,7 @@ async fn an_instance_s_effective_view_names_its_layers_and_masks_secrets() {
     f.host
         .set_var(env_target, "TOKEN", secret("s3cret"))
         .unwrap();
-    f.host.commit(&f.env).unwrap();
+    f.host.commit(&f.env, None).await.unwrap();
     let instance = f
         .host
         .store()

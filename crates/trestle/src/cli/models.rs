@@ -7,7 +7,6 @@
 
 use clap::{Args, ValueEnum};
 use olai_stack_host::models::{ModelsApplied, ModelsChoice, ModelsInfo, UpstreamCheck};
-use olai_stack_host::neon::gateway::HttpModels;
 use olai_stack_host::neon::{BranchChoice, NeonTarget};
 use serde::Serialize;
 
@@ -82,18 +81,18 @@ pub(super) fn run_models(args: ModelsArgs) -> Result<()> {
         None => None,
         Some(upstream) => {
             let choice = choice_of(&ctx, upstream, args.profile.as_deref())?;
-            let applied =
-                host.set_models(&env.id.0, &choice, target.as_ref())
-                    .map_err(|e| match (&choice, e) {
-                        (
-                            ModelsChoice::NeonAiGateway,
-                            olai_stack_host::models::Error::Invalid(m),
-                        ) if m.contains("Neon branch") => Error::other(m).with_hint(format!(
-                            "`trestle ws set-neon {} --project <id>`, or `--neon-branch <branch>`",
-                            ws.name
-                        )),
-                        (_, e) => e.into(),
-                    })?;
+            let applied = host
+                .set_models(&env.id.0, &choice, target.as_ref())
+                .map_err(|e| match (&choice, e) {
+                    (
+                        ModelsChoice::NeonAiGateway,
+                        olai_stack_host::Error::Invalid { message: m },
+                    ) if m.contains("Neon branch") => Error::other(m).with_hint(format!(
+                        "`trestle ws set-neon {} --project <id>`, or `--neon-branch <branch>`",
+                        ws.name
+                    )),
+                    (_, e) => e.into(),
+                })?;
             Some(applied)
         }
     };
@@ -103,12 +102,7 @@ pub(super) fn run_models(args: ModelsArgs) -> Result<()> {
     } else {
         let checked = ctx.block_on(async {
             Ok(host
-                .check_models(
-                    &env.id.0,
-                    &models.choice,
-                    target.as_ref(),
-                    &HttpModels::default(),
-                )
+                .check_models(&env.id.0, &models.choice, target.as_ref())
                 .await)
         })?;
         match checked {
@@ -138,11 +132,13 @@ fn neon_target(ctx: &Ctx, workspace_id: &str, branch: Option<&str>) -> Option<Ne
             },
         });
     }
-    let neon = ctx.host().neon()?;
-    neon.project(workspace_id).ok().map(|_| NeonTarget {
-        project: None,
-        branch: BranchChoice::New { ttl_hours: None },
-    })
+    ctx.host()
+        .neon_project(workspace_id)
+        .ok()
+        .map(|_| NeonTarget {
+            project: None,
+            branch: BranchChoice::New { ttl_hours: None },
+        })
 }
 
 /// The choice `--upstream` (and `--profile`) name. A profile's workspace comes from the
@@ -153,10 +149,12 @@ fn choice_of(ctx: &Ctx, upstream: Upstream, profile: Option<&str>) -> Result<Mod
         Upstream::Neon => ModelsChoice::NeonAiGateway,
         Upstream::Databricks => {
             let profile = profile.ok_or_else(|| Error::other("`--profile` is required"))?;
-            let profiles = ctx
-                .host()
-                .databricks_profiles()
-                .map_err(|e| Error::other(e.message))?;
+            let profiles = ctx.block_on(async {
+                ctx.host()
+                    .databricks_profiles()
+                    .await
+                    .map_err(|e| Error::other(e.to_string()))
+            })?;
             let Some(found) = profiles.iter().find(|p| p.name == profile) else {
                 let names: Vec<&str> = profiles.iter().map(|p| p.name.as_str()).collect();
                 return Err(
@@ -194,7 +192,10 @@ fn print(doc: &ModelsDoc) {
         return;
     }
     if let Some(applied) = &doc.applied {
-        match (applied.committed, applied.needs_commit) {
+        match (
+            applied.committed.as_ref().map(|r| r.number),
+            applied.needs_commit,
+        ) {
             (Some(n), _) => println!("  committed r{n}"),
             (None, true) => println!(
                 "  the draft has other changes: `trestle env commit {}` to apply it",

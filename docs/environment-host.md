@@ -99,6 +99,62 @@ Two rules keep the line in place:
   (stdio). `up`/`down`/`ps` move onto `Host`, so the CLI and the desktop run
   the same code.
 
+## Host API
+
+Front ends (the CLI, the desktop, later the host server and its MCP tools) call the
+operations below on one `Host`. This list is the contract step 4's server will expose; the
+server isn't built yet.
+
+**Building one.** `Host::builder(store, engine)` takes the state store and the engine. The
+`HostBuilder` takes the seams a front end fills in, and nothing else configures a host:
+
+| Seam | What the front end gives |
+|---|---|
+| `secrets(sink, providers)` | The one secret sink (the keychain): minted secrets, keyrings, secret variables and the Neon binding's credentials |
+| `neon(control, ProjectDefaults)` | The Neon CLI, and the project a workspace without one uses |
+| `releases(Releases)` | Where releases come from, with its `ReleaseDefaults` |
+| `start_check(StartCheck)` | The product's refusal of a revision it won't run (`Error::Invalid`) |
+| `service_uis(ServiceUiFilter)` | Which services get a UI of their own (a window) |
+| `home`, `system`, `models_api`, `start_timeout`, `without_port_probe`, `token_endpoints`, `kube_cli` | Where instances render, and the machine, gateway listing, wait and port probe, token endpoints and kube tools (fakes in tests) |
+
+There is no `ModuleKeys` seam: the host names modules and functions by their service keys
+(`ServiceKeys`) itself.
+
+**Errors.** Every operation returns `olai_stack_host::Result`. `Error` is tagged by `kind`,
+so a UI switches on it: `notFound`, `duplicate`, `invalid`, `noChanges`, `conflict`,
+`noRevision`, `needsBranch`, `needsKubeContext`, `missingSecrets`, `portsBusy`,
+`unavailable` and `notSignedIn` (with the `tool`: `docker`, `neon`, `databricks`),
+`noNeon`, `noProject`, `compose`, `toolchain`, `kubernetes`, `neon`, `databricks`,
+`secret`, `release`, `deploy`, `store` and `other`. The kinds say what the user can do
+(sign in, install a tool, reload a draft), not which module failed.
+
+**Async when it can block.** An operation that runs a tool (Docker, the Neon or Databricks
+CLI) or reaches the network (a release fetch) is `async`, and does its blocking work off
+the runtime's worker threads. One that only reads or writes the store is sync. Reads are
+nouns, writes are verb and noun, and ids are strings.
+
+**Types.** With the `specta` feature, every type below derives `specta::Type`.
+`specta::types()` registers them, and `crates/stack-host/bindings/host.ts` is their
+TypeScript, checked in and kept fresh by CI. A front end that generates bindings from its
+own commands (tauri-specta) gets the same types through them.
+
+| Area | Operations |
+|---|---|
+| Machine | `async doctor`, `async databricks_profiles` |
+| State | `workspaces`, `create_workspace`, `workspace_snapshot`, `async create_environment`, `rename_environment`, `delete_environment`, `async set_selection` (with the draft version it read), `draft_release`, `async set_release`, `set_release_manifest`, `revisions`, `revision`, `async commit`, `async import`, `export_workspace`, `export_revision`, `state_changes` (a stream) |
+| Planner | `catalog`, `async plan`, `async bundle` |
+| Vars | `vars`, `set_vars`, `unset_vars`, `store_keyring`, `forget_secrets`, `is_shared`, `async effective_view` |
+| Run | `async start` (`StartOptions`: revision, one at a time, a Neon target, a kube context), `async stop_environment`, `async stop_instance`, `async down` (`DownOptions`), `async reconcile`, `async changes` (a stream), `async logs` (a stream), `async health`, `async workspace_run`, `async instance_summaries`, `instance`, `workspace_of`, `async is_running`, `missing_secrets`, `neon_needs`, `environment_branch`, `async effective_env`, `async recreate_secret_server`, `async unbind`, `async prune_endpoints` (`token-endpoint`) |
+| Neon | `async neon_projects`, `neon_project`, `async neon_branches`, `async create_neon_branch`, `async delete_neon_branch`, `async reset_neon_branch`, `async release_neon_branch` |
+| Models | `models`, `set_models`, `async check_models`, `async models_neon_gateway`, `neon_seeded_models`, `connect_agent` |
+| Services | `service_roots`, `async function_roots`, `async directory`, `service_uis` |
+| Deploy | `async deploy`, `async check_secrets` (`DeployRequest`: a deploy repository and a branch) |
+
+`create_environment_from` and `modify_draft` take a `Draft` and a closure. They are the
+CLI's (`env create --from`, `env add-module` and kin), not part of the contract a server
+serves. `trestle deploy` and `secrets check` run in CI with no state store, so they call the
+deploy engine directly; a front end that holds a `Host` calls `deploy` and `check_secrets`.
+
 ## The distribution manifest
 
 Luminescent's `manifest.json` (schema 1) is trestle's distribution manifest,
@@ -296,6 +352,10 @@ a pin bump. Three things keep that cheap:
    (`TRESTLE_RELEASE_REPOSITORY` for the CLI); the default Neon Auth origin
    (`DEFAULT_WEB_ORIGIN`) is the last product default left, to move into `ReleaseDefaults`
    next.
+   With the six slices in, `Host` became one API ([Host API](#host-api)): one builder with
+   the front end's seams, one error type with kinds, async wherever an operation can block,
+   the Neon branch operations and the deploy engine on `Host` itself, and specta types for
+   every type an operation exchanges. The desktop calls it directly from its commands.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.
