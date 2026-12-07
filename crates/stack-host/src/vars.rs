@@ -667,9 +667,41 @@ impl Host {
         vars: Vec<(String, VarInput)>,
         route: SecretRoute,
     ) -> Result<VarTarget> {
+        self.write_vars(target, vars, route, false)
+    }
+
+    /// Store keyring `var`'s material (`TRESTLE_KEYRING_<MODULE>__<KEY>`, a serialized
+    /// keyring) as a secret of `target`, as [`set_vars`](Self::set_vars) stores a secret.
+    /// Only a keyring writer that checks its writes are add-only (`trestle key`) should call
+    /// it: it is the one way past [`set_vars`](Self::set_vars)' keyring refusal. The keychain
+    /// key may be the one a start minted the keyring under (its local vars share the
+    /// environment's keys), which it then writes in place.
+    pub fn store_keyring(&self, target: VarTarget, var: &str, material: &str) -> Result<VarTarget> {
+        if !is_keyring_var(var) {
+            return Err(StateError::Invalid {
+                message: format!("`{var}` isn't a keyring"),
+            });
+        }
+        self.write_vars(
+            target,
+            vec![(var.to_owned(), VarInput::Secret(material.to_owned()))],
+            SecretRoute::Auto,
+            true,
+        )
+    }
+
+    fn write_vars(
+        &self,
+        target: VarTarget,
+        vars: Vec<(String, VarInput)>,
+        route: SecretRoute,
+        keyrings: bool,
+    ) -> Result<VarTarget> {
         for (key, input) in &vars {
             check_key(key)?;
-            refuse_keyring(key)?;
+            if !keyrings {
+                refuse_keyring(key)?;
+            }
             if matches!(input, VarInput::Secret(s) if s.is_empty()) {
                 return Err(StateError::Invalid {
                     message: format!("no value for the secret {key}"),
@@ -711,7 +743,8 @@ impl Host {
                     // The same key held under another variable or scope (a minted key, say)
                     // would change under it.
                     let current = current(store, &scope, &key)?;
-                    if current.as_ref() != Some(&VarValue::Secret(reference.clone()))
+                    if !keyrings
+                        && current.as_ref() != Some(&VarValue::Secret(reference.clone()))
                         && in_use.contains(&reference)
                     {
                         return Err(StateError::Invalid {

@@ -241,6 +241,38 @@ fn a_keyring_is_refused_for_everyone() {
 }
 
 #[test]
+fn only_a_keyring_writer_stores_a_keyring_and_in_place() {
+    let f = fixture();
+    let id = EnvironmentId(f.env.clone());
+    // A start minted it into this machine's vars, under the environment's key.
+    let key = crate::run::secrets::secret_key(&id, "TRESTLE_KEYRING_UC__KEK");
+    f.host
+        .store()
+        .modify_vars(&VarScope::Local(id.clone()), |vars| {
+            vars.set(
+                "TRESTLE_KEYRING_UC__KEK",
+                VarValue::Secret(SecretRef {
+                    provider: KEYCHAIN.into(),
+                    key: key.clone(),
+                }),
+            );
+            Ok::<_, StateError>(())
+        })
+        .unwrap();
+    let target = VarTarget::Environment {
+        environment: f.env.clone(),
+    };
+    f.host
+        .store_keyring(target.clone(), "TRESTLE_KEYRING_UC__KEK", "{\"v\":2}")
+        .unwrap();
+    assert_eq!(
+        keys(&f.keychain).get(&key).map(String::as_str),
+        Some("{\"v\":2}")
+    );
+    assert!(f.host.store_keyring(target, "PLAIN", "x").is_err());
+}
+
+#[test]
 fn several_variables_are_set_in_one_write_or_none() {
     let f = fixture();
     let target = VarTarget::Environment {
