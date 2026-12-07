@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use olai_stack_runtime::neon::FakeNeon;
+use olai_stack_runtime::neon::{FakeNeon, NeonBinding};
 use olai_stack_runtime::{FakeCall, FakeEngine, Keyring, parse_log_line};
 use olai_stack_state::{
     DB_FILE, Draft, EnvironmentId, SecretRef, VarScope, VarValue, read_env_dir,
@@ -52,10 +52,25 @@ fn fixture() -> Fixture {
     }
 }
 
+/// Instances' ids.
+pub(crate) fn ids_of(instances: Vec<Instance>) -> Vec<String> {
+    instances.into_iter().map(|i| i.id.0).collect()
+}
+
+/// The branch environment `env`'s instances are bound to.
+fn bound_branch(store: &Store, env: &str) -> Option<NeonBinding> {
+    store
+        .instances_of(&EnvironmentId(env.to_owned()))
+        .unwrap()
+        .iter()
+        .find_map(neon::binding_of)
+}
+
 fn host_on(store: &Arc<Store>, engine: &FakeEngine) -> Host {
-    Host::new(Arc::clone(store), Arc::new(engine.clone()))
+    Host::builder(Arc::clone(store), Arc::new(engine.clone()))
         .without_port_probe()
-        .with_start_timeout(START_TIMEOUT)
+        .start_timeout(START_TIMEOUT)
+        .build()
 }
 
 fn draft_of(selection: Selection) -> Draft {
@@ -101,7 +116,7 @@ impl Fixture {
         self.store
             .modify_vars(&VarScope::Environment(self.env()), |vars| {
                 vars.set(name, VarValue::Literal(value.into()));
-                Ok::<_, RunError>(())
+                Ok::<_, Error>(())
             })
             .unwrap();
     }
@@ -123,7 +138,7 @@ impl Fixture {
                         key,
                     }),
                 );
-                Ok::<_, RunError>(())
+                Ok::<_, Error>(())
             })
             .unwrap();
     }
@@ -203,7 +218,7 @@ async fn start_needs_a_revision() {
     let f = fixture();
     assert_eq!(
         f.start().await,
-        Err(RunError::NoRevision { env: "dev".into() })
+        Err(Error::NoRevision { env: "dev".into() })
     );
     assert!(f.engine.calls().is_empty());
 }
@@ -241,7 +256,7 @@ async fn start_runs_the_head_revision_and_reports_its_containers() {
     let again = f.start().await.unwrap().status;
     assert_eq!(again.id, status.id);
 
-    let run = f.host.workspace(&f.workspace).await.unwrap();
+    let run = f.host.workspace_run(&f.workspace).await.unwrap();
     assert_eq!(run.engine_problem, None);
     assert_eq!(run.environments[0].head, Some(1));
     assert_eq!(run.environments[0].instances, vec![again]);
@@ -303,8 +318,8 @@ async fn stop_takes_it_down_and_keeps_the_slot() {
     let f = fixture();
     f.commit();
     let started = f.start().await.unwrap().status;
-    f.host.stop(&f.dev).await.unwrap();
-    let run = f.host.workspace(&f.workspace).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
+    let run = f.host.workspace_run(&f.workspace).await.unwrap();
     let instance = &run.environments[0].instances[0];
     assert_eq!(instance.id, started.id);
     assert_eq!(instance.desired, "stopped");
@@ -317,11 +332,11 @@ async fn a_failed_up_stays_wanted_running_until_stopped() {
     let f = fixture();
     f.commit();
     f.engine.fail_up("local_dev_r1");
-    assert!(matches!(f.start().await, Err(RunError::Compose { .. })));
-    let run = f.host.workspace(&f.workspace).await.unwrap();
+    assert!(matches!(f.start().await, Err(Error::Compose { .. })));
+    let run = f.host.workspace_run(&f.workspace).await.unwrap();
     assert_eq!(run.environments[0].instances[0].desired, "running");
-    f.host.stop(&f.dev).await.unwrap();
-    let run = f.host.workspace(&f.workspace).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
+    let run = f.host.workspace_run(&f.workspace).await.unwrap();
     assert_eq!(run.environments[0].instances[0].desired, "stopped");
 }
 
@@ -331,10 +346,10 @@ async fn without_docker_the_status_says_so() {
     f.commit();
     f.start().await.unwrap();
     f.engine.set_unavailable(true);
-    let run = f.host.workspace(&f.workspace).await.unwrap();
+    let run = f.host.workspace_run(&f.workspace).await.unwrap();
     assert!(run.engine_problem.is_some());
     assert_eq!(run.environments[0].instances[0].desired, "running");
-    assert!(matches!(f.start().await, Err(RunError::Unavailable { .. })));
+    assert!(matches!(f.start().await, Err(Error::Unavailable { .. })));
 }
 
 #[tokio::test]
@@ -385,7 +400,7 @@ async fn one_at_a_time_stops_the_workspace_s_other_instances_first() {
         f.engine.projects().into_iter().collect::<Vec<_>>(),
         ["local_dev_r2"]
     );
-    let run = f.host.workspace(&f.workspace).await.unwrap();
+    let run = f.host.workspace_run(&f.workspace).await.unwrap();
     let desired = |id: &str| {
         run.environments
             .iter()
@@ -424,7 +439,7 @@ async fn a_start_check_refuses_before_anything_stops_or_starts() {
         .unwrap_err();
     assert_eq!(
         err,
-        RunError::Other {
+        Error::Invalid {
             message: "not this one".into()
         }
     );
@@ -469,17 +484,43 @@ async fn down_stops_or_removes_and_drops_an_idle_mesh() {
         .status;
 
     let ids = vec![started.id.clone()];
-    let report = host.down(&ids, false, false).await.unwrap();
+    let report = host
+        .down(
+            &ids,
+            DownOptions {
+                volumes: false,
+                remove: false,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(report.stopped, ["mesh_dev_r1"]);
     assert!(report.removed.is_empty());
     assert_eq!(report.networks, ["trestle-mesh-mesh"]);
     // Stopped already: nothing to stop again.
     assert_eq!(
-        host.down(&ids, false, false).await.unwrap(),
+        host.down(
+            &ids,
+            DownOptions {
+                volumes: false,
+                remove: false
+            }
+        )
+        .await
+        .unwrap(),
         DownReport::default()
     );
 
-    let report = host.down(&ids, true, true).await.unwrap();
+    let report = host
+        .down(
+            &ids,
+            DownOptions {
+                volumes: true,
+                remove: true,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(report.removed, ["mesh_dev_r1"]);
     assert!(store.instances_of(&env.id).unwrap().is_empty());
 }
@@ -493,25 +534,31 @@ async fn summaries_ask_the_engine_once() {
         .script("local_dev_r1", [("postgres", Health::Healthy)]);
     f.start().await.unwrap();
     f.host.start(&prod, StartOptions::default()).await.unwrap();
-    f.host.stop(&prod).await.unwrap();
+    f.host.stop_environment(&prod).await.unwrap();
     let rows = f
         .host
-        .summaries(f.store.instances().unwrap())
+        .instance_summaries(&ids_of(f.store.instances().unwrap()))
         .await
         .unwrap();
-    let shown: Vec<(&str, Desired, BTreeMap<String, u32>)> = rows
+    let shown: Vec<(&str, &str, BTreeMap<String, u32>)> = rows
         .iter()
-        .map(|r| (r.environment.as_str(), r.desired, r.containers.clone()))
+        .map(|r| {
+            (
+                r.environment.as_str(),
+                r.desired.as_str(),
+                r.containers.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         shown,
         [
             (
                 "dev",
-                Desired::Running,
+                "running",
                 BTreeMap::from([("running".to_owned(), 1)])
             ),
-            ("prod", Desired::Stopped, BTreeMap::new()),
+            ("prod", "stopped", BTreeMap::new()),
         ]
     );
 }
@@ -583,7 +630,7 @@ async fn reconcile_adopts_what_runs_and_stops_what_is_gone() {
     assert_eq!(report.orphans, ["local_old_r9"]);
     assert!(!report.is_quiet());
     assert!(relaunched.is_running(&dev.id).await.unwrap());
-    let run = relaunched.workspace(&f.workspace).await.unwrap();
+    let run = relaunched.workspace_run(&f.workspace).await.unwrap();
     let prod_run = run.environments.iter().find(|e| e.name == "prod").unwrap();
     assert_eq!(prod_run.instances[0].desired, "stopped");
 }
@@ -639,11 +686,17 @@ fn the_runner_s_futures_are_send() {
     fn send<T: Send>(_: T) {}
     let f = fixture();
     send(f.host.start(&f.dev, StartOptions::default()));
-    send(f.host.stop(&f.dev));
-    send(f.host.down(&[], false, false));
+    send(f.host.stop_environment(&f.dev));
+    send(f.host.down(
+        &[],
+        DownOptions {
+            volumes: false,
+            remove: false,
+        },
+    ));
     send(f.host.changes());
     send(f.host.reconcile());
-    send(f.host.workspace(&f.workspace));
+    send(f.host.workspace_run(&f.workspace));
     send(f.host.function_roots("i"));
 }
 
@@ -680,7 +733,7 @@ async fn mlflow_gets_a_minted_passphrase_kept_across_restarts() {
         f.store.local_vars(&f.env()).unwrap().get(secrets::MLFLOW_PASSPHRASE_VAR),
         Some(VarValue::Secret(r)) if r.provider == "keychain"
     ));
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     let again = f.start().await.unwrap();
     assert!(again.notes.is_empty(), "{:?}", again.notes);
     assert_eq!(
@@ -697,12 +750,12 @@ async fn an_mlflow_that_ran_under_the_legacy_passphrase_keeps_it_until_rotated()
     let f = fixture();
     f.commit_with(|s| add_module(s, "mlflow"));
     f.start().await.unwrap();
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     let unset = || {
         f.store
             .modify_vars(&VarScope::Local(f.env()), |vars| {
                 vars.remove(secrets::MLFLOW_PASSPHRASE_VAR);
-                Ok::<_, RunError>(())
+                Ok::<_, Error>(())
             })
             .unwrap();
         f.keychain.values.lock().unwrap().clear();
@@ -732,7 +785,7 @@ async fn an_mlflow_that_ran_under_the_legacy_passphrase_keeps_it_until_rotated()
     };
     assert_eq!(passphrase(&f), secrets::LEGACY_MLFLOW_PASSPHRASE);
     // Rotated: the start rendered the tree again, without it.
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     unset();
     f.start().await.unwrap();
     assert_ne!(passphrase(&f), secrets::LEGACY_MLFLOW_PASSPHRASE);
@@ -798,7 +851,7 @@ async fn a_local_unity_catalog_rs_gets_a_keyring_from_the_keychain() {
         );
     }
     // A restart keeps the keyring.
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     f.start().await.unwrap();
     assert_eq!(
         Keyring::from_json(&last_up(&f.engine).1[&var]).unwrap(),
@@ -834,11 +887,11 @@ async fn the_key_an_environment_sealed_under_is_imported_once() {
         );
         assert_eq!(f.keychain_len(), 2);
         // Once imported, the keyring is what a start uses, whatever the old key becomes.
-        f.host.stop(&f.dev).await.unwrap();
+        f.host.stop_environment(&f.dev).await.unwrap();
         f.store
             .modify_vars(&scope, |vars| {
                 vars.remove(UC_KEK_VAR);
-                Ok::<_, RunError>(())
+                Ok::<_, Error>(())
             })
             .unwrap();
         f.start().await.unwrap();
@@ -857,11 +910,11 @@ async fn a_lost_key_is_not_replaced_by_a_new_keyring() {
     f.commit_with(|s| run_unity_catalog(s, "unity-catalog-rs"));
     let var = f.keyring_var();
     f.start().await.unwrap();
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     f.store
         .modify_vars(&VarScope::Environment(f.env()), |vars| {
             vars.remove(&var);
-            Ok::<_, RunError>(())
+            Ok::<_, Error>(())
         })
         .unwrap();
     f.keychain.values.lock().unwrap().clear();
@@ -891,7 +944,7 @@ async fn switching_to_unity_catalog_rs_makes_a_keyring() {
     let f = fixture();
     f.commit();
     f.start().await.unwrap();
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     f.commit_with(|s| run_unity_catalog(s, "unity-catalog-rs"));
     let var = f.keyring_var();
     f.start().await.unwrap();
@@ -982,7 +1035,7 @@ async fn the_secrets_a_start_would_miss_are_listed_before_it() {
     );
     let err = f.start().await.unwrap_err();
     assert!(
-        matches!(&err, RunError::MissingSecrets { names } if names.iter().any(|n| n == "DATABRICKS_HOST")),
+        matches!(&err, Error::MissingSecrets { names } if names.iter().any(|n| n == "DATABRICKS_HOST")),
         "{err:?}"
     );
     assert_eq!(ups(&f.engine), 0);
@@ -997,7 +1050,7 @@ async fn the_secrets_a_start_would_miss_are_listed_before_it() {
     f.store
         .modify_vars(&VarScope::Local(f.env()), |vars| {
             vars.set(&optional, VarValue::Literal("k".into()));
-            Ok::<_, RunError>(())
+            Ok::<_, Error>(())
         })
         .unwrap();
     let needs = f.host.missing_secrets(&f.dev).unwrap();
@@ -1065,7 +1118,7 @@ mod token_endpoints {
         };
         assert!(bound(&f));
         // Stopped, the URL stops answering and the binding goes.
-        f.host.stop(&f.dev).await.unwrap();
+        f.host.stop_environment(&f.dev).await.unwrap();
         assert!(!endpoints.serves(&started.id));
         assert!(!bound(&f));
     }
@@ -1127,7 +1180,7 @@ async fn a_revision_on_neon_refuses_to_start_unbound() {
     assert_eq!(needs.functions, ["headwaters", "olai-pdp", "unity-catalog"]);
     assert!(matches!(
         f.start().await,
-        Err(RunError::NeedsBranch { env, needs }) if env == "dev" && needs.contains("unity-catalog")
+        Err(Error::NeedsBranch { env, needs }) if env == "dev" && needs.contains("unity-catalog")
     ));
     assert_eq!(ups(&f.engine), 0);
 }
@@ -1150,7 +1203,7 @@ async fn start_on_a_branch_binds_it_and_its_functions() {
         .start(
             &f.dev,
             StartOptions {
-                bind: Some((&target).into()),
+                bind: Some(target.clone()),
                 ..Default::default()
             },
         )
@@ -1180,20 +1233,17 @@ async fn start_on_a_branch_binds_it_and_its_functions() {
     let roots = f.host.function_roots(&status.id).await.unwrap();
     let keys: Vec<&str> = roots.iter().map(|r| r.key.as_str()).collect();
     assert_eq!(keys, ["headwaters", "olai-pdp", "unity-catalog"]);
-    assert_eq!(
-        f.host.branch_binding(&f.dev).unwrap().unwrap().branch_name,
-        "main"
-    );
+    assert_eq!(bound_branch(&f.store, &f.dev).unwrap().branch_name, "main");
 
     // It stays bound: the next start needs no branch.
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     let again = f.start().await.unwrap().status;
     assert_eq!(again.id, status.id);
     assert_eq!(again.branch.map(|b| b.name).as_deref(), Some("main"));
     // Unbinding a stopped instance drops it.
-    f.host.stop(&f.dev).await.unwrap();
+    f.host.stop_environment(&f.dev).await.unwrap();
     f.host.unbind(&status.id).await.unwrap();
-    assert!(matches!(f.start().await, Err(RunError::NeedsBranch { .. })));
+    assert!(matches!(f.start().await, Err(Error::NeedsBranch { .. })));
 }
 
 #[tokio::test]
@@ -1204,9 +1254,9 @@ async fn start_on_a_new_branch_makes_one_trestle_owns_for_as_long_as_asked() {
         .start(
             &f.dev,
             StartOptions {
-                bind: Some(BindTo {
+                bind: Some(NeonTarget {
                     project: None,
-                    branch: Branch::New(Duration::from_secs(30 * 60)),
+                    branch: BranchChoice::New { ttl_hours: Some(2) },
                 }),
                 ..Default::default()
             },
@@ -1235,7 +1285,7 @@ async fn a_branch_is_released_only_once_nothing_runs_on_it() {
         .start(
             &f.dev,
             StartOptions {
-                bind: Some((&target).into()),
+                bind: Some(target.clone()),
                 ..Default::default()
             },
         )
@@ -1245,13 +1295,16 @@ async fn a_branch_is_released_only_once_nothing_runs_on_it() {
     let branch = started.branch.unwrap().id;
     let err = f
         .host
-        .release_branch(&f.workspace, &branch)
+        .release_neon_branch(&f.workspace, &branch)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("stop it first"), "{err}");
-    f.host.stop(&f.dev).await.unwrap();
-    f.host.release_branch(&f.workspace, &branch).await.unwrap();
-    assert!(f.host.branch_binding(&f.dev).unwrap().is_none());
+    f.host.stop_environment(&f.dev).await.unwrap();
+    f.host
+        .release_neon_branch(&f.workspace, &branch)
+        .await
+        .unwrap();
+    assert!(bound_branch(&f.store, &f.dev).is_none());
 }
 
 #[tokio::test]
@@ -1263,7 +1316,7 @@ async fn removing_an_instance_revokes_its_branch_credentials() {
         .start(
             &f.dev,
             StartOptions {
-                bind: Some((&target).into()),
+                bind: Some(target.clone()),
                 ..Default::default()
             },
         )
@@ -1280,7 +1333,17 @@ async fn removing_an_instance_revokes_its_branch_credentials() {
             .count()
     };
     assert_eq!(neon_secrets(&f), 1, "the storage credential's secret");
-    let report = f.host.down(&[started.id], false, true).await.unwrap();
+    let report = f
+        .host
+        .down(
+            &[started.id],
+            DownOptions {
+                volumes: false,
+                remove: true,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(report.removed, ["local_dev_r1"]);
     assert_eq!(neon_secrets(&f), 0);
     assert!(

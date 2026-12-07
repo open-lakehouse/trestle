@@ -13,7 +13,9 @@ use olai_stack_topology::{DeployConfig, DistributionManifest};
 use super::Log;
 
 /// A secret a function on the branch lacks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct Missing {
     /// The function (slug).
     pub function: String,

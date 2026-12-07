@@ -125,7 +125,7 @@ async fn only_owned_branches_are_reset_or_deleted() {
         .unwrap();
     assert!(matches!(
         neon.delete_branch(&ws, "main").await,
-        Err(Error::Neon(NeonError::NotOwned(b))) if b == "main"
+        Err(Error::Neon { message }) if message.contains("main")
     ));
     neon.reset_branch(&ws, "scratch").await.unwrap();
     let deleted = neon.delete_branch(&ws, "scratch").await.unwrap();
@@ -175,7 +175,7 @@ async fn a_branch_is_made_now_from_the_parent_owned_and_expiring() {
     for name in ["demo", "  "] {
         assert!(matches!(
             neon.create_branch(&ws, None, name, None).await,
-            Err(Error::Invalid(_))
+            Err(Error::Invalid { .. })
         ));
     }
 }
@@ -236,7 +236,9 @@ fn projects_come_from_every_organization() {
 #[test]
 fn without_the_neon_cli_projects_are_an_error() {
     let system = crate::testing::FakeCli::new();
-    assert!(matches!(list_projects(&system), Err(Error::Cli(m)) if m.contains("isn't installed")));
+    assert!(
+        matches!(list_projects(&system), Err(Error::Unavailable { message, .. }) if message.contains("isn't installed"))
+    );
 }
 
 #[test]
@@ -680,7 +682,7 @@ async fn a_secret_that_can_t_be_stored_leaves_no_credential_behind() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(err, Error::Secret(_)), "{err}");
+    assert!(matches!(err, Error::Secret { .. }), "{err}");
     assert!(b.fake.credentials("main").is_empty());
     assert_eq!(binding_of(&b.store.instance(&b.instance.id).unwrap()), None);
 }

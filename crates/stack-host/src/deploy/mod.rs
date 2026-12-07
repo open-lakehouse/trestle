@@ -53,6 +53,9 @@ use olai_stack_runtime::SecretValue;
 use olai_stack_runtime::neon::{self, Connection, DeployOptions, NeonControl, NeonError};
 use olai_stack_topology::distribution::{Callers, StepEnv, StepPhase};
 use olai_stack_topology::{DeployConfig, DistributionManifest};
+use serde::{Deserialize, Serialize};
+
+use crate::Host;
 
 pub use auth_setup::auth_setup;
 pub use release::{DirRelease, Fetched, GithubRelease, Got, ReleaseSource, fetch, release_source};
@@ -140,7 +143,13 @@ pub struct Options<'a> {
 }
 
 /// What [`deploy`] did, in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Event {
     /// The release is fetched and `release.ts` written.
     Fetched,
@@ -152,10 +161,14 @@ pub enum Event {
     /// Neon Auth was enabled on the branch.
     EnabledAuth,
     /// A database a deployed function keeps its state in was created.
-    CreatedDatabase(String),
+    CreatedDatabase {
+        /// The database.
+        name: String,
+    },
     /// A step ran.
     Ran {
-        /// Its phase.
+        /// Its phase: `migrate` or `post-apply`.
+        #[cfg_attr(feature = "specta", specta(type = String))]
         phase: StepPhase,
         /// Its `argv`.
         argv: Vec<String>,
@@ -174,12 +187,20 @@ pub enum Event {
     /// Neon Auth was reconciled, with this many changes.
     AuthSetup {
         /// The changes made.
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         changes: usize,
     },
     /// The required secrets the branch lacks.
-    SecretsMissing(usize),
+    SecretsMissing {
+        /// How many.
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        count: usize,
+    },
     /// A function answered its health check.
-    Healthy(String),
+    Healthy {
+        /// The function (slug).
+        function: String,
+    },
 }
 
 /// The Neon project: `explicit` (`--project-id`), the config's `neon.project_id`, or
@@ -366,7 +387,9 @@ pub async fn deploy(
                 .create_database(project, &branch.name, database)
                 .await?;
             have.push(database.clone());
-            events.push(Event::CreatedDatabase(database.clone()));
+            events.push(Event::CreatedDatabase {
+                name: database.clone(),
+            });
         }
     }
 
@@ -443,7 +466,7 @@ pub async fn deploy(
             log,
         );
     }
-    events.push(Event::SecretsMissing(required));
+    events.push(Event::SecretsMissing { count: required });
 
     let on_branch = deps.neon.functions(project, &branch.name).await?;
     for slug in &deployed {
@@ -467,7 +490,9 @@ pub async fn deploy(
                 }
             })?;
         log(&format!("  {slug}: healthy ({})", function.invocation_url));
-        events.push(Event::Healthy((*slug).to_owned()));
+        events.push(Event::Healthy {
+            function: (*slug).to_owned(),
+        });
     }
     log(&format!(
         "→ deployed v{} to {}",
@@ -569,4 +594,121 @@ async fn neon_deploy(
         (deps.log)(&format!("  {line}"));
     }
     Ok(())
+}
+
+/// What [`Host::deploy`] and [`Host::check_secrets`] deploy, and where: a deploy repository
+/// and a branch, as `trestle deploy` and `trestle secrets check` take them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeployRequest {
+    /// The deploy repository: its `deploy.toml` and `neon.ts`.
+    pub root: PathBuf,
+    /// The branch, created when missing. `@default` is the project's default branch.
+    pub branch: String,
+    /// The Neon project, over `deploy.toml`'s `neon.project_id` and `NEON_PROJECT_ID`.
+    pub project: Option<String>,
+    /// The release version, over `deploy.toml`'s pin.
+    pub release: Option<String>,
+    /// Read the release's assets from this directory, not from GitHub.
+    pub assets: Option<PathBuf>,
+    /// The parent a missing branch is created from, over its rule's.
+    pub parent: Option<String>,
+    /// `--allow-protected`, for the project's default branch (see [`Options`]).
+    pub allow_protected: bool,
+}
+
+/// The secrets a branch lacks ([`Host::check_secrets`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SecretsReport {
+    /// The branch, resolved (`@default` named).
+    pub branch: String,
+    /// What it lacks, in deploy order.
+    pub missing: Vec<secrets::Missing>,
+}
+
+impl DeployRequest {
+    fn config(&self) -> anyhow::Result<DeployConfig> {
+        let path = self
+            .root
+            .join(olai_stack_topology::deploy_config::DEPLOY_CONFIG_FILE);
+        let config = DeployConfig::load(&self.root)
+            .with_context(|| format!("reading {}", path.display()))?
+            .with_context(|| path.display().to_string())?;
+        Ok(config.with_release(self.release.as_deref())?)
+    }
+}
+
+fn deploy_error(e: anyhow::Error) -> crate::Error {
+    crate::Error::Deploy {
+        message: format!("{e:#}"),
+    }
+}
+
+/// The deploy engine on the host's Neon binding (see the [module docs](self)).
+impl Host {
+    /// Deploy the release `request`'s deploy repository pins to its branch, as `trestle
+    /// deploy` does, through the host's Neon CLI, reporting progress to `log`. Each step is
+    /// idempotent: run it again after a failure.
+    pub async fn deploy(&self, request: &DeployRequest, log: Log<'_>) -> crate::Result<Vec<Event>> {
+        let neon = self.neon_binding()?.control();
+        let run = async {
+            let config = request.config()?;
+            let project = project_id(&config, request.project.as_deref())?;
+            let release = release_source(&config, request.assets.as_deref())?;
+            let prober = HttpProber::new()?;
+            let deps = Deps {
+                neon: neon.as_ref(),
+                release: release.as_ref(),
+                steps: &ExecRunner,
+                prober: &prober,
+                log,
+            };
+            let options = Options {
+                parent: request.parent.as_deref(),
+                allow_protected: request.allow_protected,
+            };
+            deploy(
+                &deps,
+                &request.root,
+                &project,
+                &request.branch,
+                &config,
+                &options,
+            )
+            .await
+        };
+        run.await.map_err(deploy_error)
+    }
+
+    /// The secrets the functions `request` deploys lack on its branch, as `trestle secrets
+    /// check` lists them, reporting each (with the command that sets it) to `log`.
+    pub async fn check_secrets(
+        &self,
+        request: &DeployRequest,
+        log: Log<'_>,
+    ) -> crate::Result<SecretsReport> {
+        let neon = self.neon_binding()?.control();
+        let run = async {
+            let config = request.config()?;
+            let project = project_id(&config, request.project.as_deref())?;
+            let release = release_source(&config, request.assets.as_deref())?;
+            let branch = branch::resolve(neon.as_ref(), &project, &request.branch).await?;
+            let (fetched, _) = fetch(&request.root, &config, release.as_ref()).await?;
+            let missing =
+                secrets::check(neon.as_ref(), &project, &branch, &config, &fetched.manifest)
+                    .await?;
+            secrets::report(
+                &missing,
+                &project,
+                &branch,
+                |slug| fetched.source(slug),
+                log,
+            );
+            anyhow::Ok(SecretsReport { branch, missing })
+        };
+        run.await.map_err(deploy_error)
+    }
 }

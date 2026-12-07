@@ -18,9 +18,7 @@
 //! doesn't have the knob yet, choosing commits the draft, if the draft is the head apart from
 //! that knob. A draft with other changes is left for the user to commit.
 //!
-//! The store-only part ([`info`], [`set`], [`neon_seeded_models`]) takes a [`Store`], for a
-//! front end that holds one without a [`Host`]. The `Host` methods add what needs the rest of
-//! the host: the branch an instance is bound to, the branch's gateway
+//! The `Host` operations read and write the store, and add what needs the rest of the host: the branch an instance is bound to, the branch's gateway
 //! ([`Host::models_neon_gateway`]), the availability of each upstream ([`Host::check_models`]),
 //! and how an agent reaches a running instance's gateway ([`Host::connect_agent`]).
 
@@ -30,12 +28,12 @@ use olai_stack_state::{Draft, EnvironmentId, InstanceId, Store, VarScope, VarSet
 use olai_stack_topology::manifest::EnvManifest;
 use olai_stack_topology::{Catalog, ModuleId, baseline_catalog};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::Host;
 use crate::databricks::{self, HOST_VAR, PROFILE_VAR};
-use crate::neon::gateway::{ModelsApi, NeonGateway, ProjectInfo};
+use crate::neon::gateway::{NeonGateway, ProjectInfo};
 use crate::neon::{self, BranchChoice, NeonTarget};
-use crate::run::RunError;
 
 #[cfg(test)]
 mod tests;
@@ -60,18 +58,7 @@ const CLIENT_HOST_ENV: &str = "client/host.env";
 /// The variable in it naming MLflow's AI Gateway.
 const MLFLOW_AI_GATEWAY_URL_VAR: &str = "MLFLOW_AI_GATEWAY_URL";
 
-/// Why a Models call failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The state store failed (the environment isn't there, say).
-    #[error(transparent)]
-    State(#[from] olai_stack_state::Error),
-    /// A choice the environment can't take, or a draft that doesn't plan.
-    #[error("{0}")]
-    Invalid(String),
-}
-
-type Result<T, E = Error> = std::result::Result<T, E>;
+use crate::error::{Error, Result};
 
 /// An environment's Models choice.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,7 +124,7 @@ pub struct ModelsInfo {
     pub applied: Option<UpstreamKnob>,
 }
 
-/// What [`set`] did.
+/// What [`Host::set_models`] did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -266,7 +253,7 @@ fn draft_catalog(modules: &BTreeMap<String, String>) -> Result<Catalog> {
     let mut catalog = baseline_catalog();
     for (path, text) in modules {
         let custom = Catalog::from_manifests([text.as_str()])
-            .map_err(|e| Error::Invalid(format!("module manifest `{path}`: {e}")))?;
+            .map_err(|e| Error::invalid(format!("module manifest `{path}`: {e}")))?;
         catalog = catalog.merge(custom);
     }
     Ok(catalog)
@@ -278,7 +265,7 @@ fn validate(draft: &Draft) -> Result<()> {
     draft_catalog(&draft.modules)?
         .plan(&draft.manifest.selection, &ctx)
         .map(drop)
-        .map_err(|e| Error::Invalid(e.to_string()))
+        .map_err(|e| Error::invalid(e.to_string()))
 }
 
 /// The environment's profile: its literal `PROFILE_VAR` and `HOST_VAR`, else the workspace's.
@@ -292,7 +279,7 @@ fn profile_of(
 }
 
 /// Environment `env_id`'s Models.
-pub fn info(store: &Store, env_id: &str) -> Result<ModelsInfo> {
+pub(crate) fn info(store: &Store, env_id: &str) -> Result<ModelsInfo> {
     let env_id = EnvironmentId(env_id.to_owned());
     let env = store.environment(&env_id)?;
     let profile = profile_of(store, &env)?;
@@ -326,7 +313,7 @@ pub fn info(store: &Store, env_id: &str) -> Result<ModelsInfo> {
 /// The model ids environment `env_id` asks the Neon AI Gateway for: its MLflow's
 /// `ai_gateway_models`, else Omnigent's `model` and `fast_model` when it runs Omnigent without
 /// MLflow, else [`NEON_SEEDED_MODELS`].
-pub fn neon_seeded_models(store: &Store, env_id: &str) -> Result<Vec<String>> {
+pub(crate) fn neon_seeded_models(store: &Store, env_id: &str) -> Result<Vec<String>> {
     let env = store.environment(&EnvironmentId(env_id.to_owned()))?;
     let manifest = &env.draft.manifest;
     let set = match target_module(manifest) {
@@ -353,7 +340,7 @@ pub fn neon_seeded_models(store: &Store, env_id: &str) -> Result<Vec<String>> {
 /// The Neon AI Gateway needs `on_branch`: the environment has a Neon branch (a target, or an
 /// instance bound to one), whose binding supplies the gateway at start. It is refused, too,
 /// when nothing in the draft takes models.
-pub fn set(
+pub(crate) fn set(
     store: &Store,
     env_id: &str,
     choice: &ModelsChoice,
@@ -362,15 +349,14 @@ pub fn set(
     let env_id = EnvironmentId(env_id.to_owned());
     if let ModelsChoice::NeonAiGateway = choice {
         if !on_branch {
-            return Err(Error::Invalid(
+            return Err(Error::invalid(
                 "the Neon AI Gateway is its branch's: pick a Neon branch for the environment \
-                 first"
-                    .into(),
+                 first",
             ));
         }
         if target_module(&store.environment(&env_id)?.draft.manifest).is_none() {
-            return Err(Error::Invalid(
-                "nothing in the environment takes models: add MLflow or Omnigent first".into(),
+            return Err(Error::invalid(
+                "nothing in the environment takes models: add MLflow or Omnigent first",
             ));
         }
     }
@@ -449,18 +435,20 @@ fn dotenv_value(text: &str, name: &str) -> Option<String> {
 
 /// The Models choice (see the [module docs](self)).
 impl Host {
-    /// Environment `env_id`'s Models ([`info`]).
+    /// Environment `env_id`'s Models: its choice, the knob it sets, and whether anything in
+    /// it takes models.
     pub fn models(&self, env_id: &str) -> Result<ModelsInfo> {
         info(&self.store, env_id)
     }
 
-    /// The model ids environment `env_id` asks the Neon AI Gateway for
-    /// ([`neon_seeded_models`]).
+    /// The model ids environment `env_id` asks the Neon AI Gateway for: what its gateway's
+    /// listing is checked against.
     pub fn neon_seeded_models(&self, env_id: &str) -> Result<Vec<String>> {
         neon_seeded_models(&self.store, env_id)
     }
 
-    /// Choose environment `env_id`'s Models ([`set`]). It is on a Neon branch when the front
+    /// Choose environment `env_id`'s Models (see the [module docs](self)). It is on a Neon
+    /// branch when the front
     /// end has a `target` for it, or an instance of it is bound to one.
     pub fn set_models(
         &self,
@@ -488,22 +476,19 @@ impl Host {
     /// one it would be made from: the workspace's parent, else the project's default branch.
     /// Then the project's plan and region (a courtesy: without them the gateway still says),
     /// and the models it serves, listed through `models` with a credential revoked again at
-    /// once ([`NeonEnvironments::gateway`](neon::NeonEnvironments::gateway)).
+    /// once, over the host's [`ModelsApi`](crate::neon::gateway::ModelsApi) ([`HostBuilder::models_api`](crate::HostBuilder::models_api)).
     pub async fn models_neon_gateway(
         &self,
         env_id: &str,
         target: Option<&NeonTarget>,
-        models: &dyn ModelsApi,
-    ) -> Result<NeonGateway, RunError> {
-        let neon = self.neon().ok_or_else(|| RunError::Neon {
-            message: "the Neon CLI isn't available (see the doctor)".into(),
-        })?;
+    ) -> Result<NeonGateway> {
+        let neon = self.neon_binding()?;
         let workspace = self.workspace_of(env_id)?;
         let (project, branch) = match self.bound_branch_of(env_id)? {
             Some(binding) => (Some(binding.project_id), binding.branch),
             None => {
-                let target = target.ok_or_else(|| RunError::Neon {
-                    message: "the environment has no Neon branch: pick one first".into(),
+                let target = target.ok_or_else(|| {
+                    Error::invalid("the environment has no Neon branch: pick one first")
                 })?;
                 let branch = match &target.branch {
                     BranchChoice::Existing { branch } => branch.clone(),
@@ -519,7 +504,7 @@ impl Host {
                                     .find(|b| b.default)
                                     .map(|b| b.id.clone())
                             })
-                            .ok_or_else(|| RunError::Neon {
+                            .ok_or_else(|| Error::Neon {
                                 message: "the project has no default branch".into(),
                             })?
                     }
@@ -531,35 +516,35 @@ impl Host {
             Some(p) => p.clone(),
             None => neon.project(&workspace)?.0,
         };
-        let info = neon::project_info(self.system.as_ref(), &project_id).unwrap_or_else(|e| {
-            tracing::warn!("the Neon project's plan and region: {e}");
-            ProjectInfo::default()
-        });
+        let system = Arc::clone(&self.system);
+        let info = crate::error::blocking(move || neon::project_info(system.as_ref(), &project_id))
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("the Neon project's plan and region: {e}");
+                ProjectInfo::default()
+            });
         let seeded = self.neon_seeded_models(env_id)?;
-        Ok(neon
-            .gateway(
-                &workspace,
-                project.as_deref(),
-                &branch,
-                &info,
-                models,
-                &format!("trestle-models-{env_id}"),
-                &seeded,
-            )
-            .await?)
+        neon.gateway(
+            &workspace,
+            project.as_deref(),
+            &branch,
+            &info,
+            self.models_api.as_ref(),
+            &format!("trestle-models-{env_id}"),
+            &seeded,
+        )
+        .await
     }
 
     /// Whether `choice`'s upstream can serve environment `env_id` now: the provider keys
     /// something sets, the Databricks profile minting a token, or the branch's gateway
-    /// ([`models_neon_gateway`](Self::models_neon_gateway)). The CLI and the Databricks calls
-    /// run tools, so call it off an async runtime's worker threads.
+    /// ([`models_neon_gateway`](Self::models_neon_gateway)).
     pub async fn check_models(
         &self,
         env_id: &str,
         choice: &ModelsChoice,
         target: Option<&NeonTarget>,
-        models: &dyn ModelsApi,
-    ) -> Result<UpstreamCheck, RunError> {
+    ) -> Result<UpstreamCheck> {
         Ok(match choice {
             ModelsChoice::Keys => {
                 let (set, missing) = PROVIDER_KEYS.iter().map(|k| (*k).to_owned()).try_fold(
@@ -570,41 +555,42 @@ impl Host {
                         } else {
                             missing.push(key);
                         }
-                        Ok::<_, RunError>((set, missing))
+                        Ok::<_, Error>((set, missing))
                     },
                 )?;
                 UpstreamCheck::Keys { set, missing }
             }
             ModelsChoice::DatabricksProfile { profile, .. } => {
-                let known = databricks::list_profiles(self.system.as_ref())?
-                    .iter()
-                    .any(|p| &p.name == profile);
-                let problem = if !known {
-                    Some(format!(
-                        "the Databricks CLI has no profile `{profile}`: {}",
-                        databricks::login_hint(profile)
-                    ))
-                } else {
-                    databricks::token(self.system.as_ref(), profile)
-                        .err()
-                        .map(|e| format!("{e}: {}", databricks::login_hint(profile)))
-                };
-                UpstreamCheck::Databricks {
-                    profile: profile.clone(),
-                    problem,
-                }
+                let (system, profile) = (Arc::clone(&self.system), profile.clone());
+                crate::error::blocking(move || {
+                    let known = databricks::list_profiles(system.as_ref())?
+                        .iter()
+                        .any(|p| p.name == profile);
+                    let problem = if !known {
+                        Some(format!(
+                            "the Databricks CLI has no profile `{profile}`: {}",
+                            databricks::login_hint(&profile)
+                        ))
+                    } else {
+                        databricks::token(system.as_ref(), &profile)
+                            .err()
+                            .map(|e| format!("{e}: {}", databricks::login_hint(&profile)))
+                    };
+                    Ok(UpstreamCheck::Databricks { profile, problem })
+                })
+                .await?
             }
             ModelsChoice::NeonAiGateway => {
-                UpstreamCheck::Neon(self.models_neon_gateway(env_id, target, models).await?)
+                UpstreamCheck::Neon(self.models_neon_gateway(env_id, target).await?)
             }
         })
     }
 
     /// How an agent on the laptop reaches instance `instance_id`'s MLflow AI Gateway, once its
     /// tree is rendered (`None` without MLflow).
-    pub fn connect_agent(&self, instance_id: &str) -> Result<Option<AgentConnect>, RunError> {
+    pub fn connect_agent(&self, instance_id: &str) -> Result<Option<AgentConnect>> {
         let instance = self.store.instance(&InstanceId(instance_id.to_owned()))?;
-        let file = self.instances().dir(&instance.id).join(CLIENT_HOST_ENV);
+        let file = self.runtime().dir(&instance.id).join(CLIENT_HOST_ENV);
         let Some(gateway_url) = std::fs::read_to_string(file)
             .ok()
             .and_then(|text| dotenv_value(&text, MLFLOW_AI_GATEWAY_URL_VAR))
@@ -643,14 +629,5 @@ impl Host {
                 .flatten(),
             upstream,
         }))
-    }
-}
-
-impl From<Error> for RunError {
-    fn from(e: Error) -> Self {
-        match e {
-            Error::State(e) => e.into(),
-            Error::Invalid(message) => RunError::Other { message },
-        }
     }
 }

@@ -9,7 +9,8 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::Args;
-use olai_stack_host::state::{self, StateError};
+use olai_stack_host::Error as HostError;
+use olai_stack_host::state;
 use olai_stack_host::vars;
 use olai_stack_runtime::MaskedVar;
 use olai_stack_state::{Draft, Environment, Revision, Store, VarSet, VarValue, read_env_dir};
@@ -207,7 +208,12 @@ pub(super) fn run_create(args: CreateArgs) -> Result<()> {
             Draft::new(EnvManifest::new(selection, PlanCtx::default()))
         }
     };
-    ctx.host().create_environment_from(&ws.id.0, &name, draft)?;
+    ctx.block_on(async {
+        Ok(ctx
+            .host()
+            .create_environment_from(&ws.id.0, &name, draft)
+            .await?)
+    })?;
     println!(
         "created {}/{name} (a draft; nothing committed yet)",
         ws.name
@@ -227,7 +233,7 @@ fn edit(target: &Target, f: impl FnOnce(&mut Draft) -> Result<()>) -> Result<()>
         f(draft).map_err(|e| {
             let message = e.to_string();
             failed = Some(e);
-            StateError::Invalid { message }
+            HostError::Invalid { message }
         })
     });
     if let Some(e) = failed {
@@ -317,8 +323,10 @@ pub(super) fn run_commit(args: CommitArgs) -> Result<()> {
     let ctx = Ctx::open()?;
     args.target.no_rev()?;
     let (ws, env) = args.target.environment(&ctx.store)?;
-    let rev = match ctx.host().commit_with(&env.id.0, args.message.as_deref()) {
-        Err(StateError::NoChanges { head }) => {
+    let committed =
+        ctx.block_on(async { Ok(ctx.host().commit(&env.id.0, args.message.as_deref()).await) })?;
+    let rev = match committed {
+        Err(HostError::NoChanges { head }) => {
             println!(
                 "nothing to commit: the draft of {}/{} is r{head}",
                 ws.name, env.name
@@ -669,7 +677,7 @@ async fn effective(ctx: &Ctx, env: &Environment, number: u32) -> Result<Effectiv
         Some(i) => (i.id, false),
         None => (ctx.store.create_instance(&env.id, number)?.id, true),
     };
-    let resolved = ctx.instances().effective_env(&id).await;
+    let resolved = ctx.host().effective_env(&id.0).await;
     if throwaway {
         ctx.store.delete_instance(&id)?;
     }

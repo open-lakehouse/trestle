@@ -21,8 +21,9 @@ use std::collections::BTreeMap;
 
 use clap::{Args, ValueEnum};
 use futures::StreamExt;
-use olai_stack_host::neon::{Branch, binding_of};
-use olai_stack_host::run::{RunError, StartOptions};
+use olai_stack_host::Error as HostError;
+use olai_stack_host::neon::{BranchChoice, NeonTarget, binding_of};
+use olai_stack_host::run::{DownOptions, StartOptions};
 use olai_stack_host::services::Placement;
 use olai_stack_runtime::{Health, LogOptions};
 use olai_stack_state::{Desired, Instance};
@@ -30,7 +31,7 @@ use olai_stack_topology::Vantage;
 use serde::Serialize;
 
 use super::output::emit;
-use super::state::{Ctx, host_neon_err, project_of};
+use super::state::{Ctx, project_of};
 use super::target::{Rev, Target, revision};
 use crate::error::{Error, Result};
 
@@ -55,7 +56,8 @@ pub struct UpArgs {
     #[clap(long, value_name = "NAMESPACE", requires = "kube_context")]
     pub namespace: Option<String>,
 
-    /// How long a branch `--neon-branch new` creates lives, e.g. `12h`, `7d`.
+    /// How long a branch `--neon-branch new` creates lives, e.g. `12h`, `7d` (in whole hours,
+    /// rounded up).
     #[clap(long, default_value = super::neon::DEFAULT_TTL, value_parser = super::neon::parse_ttl, requires = "neon_branch")]
     pub ttl: std::time::Duration,
 }
@@ -200,29 +202,19 @@ pub fn run_up(args: UpArgs) -> Result<()> {
         .filter(|i| i.revision == rev.number())
         .min_by_key(|i| i.desired != Desired::Running);
     let req = super::neon::requirements(&rev)?;
-    match &args.neon_branch {
-        Some(branch) => {
-            // Binding records the branch on the instance, so it is made first; the start
-            // below reuses it.
-            let instance = match existing {
-                Some(i) => i,
-                None => ctx.store.create_instance(&env.id, rev.number())?,
-            };
-            let neon = ctx.neon_binding()?;
-            let branch = match branch.as_str() {
-                "new" => Branch::New(args.ttl),
-                branch => Branch::Existing(branch),
-            };
-            let binding = ctx.block_on(async {
-                neon.bind_branch(&ws, &env, &instance, rev.number(), None, branch, &req)
-                    .await
-                    .map_err(host_neon_err)
-            })?;
-            println!(
-                "bound to Neon branch `{}` ({})",
-                binding.branch_name, binding.branch
-            );
-        }
+    // The start binds the instance first; it stays bound for later starts.
+    let bind = match &args.neon_branch {
+        Some(branch) => Some(NeonTarget {
+            project: None,
+            branch: match branch.as_str() {
+                "new" => BranchChoice::New {
+                    ttl_hours: Some(super::neon::ttl_hours(args.ttl)),
+                },
+                branch => BranchChoice::Existing {
+                    branch: branch.to_owned(),
+                },
+            },
+        }),
         None if !req.is_empty() && existing.as_ref().and_then(binding_of).is_none() => {
             return Err(Error::other(format!(
                 "{}/{} r{} runs on Neon ({}), but the instance is bound to no branch",
@@ -233,8 +225,8 @@ pub fn run_up(args: UpArgs) -> Result<()> {
             ))
             .with_hint("`--neon-branch <branch>`, or `--neon-branch new`"));
         }
-        None => {}
-    }
+        None => None,
+    };
     let kube = args
         .kube_context
         .clone()
@@ -244,13 +236,14 @@ pub fn run_up(args: UpArgs) -> Result<()> {
         });
     let opts = StartOptions {
         revision: Some(rev.number()),
-        kube: kube.as_ref(),
+        bind,
+        kube,
         ..Default::default()
     };
     let started = ctx
         .block_on(async { Ok(ctx.host().start(&env.id.0, opts).await?) })
         .map_err(|e: Error| match &e {
-            Error::Run(RunError::MissingSecrets { names })
+            Error::Host(HostError::MissingSecrets { names })
                 if super::key::is_keyring_var(&names[0]) =>
             {
                 let hint = format!(
@@ -261,7 +254,7 @@ pub fn run_up(args: UpArgs) -> Result<()> {
                 );
                 e.with_hint(hint)
             }
-            Error::Run(RunError::MissingSecrets { names }) => {
+            Error::Host(HostError::MissingSecrets { names }) => {
                 let hint = format!(
                     "export {0} before `trestle up`, or keep it in the keychain: \
                      `printf %s \"$VALUE\" | trestle var set {1}/{2} --secret {0}` (a key \
@@ -270,11 +263,11 @@ pub fn run_up(args: UpArgs) -> Result<()> {
                 );
                 e.with_hint(hint)
             }
-            Error::Run(RunError::NeedsKubeContext { .. }) => e.with_hint(
+            Error::Host(HostError::NeedsKubeContext { .. }) => e.with_hint(
                 "`--kube-context <context>` (`kubectl config get-contexts`; a kind cluster's is \
                  `kind-<cluster>`)",
             ),
-            Error::Run(RunError::Toolchain { .. }) => e.with_hint("`trestle doctor`"),
+            Error::Host(HostError::Toolchain { .. }) => e.with_hint("`trestle doctor`"),
             _ => e,
         })?;
     let mut keyrings = false;
@@ -359,7 +352,11 @@ pub fn run_down(args: DownArgs) -> Result<()> {
         return Ok(());
     }
     let ids: Vec<String> = instances.into_iter().map(|i| i.id.0).collect();
-    let report = ctx.block_on(async { Ok(ctx.host().down(&ids, args.volumes, args.rm).await?) })?;
+    let opts = DownOptions {
+        volumes: args.volumes,
+        remove: args.rm,
+    };
+    let report = ctx.block_on(async { Ok(ctx.host().down(&ids, opts).await?) })?;
     for project in &report.stopped {
         println!("stopped {project}");
     }
@@ -381,7 +378,8 @@ struct PsRow {
     instance: String,
     project: String,
     slot: Option<u16>,
-    desired: Desired,
+    /// `running` or `stopped`.
+    desired: String,
     /// Containers per state, as Docker reports them (empty when it doesn't know the project).
     containers: BTreeMap<String, u32>,
     /// The Neon branch it is bound to, if any.
@@ -398,8 +396,9 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
         Some(t) => instances_of(&ctx, t)?,
         None => ctx.store.instances()?,
     };
+    let ids: Vec<String> = instances.into_iter().map(|i| i.id.0).collect();
     let rows: Vec<PsRow> = ctx
-        .block_on(async { Ok(ctx.host().summaries(instances).await?) })?
+        .block_on(async { Ok(ctx.host().instance_summaries(&ids).await?) })?
         .into_iter()
         .map(|r| PsRow {
             workspace: r.workspace,
@@ -433,10 +432,7 @@ pub fn run_ps(args: PsArgs) -> Result<()> {
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            let desired = match r.desired {
-                Desired::Running => "running",
-                Desired::Stopped => "stopped",
-            };
+            let desired = r.desired.as_str();
             let neon = r
                 .neon_branch
                 .as_ref()

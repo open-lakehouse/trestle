@@ -11,7 +11,8 @@
 //! them, adding each remote service's token ([`ServiceTokens`]).
 //!
 //! Which services a front end shows as their own windows, and what it calls them, is the
-//! front end's: [`Host::service_uis`] lists every service UI.
+//! front end's: [`Host::service_uis`] lists the service UIs its
+//! [`ServiceUiFilter`](crate::ServiceUiFilter) keeps ([`HostBuilder::service_uis`](crate::HostBuilder::service_uis)).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,9 +23,7 @@ use serde::Serialize;
 use url::Url;
 
 use crate::Host;
-use crate::run::RunError;
-
-type Result<T> = std::result::Result<T, RunError>;
+use crate::error::{Error, Result};
 
 mod directory;
 mod keys;
@@ -131,14 +130,13 @@ impl Host {
     pub async fn directory(&self, instance_id: &str, from: &Vantage) -> Result<StaticDirectory> {
         let local = self.service_roots(instance_id, from)?;
         let remote = self.function_roots(instance_id).await?;
-        instance_directory(&local, &remote).map_err(|e| RunError::Other {
-            message: e.to_string(),
-        })
+        instance_directory(&local, &remote).map_err(Error::other)
     }
 
     /// The UIs of the instance's services, by key, sorted by key: each service with a UI
-    /// endpoint on the gateway, at its root on the instance's own host name. None where
-    /// [`Host::service_roots`] gives none.
+    /// endpoint on the gateway that the front end's
+    /// [`ServiceUiFilter`](crate::ServiceUiFilter) keeps, at its root on the instance's own
+    /// host name. None where [`Host::service_roots`] gives none.
     pub fn service_uis(&self, instance_id: &str) -> Result<Vec<ServiceUi>> {
         let instance = self.store.instance(&InstanceId(instance_id.to_owned()))?;
         let Some((plan, keys)) = self.gateway_plan(&instance)? else {
@@ -156,10 +154,11 @@ impl Host {
         let host = format!("{label}.localhost");
         let mut uis = Vec::new();
         for (key, mut url) in roots_on(&plan, &keys, &Vantage::Host)? {
-            if !with_ui.contains(&key) {
+            if !with_ui.contains(&key) || self.service_uis.as_ref().is_some_and(|keep| !keep(&key))
+            {
                 continue;
             }
-            url.set_host(Some(&host)).map_err(|e| RunError::Other {
+            url.set_host(Some(&host)).map_err(|e| Error::Other {
                 message: format!("the UI of `{key}` on `{host}`: {e}"),
             })?;
             uis.push(ServiceUi {
@@ -190,7 +189,7 @@ fn roots_on(plan: &Plan, keys: &ServiceKeys, from: &Vantage) -> Result<BTreeMap<
                 .find(|(id, _)| id.as_str() == exposed.module)
                 .and_then(|(_, specs)| specs.iter().find(|s| !s.base_path.is_empty()))
                 .map_or("", |s| s.base_path.trim_end_matches('/'));
-            let url = Url::parse(&format!("{origin}{base}/")).map_err(|e| RunError::Other {
+            let url = Url::parse(&format!("{origin}{base}/")).map_err(|e| Error::Other {
                 message: format!("the root of `{key}` (`{origin}{base}/`): {e}"),
             })?;
             roots.insert(key, url);

@@ -78,7 +78,7 @@ fn a_selection_from_before_a_rename_plans_natively_too() {
 fn bad_input_and_plan_errors_are_typed() {
     assert!(matches!(
         plan(Json(json!({ "modules": 1 })), None, None, None),
-        Err(PlanError::Input { .. })
+        Err(Error::Invalid { .. })
     ));
     assert!(matches!(
         plan(
@@ -87,7 +87,7 @@ fn bad_input_and_plan_errors_are_typed() {
             None,
             None
         ),
-        Err(PlanError::Plan { .. })
+        Err(Error::Invalid { .. })
     ));
 }
 
@@ -101,8 +101,8 @@ fn uc_on_neon() -> Json {
     }))
 }
 
-#[test]
-fn the_editor_plans_an_environment_on_neon_from_its_release() {
+#[tokio::test]
+async fn the_editor_plans_an_environment_on_neon_from_its_release() {
     let (_dir, host) = temp_host();
     // Without a host (and so a release), the function is refused.
     let refused = plan(uc_on_neon(), None, None, None).unwrap_err();
@@ -113,22 +113,27 @@ fn the_editor_plans_an_environment_on_neon_from_its_release() {
         "{refused}"
     );
     // With it: the default release, fetched.
-    host.plan(uc_on_neon(), None, None).unwrap();
+    host.plan(uc_on_neon(), None, None).await.unwrap();
     host.bundle(uc_on_neon(), None, BTreeMap::new(), None)
+        .await
         .unwrap();
     // A workspace member's context finds its draft's release.
     let ws = host.create_workspace("local", false, "dev").unwrap();
     host.create_environment(&ws.id, "lake", Some(uc_on_neon()))
+        .await
         .unwrap();
     let context = json!({ "env_name": "lake", "project_name": "local-lake" });
-    host.plan(uc_on_neon(), None, Some(Json(context))).unwrap();
+    host.plan(uc_on_neon(), None, Some(Json(context)))
+        .await
+        .unwrap();
 }
 
-#[test]
-fn a_bundle_on_neon_names_its_release_s_repository() {
+#[tokio::test]
+async fn a_bundle_on_neon_names_its_release_s_repository() {
     let (_dir, host) = temp_host();
     let bundle = host
         .bundle(uc_on_neon(), None, BTreeMap::new(), None)
+        .await
         .unwrap()
         .0;
     let deploy_toml = bundle["files"]
@@ -146,17 +151,17 @@ fn a_bundle_on_neon_names_its_release_s_repository() {
     );
 }
 
-#[test]
-fn a_release_that_can_t_be_fetched_is_the_editor_s_error() {
+#[tokio::test]
+async fn a_release_that_can_t_be_fetched_is_the_editor_s_error() {
     let (_dir, host) = temp_host();
     let host = host.with_releases(Arc::new(offline_releases()));
-    let err = host.plan(uc_on_neon(), None, None).unwrap_err();
-    let PlanError::Release { message } = &err else {
+    let err = host.plan(uc_on_neon(), None, None).await.unwrap_err();
+    let Error::Release { message } = &err else {
         panic!("{err:?}");
     };
     assert!(message.contains("choose another release"), "{message}");
     // A local environment needs no release.
-    host.plan(default_selection(), None, None).unwrap();
+    host.plan(default_selection(), None, None).await.unwrap();
 }
 
 #[test]

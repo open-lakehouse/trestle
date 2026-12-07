@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use olai_stack_host::run::DownOptions;
 use olai_stack_state::{Desired, Store, Workspace};
 use serde::Serialize;
 
@@ -416,34 +417,24 @@ pub(super) async fn remove_instances(
     force: bool,
     what: &str,
 ) -> Result<()> {
-    if let Some(running) = any_running(ctx, instances).await? {
-        if !force {
-            return Err(Error::other(format!(
-                "{what} has a running instance (revision {}, {})",
-                running.revision, running.id
-            ))
-            .with_hint(
-                "`trestle down` it first, or pass `--force` to remove it with its volumes",
-            ));
-        }
-        // Removed with their volumes, and their Neon credentials released.
-        let ids: Vec<String> = instances.iter().map(|i| i.id.0.clone()).collect();
-        ctx.host().down(&ids, true, true).await?;
-        return Ok(());
+    let running = any_running(ctx, instances).await?;
+    if let Some(running) = &running
+        && !force
+    {
+        return Err(Error::other(format!(
+            "{what} has a running instance (revision {}, {})",
+            running.revision, running.id
+        ))
+        .with_hint("`trestle down` it first, or pass `--force` to remove it with its volumes"));
     }
-    // The instances go with what they are deleted with: their Neon storage credentials too.
-    let bindings: Vec<_> = instances
-        .iter()
-        .filter_map(olai_stack_host::neon::binding_of)
-        .collect();
-    if !bindings.is_empty() {
-        let neon = ctx.neon_binding()?;
-        for binding in &bindings {
-            neon.release(binding)
-                .await
-                .map_err(super::state::host_neon_err)?;
-        }
-    }
+    // Removed with their trees and their Neon credentials released; with their volumes too
+    // when one runs (`--force`).
+    let ids: Vec<String> = instances.iter().map(|i| i.id.0.clone()).collect();
+    let opts = DownOptions {
+        volumes: running.is_some(),
+        remove: true,
+    };
+    ctx.host().down(&ids, opts).await?;
     Ok(())
 }
 

@@ -89,18 +89,6 @@
     {
       "kind": "release",
       "message": "m"
-    },
-    {
-      "kind": "input",
-      "message": "m"
-    },
-    {
-      "kind": "plan",
-      "message": "m"
-    },
-    {
-      "kind": "release",
-      "message": "m"
     }
   ]
 }

@@ -74,9 +74,9 @@ pub enum Error {
     #[error(transparent)]
     Instance(#[from] olai_stack_runtime::InstanceError),
 
-    /// The environment host's runner failed (`up`, `down`, …).
-    #[error("{}", run_message(.0))]
-    Run(olai_stack_host::run::RunError),
+    /// An environment host operation failed (`up`, `down`, `env commit`, …).
+    #[error("{}", host_message(.0))]
+    Host(olai_stack_host::Error),
 
     #[error(transparent)]
     Engine(#[from] olai_stack_runtime::Error),
@@ -143,41 +143,35 @@ impl Error {
 }
 
 /// `e` as one message: with what Compose printed, when it failed.
-fn run_message(e: &olai_stack_host::run::RunError) -> String {
+fn host_message(e: &olai_stack_host::Error) -> String {
     match e {
-        olai_stack_host::run::RunError::Compose { message, output }
-            if !output.trim().is_empty() =>
-        {
+        olai_stack_host::Error::Compose { message, output } if !output.trim().is_empty() => {
             format!("{message}: {}", output.trim_end())
         }
         e => e.to_string(),
     }
 }
 
-// Not `#[from]`: that would make the runner's error the source too, and the CLI print it twice.
-impl From<olai_stack_host::models::Error> for Error {
-    fn from(e: olai_stack_host::models::Error) -> Self {
-        match e {
-            olai_stack_host::models::Error::State(e) => Error::State(e),
-            olai_stack_host::models::Error::Invalid(message) => Error::Other(message),
+// Not `#[from]`: that would make the host's error the source too, and the CLI print it twice.
+impl From<olai_stack_host::Error> for Error {
+    fn from(e: olai_stack_host::Error) -> Self {
+        use olai_stack_host::Error as E;
+        let hint = match &e {
+            E::Unavailable { tool, .. } | E::NotSignedIn { tool, .. } if tool != "neon" => None,
+            E::Unavailable { .. } | E::NoNeon => Some(
+                "install the Neon CLI (`brew install neonctl` or `npm i -g neonctl`), or point \
+                 NEON_CLI at it"
+                    .to_owned(),
+            ),
+            E::NotSignedIn { .. } => Some("`neon auth`, or set NEON_API_KEY".to_owned()),
+            E::NoProject { workspace } => {
+                Some(format!("`trestle ws set-neon {workspace} --project <id>`"))
+            }
+            _ => None,
+        };
+        match hint {
+            Some(hint) => Error::Host(e).with_hint(hint),
+            None => Error::Host(e),
         }
-    }
-}
-
-impl From<olai_stack_host::state::StateError> for Error {
-    fn from(e: olai_stack_host::state::StateError) -> Self {
-        Error::Other(e.to_string())
-    }
-}
-
-impl From<olai_stack_host::planner::PlanError> for Error {
-    fn from(e: olai_stack_host::planner::PlanError) -> Self {
-        Error::Other(e.to_string())
-    }
-}
-
-impl From<olai_stack_host::run::RunError> for Error {
-    fn from(e: olai_stack_host::run::RunError) -> Self {
-        Error::Run(e)
     }
 }

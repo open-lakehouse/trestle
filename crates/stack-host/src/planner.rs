@@ -6,7 +6,7 @@
 //! What the host adds is the release: an environment on Neon plans from its release's
 //! manifest, which the editor's context doesn't carry (trestle never serializes one). The
 //! host finds the release the environment's draft pins, and the manifest it holds, else
-//! fetches it ([`Host::with_releases`]).
+//! fetches it ([`HostBuilder::releases`](crate::HostBuilder::releases)).
 //!
 //! Inputs and outputs are the editor's JSON (`Selection`, `PlanContext`, `CatalogDto`,
 //! `PlanResult`, `Bundle` in `@open-lakehouse/stack-wasm`'s types).
@@ -15,50 +15,13 @@
 
 use std::collections::BTreeMap;
 
-use olai_stack_topology::projection::editor::{self, EditorError};
+use olai_stack_topology::projection::editor;
 use olai_stack_topology::{DistributionManifest, PlanCtx, Selection, baseline_catalog, on_neon};
 use serde::Serialize;
 
-use crate::release::ReleaseError;
 use crate::{Host, Json};
 
-/// Why planning failed: bad input, or the planner's own error (unknown, conflicting or cyclic
-/// modules, …), whose message the editor shows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum PlanError {
-    #[error("{message}")]
-    Input { message: String },
-    #[error("{message}")]
-    Plan { message: String },
-    /// The release an environment on Neon plans from couldn't be fetched.
-    #[error("{message}")]
-    Release { message: String },
-}
-
-impl From<EditorError> for PlanError {
-    fn from(e: EditorError) -> Self {
-        match e {
-            EditorError::Input { message } => PlanError::Input { message },
-            EditorError::Plan { message } => PlanError::Plan { message },
-        }
-    }
-}
-
-impl From<ReleaseError> for PlanError {
-    fn from(e: ReleaseError) -> Self {
-        PlanError::Release {
-            message: e.to_string(),
-        }
-    }
-}
-
-type Result<T> = std::result::Result<T, PlanError>;
+use crate::error::{Error, Result, blocking};
 
 fn output(dto: &impl Serialize) -> Json {
     Json(serde_json::to_value(dto).expect("the planner's DTOs serialize"))
@@ -75,7 +38,7 @@ fn with_release(host: Option<&Host>, selection: &Selection, ctx: &mut PlanCtx) -
     }
     let releases = host.releases();
     let defaults = releases.defaults();
-    let (pin, held) = match host.draft_release(ctx.project_name.as_deref(), &ctx.env_name) {
+    let (pin, held) = match host.release_for_plan(ctx.project_name.as_deref(), &ctx.env_name) {
         Some(found) => found,
         None => match ctx.neon_release.clone().or_else(|| defaults.pin()) {
             Some(pin) => (pin, None),
@@ -92,7 +55,7 @@ fn with_release(host: Option<&Host>, selection: &Selection, ctx: &mut PlanCtx) -
         Some(m) => m,
         None => {
             let text = releases.manifest(&pin)?;
-            DistributionManifest::from_json(&text).map_err(|e| PlanError::Plan {
+            DistributionManifest::from_json(&text).map_err(|e| Error::Release {
                 message: e.to_string(),
             })?
         }
@@ -140,25 +103,41 @@ pub fn bundle(
 
 /// The editor's planner, with this host's releases (see the [module docs](self)).
 impl Host {
-    /// [`plan`], from the release of an environment on Neon.
-    pub fn plan(
+    /// The selectable catalog (`CatalogDto`).
+    pub fn catalog(&self) -> Json {
+        catalog()
+    }
+
+    /// [`plan`], from the release of an environment on Neon, which may be fetched.
+    pub async fn plan(
         &self,
         selection: Json,
         target: Option<&str>,
         context: Option<Json>,
     ) -> Result<Json> {
-        plan(selection, target, context, Some(self))
+        let (host, target) = (self.clone(), target.map(str::to_owned));
+        blocking(move || plan(selection, target.as_deref(), context, Some(&host))).await
     }
 
-    /// [`bundle`], from the release of an environment on Neon.
-    pub fn bundle(
+    /// [`bundle`], from the release of an environment on Neon, which may be fetched.
+    pub async fn bundle(
         &self,
         selection: Json,
         target: Option<&str>,
         credentials: BTreeMap<String, String>,
         context: Option<Json>,
     ) -> Result<Json> {
-        bundle(selection, target, credentials, context, Some(self))
+        let (host, target) = (self.clone(), target.map(str::to_owned));
+        blocking(move || {
+            bundle(
+                selection,
+                target.as_deref(),
+                credentials,
+                context,
+                Some(&host),
+            )
+        })
+        .await
     }
 }
 

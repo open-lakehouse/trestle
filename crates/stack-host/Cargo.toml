@@ -15,9 +15,9 @@ build = "build.rs"
 # `token_endpoint`: the Databricks SDK's metadata service for an instance's containers, an
 # axum listener the host runs.
 token-endpoint = ["dep:axum", "tokio/net", "tokio/rt", "tokio/sync"]
-# `specta::Type` on the doctor's and the Databricks profiles' types, for a front end that
-# generates TypeScript bindings with specta. Needs Rust 1.93 (the pinned specta release
-# candidate's), above the crate's MSRV.
+# `specta::Type` on every type a `Host` operation takes or returns (`specta::types()`), for a
+# front end that generates its TypeScript bindings with specta. Needs Rust 1.93 (the pinned
+# specta release candidate's), above the crate's MSRV.
 specta = ["dep:specta", "dep:specta-typescript"]
 # `SecretSink` for olai-stack-runtime's `KeychainProvider`: the Neon binding keeps its
 # credentials' secrets in the OS keychain.
@@ -75,6 +75,8 @@ zip = { version = "4", default-features = false, features = ["deflate-flate2-zli
 # The Neon AI Gateway's `/v1/models` listing, over HTTP.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 olai-stack-runtime = { path = "../stack-runtime", version = "0.0.23", features = ["neon", "testing"] }
+# Exporting `specta::types()` with serde's shapes, for the checked-in `bindings/host.ts`.
+specta-serde = "=0.0.13"
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread"] }
 

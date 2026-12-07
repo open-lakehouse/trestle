@@ -397,7 +397,7 @@ impl Releases {
     /// The text of `pin`'s `manifest.json`, fetched on first use. Blocking: it runs the
     /// fetch on a thread of its own, with a runtime of its own, so it may be called from any
     /// context, but call it off an async runtime's worker threads (it can take
-    /// [`FETCH_TIMEOUT`]).
+    /// twenty seconds).
     pub fn manifest(&self, pin: &NeonRelease) -> Result<String, ReleaseError> {
         let version = pin.version().to_owned();
         let Some(repository) = self.defaults.repository_of(pin).map(str::to_owned) else {

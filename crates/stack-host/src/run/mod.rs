@@ -15,7 +15,8 @@
 //!
 //! Modules and functions are named by their [service keys](crate::services::ServiceKeys), as
 //! a front end's service directory lists them. A [`StartCheck`] keeps product code out: it
-//! refuses a revision a front end won't run ([`Host::with_start_check`]).
+//! refuses a revision a front end won't run
+//! ([`HostBuilder::start_check`](crate::HostBuilder::start_check)).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -24,30 +25,29 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
-use olai_stack_runtime::neon::{NeonBinding, NeonBranchSource};
+use olai_stack_runtime::neon::NeonBranchSource;
 use olai_stack_runtime::{
-    ComposeEngine, DownOptions, EngineEvent, EngineStream, EnvProvider, EventAction, EventFilter,
-    Health, InstanceError, Instances, LogLine, LogOptions, ProjectStatus, ReconcileOptions,
-    SecretProviders, ServiceStatus, State, UpOptions, instance_project, parse_instance_project,
-    remove_mesh_if_idle,
+    ComposeEngine, EngineEvent, EngineStream, EnvProvider, EventAction, EventFilter, Health,
+    Instances, LogLine, LogOptions, ProjectStatus, ReconcileOptions, SecretProviders,
+    ServiceStatus, State, UpOptions, instance_project, parse_instance_project, remove_mesh_if_idle,
 };
 use olai_stack_state::{
     Desired, EnvironmentId, Instance, InstanceId, Revision, Store, WorkspaceId,
 };
 use olai_stack_topology::manifest::EnvManifest;
 use olai_stack_topology::{Catalog, NeonRequirements, Plan, baseline_catalog, on_neon};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Host;
-use crate::neon::{self, BoundBranch, Branch, NeonNeeds, NeonTarget, SecretSink};
+use crate::neon::{self, BoundBranch, NeonNeeds, NeonTarget, SecretSink};
 use crate::services::{ServiceKeys, ServiceRoot};
 
 pub mod secrets;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// How long `compose up --wait` may wait for the services to be healthy, for a front end that
-/// sets a limit ([`Host::with_start_timeout`]).
+/// sets a limit ([`HostBuilder::start_timeout`](crate::HostBuilder::start_timeout)).
 pub const START_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The keychain service trestle keeps secrets under (`trestle var set --secret`).
@@ -61,7 +61,8 @@ const FROM_SOURCES: [&str; 3] = [
     olai_stack_runtime::neon::AI_GATEWAY_TOKEN_VAR,
 ];
 
-/// Refuses to start a revision, saying why ([`Host::with_start_check`]).
+/// Refuses to start a revision, saying why: the front end's own rules
+/// ([`HostBuilder::start_check`](crate::HostBuilder::start_check)).
 pub type StartCheck = Arc<dyn Fn(&Revision) -> std::result::Result<(), String> + Send + Sync>;
 
 /// The engine the host runs on, as olai-stack-runtime's [`Instances`] takes one: Compose, and
@@ -136,7 +137,11 @@ impl ComposeEngine for HostEngine {
         self.compose.recreate_service(dir, service, opts).await
     }
 
-    async fn down(&self, dir: &Path, opts: &DownOptions) -> olai_stack_runtime::Result<()> {
+    async fn down(
+        &self,
+        dir: &Path,
+        opts: &olai_stack_runtime::DownOptions,
+    ) -> olai_stack_runtime::Result<()> {
         #[cfg(feature = "kubernetes")]
         if let Some((kube, target)) = self.kube_by_dir(dir) {
             return kube.down(&target, opts).await;
@@ -194,6 +199,7 @@ impl ComposeEngine for HostEngine {
 
 /// How the host runs instances: what [`Host`]'s builders set, from which it builds its
 /// [`Instances`].
+#[derive(Clone)]
 pub(crate) struct RunConfig {
     pub(crate) home: std::path::PathBuf,
     pub(crate) secrets: Option<Arc<dyn SecretSink>>,
@@ -421,8 +427,11 @@ impl CurrentEnvironment {
     }
 }
 
-/// An instance, as `trestle ps` lists it: from one `compose ls` ([`Host::summaries`]).
+/// An instance, as `trestle ps` lists it: from one `compose ls`
+/// ([`Host::instance_summaries`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct InstanceSummary {
     pub workspace: String,
     pub environment: String,
@@ -430,7 +439,8 @@ pub struct InstanceSummary {
     pub instance: String,
     pub project: String,
     pub slot: Option<u16>,
-    pub desired: Desired,
+    /// `running` or `stopped`.
+    pub desired: String,
     /// Containers per state, as the engine reports them (empty when it doesn't know the
     /// project).
     pub containers: BTreeMap<String, u32>,
@@ -440,39 +450,26 @@ pub struct InstanceSummary {
     pub kube_context: Option<String>,
 }
 
-/// The Neon branch a start binds the instance to ([`StartOptions::bind`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BindTo<'a> {
-    /// A project of its own, else the environment's or workspace's.
-    pub project: Option<&'a str>,
-    pub branch: Branch<'a>,
-}
-
-impl<'a> From<&'a NeonTarget> for BindTo<'a> {
-    fn from(target: &'a NeonTarget) -> Self {
-        BindTo {
-            project: target.project.as_deref(),
-            branch: (&target.branch).into(),
-        }
-    }
-}
-
 /// How [`Host::start`] starts an environment.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct StartOptions<'a> {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartOptions {
     /// The revision to run, else the head.
     pub revision: Option<u32>,
     /// Stop the workspace's other instances first (data volumes kept), so only this one runs.
     pub one_at_a_time: bool,
     /// Bind the instance to this Neon branch first. It stays bound for later starts.
-    pub bind: Option<BindTo<'a>>,
+    pub bind: Option<NeonTarget>,
     /// Run the instance on this kube context (a revision on the Kubernetes target). It stays
     /// bound for later starts.
-    pub kube: Option<&'a crate::kube::KubeBinding>,
+    pub kube: Option<crate::kube::KubeBinding>,
 }
 
 /// What [`Host::start`] started.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct Started {
     pub status: InstanceStatus,
     /// What it did on the way, a line each, for the front end to show: the branch it bound,
@@ -480,8 +477,22 @@ pub struct Started {
     pub notes: Vec<String>,
 }
 
+/// How [`Host::down`] takes instances down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct DownOptions {
+    /// Remove their named volumes too (their data).
+    pub volumes: bool,
+    /// Remove the instances: their trees, their rows and their Neon bindings' credentials,
+    /// releasing their slots.
+    pub remove: bool,
+}
+
 /// What [`Host::down`] did.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct DownReport {
     /// The compose projects it stopped.
     pub stopped: Vec<String>,
@@ -491,126 +502,7 @@ pub struct DownReport {
     pub networks: Vec<String>,
 }
 
-/// Why starting, stopping or asking about an instance failed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum RunError {
-    /// Start runs a revision; the environment has none yet.
-    #[error("{env} has no revision yet: commit one to start it")]
-    NoRevision { env: String },
-    /// Docker isn't there or the daemon isn't running.
-    #[error("{message}")]
-    Unavailable { message: String },
-    /// Host ports the instance needs are taken.
-    #[error("ports in use: {}", ports.join(", "))]
-    PortsBusy { ports: Vec<String> },
-    /// `docker compose` failed; `output` is what it printed.
-    #[error("{message}")]
-    Compose { message: String, output: String },
-    /// The Neon CLI isn't there, isn't signed in, or a call failed.
-    #[error("{message}")]
-    Neon { message: String },
-    /// The revision runs on Neon (`needs`) and the instance is bound to no branch.
-    #[error("{env} runs on Neon ({needs}), but no branch was chosen")]
-    NeedsBranch { env: String, needs: String },
-    /// Required secrets the plan declares are set nowhere (no variable, not in the process
-    /// environment), so the stack wouldn't start.
-    #[error("required secrets are not set: {}", names.join(", "))]
-    MissingSecrets { names: Vec<String> },
-    /// The revision runs on the Kubernetes target and the instance is bound to no kube
-    /// context.
-    #[error("{env} runs on Kubernetes, but no kube context was chosen")]
-    NeedsKubeContext { env: String },
-    /// What a start on a kube context needs isn't there: the doctor's `kubectl`, `helm` or
-    /// `kind`, or the context itself.
-    #[error("can't run on Kubernetes: {}", problems.join("; "))]
-    Toolchain { problems: Vec<String> },
-    /// A kube binding doesn't fit the revision.
-    #[error("{message}")]
-    Kubernetes { message: String },
-    /// The Databricks CLI isn't there, or a call failed.
-    #[error("{message}")]
-    Databricks { message: String },
-    #[error("{message}")]
-    Other { message: String },
-}
-
-impl From<InstanceError> for RunError {
-    fn from(e: InstanceError) -> Self {
-        match e {
-            InstanceError::Engine(engine) => engine_error(engine),
-            InstanceError::PortsBusy(busy) => RunError::PortsBusy {
-                ports: busy
-                    .iter()
-                    .map(|b| format!("{} ({})", b.port, b.owner))
-                    .collect(),
-            },
-            InstanceError::MissingSecrets(names) => RunError::MissingSecrets { names },
-            other => RunError::Other {
-                message: other.to_string(),
-            },
-        }
-    }
-}
-
-impl From<olai_stack_runtime::neon::NeonError> for RunError {
-    fn from(e: olai_stack_runtime::neon::NeonError) -> Self {
-        RunError::Neon {
-            message: e.to_string(),
-        }
-    }
-}
-
-impl From<neon::Error> for RunError {
-    fn from(e: neon::Error) -> Self {
-        match e {
-            neon::Error::State(e) => e.into(),
-            e => RunError::Neon {
-                message: e.to_string(),
-            },
-        }
-    }
-}
-
-impl From<crate::databricks::Error> for RunError {
-    fn from(e: crate::databricks::Error) -> Self {
-        RunError::Databricks { message: e.message }
-    }
-}
-
-impl From<olai_stack_state::Error> for RunError {
-    fn from(e: olai_stack_state::Error) -> Self {
-        RunError::Other {
-            message: e.to_string(),
-        }
-    }
-}
-
-fn engine_error(e: olai_stack_runtime::Error) -> RunError {
-    if e.is_unavailable() {
-        return RunError::Unavailable {
-            message: e.to_string(),
-        };
-    }
-    match e {
-        olai_stack_runtime::Error::Failed {
-            command, stderr, ..
-        } => RunError::Compose {
-            message: format!("`{command}` failed"),
-            output: stderr,
-        },
-        other => RunError::Other {
-            message: other.to_string(),
-        },
-    }
-}
-
-type Result<T> = std::result::Result<T, RunError>;
+use crate::error::{Error, Result};
 
 fn action_word(action: &EventAction) -> String {
     match action {
@@ -667,6 +559,13 @@ fn service_row(s: &ServiceStatus) -> ServiceRow {
     }
 }
 
+fn desired_word(desired: Desired) -> String {
+    match desired {
+        Desired::Running => "running".into(),
+        Desired::Stopped => "stopped".into(),
+    }
+}
+
 fn env_id(id: &str) -> EnvironmentId {
     EnvironmentId(id.to_owned())
 }
@@ -677,56 +576,9 @@ fn instance_id(id: &str) -> InstanceId {
 
 /// The instance runner (see the [module docs](self)).
 impl Host {
-    /// The host's instances, as olai-stack-runtime runs them: their trees
-    /// ([`Instances::dir`]) and placements, for a front end's own views of them.
-    pub fn instances(&self) -> &Instances<HostEngine> {
+    /// The host's instances, as olai-stack-runtime runs them.
+    pub(crate) fn runtime(&self) -> &Instances<HostEngine> {
         &self.instances
-    }
-
-    /// The host, keeping the secrets it mints and the keyrings it makes in `sink`, and
-    /// resolving instances' secrets with `providers`, which must read what `sink` writes.
-    /// Without a sink, a revision that declares a minted secret or seals under a key doesn't
-    /// start.
-    pub fn with_secrets(mut self, sink: Arc<dyn SecretSink>, providers: SecretProviders) -> Self {
-        self.run.secrets = Some(sink);
-        self.run.providers = providers;
-        self.rebuild();
-        self
-    }
-
-    /// The host, refusing to start a revision `check` refuses, before it stops or starts
-    /// anything.
-    pub fn with_start_check(mut self, check: StartCheck) -> Self {
-        self.run.start_check = Some(check);
-        self
-    }
-
-    /// The host, waiting at most `timeout` for a start's services to be healthy (Compose's
-    /// default without).
-    pub fn with_start_timeout(mut self, timeout: Duration) -> Self {
-        self.run.wait_timeout = Some(timeout);
-        self.rebuild();
-        self
-    }
-
-    /// The host, not checking that an instance's host ports are free before it starts (a
-    /// fake engine binds none).
-    pub fn without_port_probe(mut self) -> Self {
-        self.run.port_probe = false;
-        self.rebuild();
-        self
-    }
-
-    /// Build [`Self::instances`] from the host's configuration.
-    pub(crate) fn rebuild(&mut self) {
-        self.instances = build_instances(
-            &self.store,
-            &self.engine,
-            &self.run,
-            self.neon.as_ref(),
-            #[cfg(feature = "token-endpoint")]
-            &self.endpoints,
-        );
     }
 
     /// For a revision on the Kubernetes target: the kube context the instance runs on (`bind`,
@@ -742,7 +594,7 @@ impl Host {
         let context = &revision.manifest().context;
         if context.target != olai_stack_topology::TargetId::kubernetes() {
             return match bind {
-                Some(b) => Err(RunError::Kubernetes {
+                Some(b) => Err(Error::Kubernetes {
                     message: format!(
                         "{} r{} runs on `{}`, not on a kube context like `{}`",
                         env.name,
@@ -756,18 +608,16 @@ impl Host {
         }
         let binding = match bind {
             Some(b) => b.clone(),
-            None => {
-                crate::kube::binding_of(instance).ok_or_else(|| RunError::NeedsKubeContext {
-                    env: env.name.clone(),
-                })?
-            }
+            None => crate::kube::binding_of(instance).ok_or_else(|| Error::NeedsKubeContext {
+                env: env.name.clone(),
+            })?,
         };
         self.check_kube(&binding, context.kubernetes.host_access)
             .await?;
         if bind.is_none() || crate::kube::binding_of(instance).as_ref() == Some(&binding) {
             return Ok(Vec::new());
         }
-        let config = serde_json::to_value(&binding).map_err(|e| RunError::Other {
+        let config = serde_json::to_value(&binding).map_err(|e| Error::Other {
             message: e.to_string(),
         })?;
         let mut sources: Vec<olai_stack_state::SourceBinding> = instance
@@ -835,18 +685,12 @@ impl Host {
         if problems.is_empty() {
             Ok(())
         } else {
-            Err(RunError::Toolchain { problems })
+            Err(Error::Toolchain { problems })
         }
     }
 
-    fn neon_binding(&self) -> Result<&Arc<neon::NeonEnvironments>> {
-        self.neon.as_ref().ok_or_else(|| RunError::Neon {
-            message: "the Neon CLI isn't available (see the doctor)".into(),
-        })
-    }
-
     /// The [`ServiceKeys`] of a revision planned with `catalog`, needing `req` of a branch.
-    pub fn keys(&self, catalog: &Catalog, req: &NeonRequirements) -> ServiceKeys {
+    pub(crate) fn keys(&self, catalog: &Catalog, req: &NeonRequirements) -> ServiceKeys {
         ServiceKeys::new(catalog, req)
     }
 
@@ -865,7 +709,7 @@ impl Host {
 
     /// Revision `revision` of environment `env_id`, planned without a placement or secrets,
     /// and the catalog it plans with ([`revision_catalog`]).
-    pub fn revision_plan(&self, env_id: &str, revision: u32) -> Result<(Plan, Catalog)> {
+    pub(crate) fn revision_plan(&self, env_id: &str, revision: u32) -> Result<(Plan, Catalog)> {
         let revision = self.store.revision(&env_id_of(env_id), revision)?;
         let catalog = revision_catalog(&revision);
         let plan = revision
@@ -894,7 +738,7 @@ impl Host {
         if wanted.is_empty() && keys.is_empty() {
             return Ok(Vec::new());
         }
-        let sink = self.run.secrets.as_deref().ok_or_else(|| RunError::Other {
+        let sink = self.run.secrets.as_deref().ok_or_else(|| Error::Other {
             message: format!(
                 "{} must be minted and there is no keychain to keep it in",
                 wanted
@@ -966,7 +810,7 @@ impl Host {
     /// The secrets the head revision of `env_id` declares that nothing sets yet (no variable
     /// in the workspace, the environment, the revision, this machine's local vars or the
     /// head's instance's overrides, not in this process's environment), as a start would find
-    /// them: `required` ones fail it ([`RunError::MissingSecrets`]), `optional` ones only
+    /// them: `required` ones fail it ([`Error::MissingSecrets`]), `optional` ones only
     /// leave a feature out. Minted ones and keyrings aren't listed: a start makes them. Nor
     /// are those an instance takes from a source (the token endpoint's URL, a Neon branch's
     /// gateway).
@@ -1041,7 +885,7 @@ impl Host {
     fn service_keys(&self, env: &EnvironmentId, revision: u32) -> Result<ServiceKeys> {
         match self.requirements(env, revision) {
             Ok((_, keys)) => Ok(keys),
-            Err(RunError::Other { .. }) => {
+            Err(Error::Other { .. }) => {
                 let revision = self.store.revision(env, revision)?;
                 Ok(self.keys(&revision_catalog(&revision), &NeonRequirements::default()))
             }
@@ -1070,24 +914,22 @@ impl Host {
             return Ok(Vec::new());
         };
         let keys = self.service_keys(&instance.environment, instance.revision)?;
-        Ok(self.neon_binding()?.function_roots(&binding, &keys).await?)
+        self.neon_binding()?.function_roots(&binding, &keys).await
     }
 
     /// Before branch `branch_id` goes: unbind the workspace's stopped instances on it.
     /// Refused while one of them runs.
-    pub async fn release_branch(&self, workspace_id: &str, branch_id: &str) -> Result<()> {
+    pub async fn release_neon_branch(&self, workspace_id: &str, branch_id: &str) -> Result<()> {
         let ws = WorkspaceId(workspace_id.to_owned());
         let mut bound = Vec::new();
         for env in self.store.environments(&ws)? {
             for instance in self.store.instances_of(&env.id)? {
                 if neon::binding_of(&instance).is_some_and(|b| b.branch == branch_id) {
                     if instance.desired == Desired::Running {
-                        return Err(RunError::Neon {
-                            message: format!(
-                                "{} #{} runs on the branch: stop it first",
-                                env.name, instance.revision
-                            ),
-                        });
+                        return Err(Error::invalid(format!(
+                            "{} #{} runs on the branch: stop it first",
+                            env.name, instance.revision
+                        )));
                     }
                     bound.push(instance);
                 }
@@ -1099,22 +941,13 @@ impl Host {
         Ok(())
     }
 
-    /// The branch the environment's instances are bound to: its head revision's instance's,
-    /// else any of its instances'.
-    pub fn branch_binding(&self, env_id: &str) -> Result<Option<NeonBinding>> {
-        let env = self.store.environment(&env_id_of(env_id))?;
-        let mut instances = self.store.instances_of(&env.id)?;
-        instances.sort_by_key(|i| Some(i.revision) != env.head);
-        Ok(instances.iter().find_map(neon::binding_of))
-    }
-
     /// Undo the instance's branch binding (its credentials revoked).
     pub async fn unbind(&self, instance_id: &str) -> Result<()> {
         let instance = self.store.instance(&self::instance_id(instance_id))?;
         if neon::binding_of(&instance).is_none() {
             return Ok(());
         }
-        Ok(self.neon_binding()?.unbind_instance(&instance).await?)
+        self.neon_binding()?.unbind_instance(&instance).await
     }
 
     /// The instance's effective environment, as it launches (or launched) with it: the
@@ -1135,7 +968,7 @@ impl Host {
     /// Start a revision of the environment (the head, unless `opts` names one): reuse its
     /// instance (the one wanted running, else any), or create one, then lease a slot, render
     /// and `up` it, waiting for health. A failed `up` leaves it wanted running: what came up
-    /// stays to look at, and [`stop`](Self::stop) cleans up.
+    /// stays to look at, and [`stop_environment`](Self::stop_environment) cleans up.
     ///
     /// Before anything starts, the [`StartCheck`] may refuse the revision, and the secrets it
     /// mints and the keyrings it seals under are made ([`secrets`]).
@@ -1147,20 +980,20 @@ impl Host {
     /// With [`bind`](StartOptions::bind), the instance is bound to that Neon branch first; it
     /// stays bound for later starts. A revision that runs on Neon (function-hosted modules,
     /// the branch's Postgres or storage) refuses to start unbound
-    /// ([`RunError::NeedsBranch`]).
-    pub async fn start(&self, env_id: &str, opts: StartOptions<'_>) -> Result<Started> {
+    /// ([`Error::NeedsBranch`]).
+    pub async fn start(&self, env_id: &str, opts: StartOptions) -> Result<Started> {
         let env = self.store.environment(&env_id_of(env_id))?;
         let number = match opts.revision.or(env.head) {
             Some(n) => n,
             None => {
-                return Err(RunError::NoRevision {
+                return Err(Error::NoRevision {
                     env: env.name.clone(),
                 });
             }
         };
         let revision = self.store.revision(&env.id, number)?;
         if let Some(check) = &self.run.start_check {
-            check(&revision).map_err(|message| RunError::Other { message })?;
+            check(&revision).map_err(|message| Error::Invalid { message })?;
         }
         let before = self.store.instances_of(&env.id)?;
         let mut notes = self.ensure_secrets(&env.id, number, &before)?;
@@ -1174,12 +1007,20 @@ impl Host {
             None => self.store.create_instance(&env.id, number)?,
         };
         let (req, keys) = self.requirements(&env.id, number)?;
-        match opts.bind {
+        match &opts.bind {
             Some(to) => {
                 let ws = self.store.workspace_by_id(&env.workspace)?;
                 let binding = self
                     .neon_binding()?
-                    .bind_branch(&ws, &env, &instance, number, to.project, to.branch, &req)
+                    .bind_branch(
+                        &ws,
+                        &env,
+                        &instance,
+                        number,
+                        to.project.as_deref(),
+                        (&to.branch).into(),
+                        &req,
+                    )
                     .await?;
                 notes.push(format!(
                     "bound to Neon branch `{}` ({})",
@@ -1188,7 +1029,7 @@ impl Host {
             }
             None => match neon::binding_of(&instance) {
                 None if !req.is_empty() => {
-                    return Err(RunError::NeedsBranch {
+                    return Err(Error::NeedsBranch {
                         env: env.name.clone(),
                         needs: NeonNeeds::of(&req, &keys).describe(),
                     });
@@ -1206,7 +1047,7 @@ impl Host {
             },
         }
         notes.extend(
-            self.bind_kube(&env, &revision, &instance, opts.kube)
+            self.bind_kube(&env, &revision, &instance, opts.kube.as_ref())
                 .await?,
         );
         if opts.one_at_a_time {
@@ -1255,7 +1096,7 @@ impl Host {
     /// Stop the environment's instances that are wanted running or still have containers
     /// (`compose down`, data volumes kept), then drop the workspace's mesh network if no other
     /// instance uses it.
-    pub async fn stop(&self, env_id: &str) -> Result<()> {
+    pub async fn stop_environment(&self, env_id: &str) -> Result<()> {
         let env = self.store.environment(&env_id_of(env_id))?;
         let ids: Vec<String> = self
             .store
@@ -1263,7 +1104,7 @@ impl Host {
             .into_iter()
             .map(|i| i.id.0)
             .collect();
-        self.down(&ids, false, false).await.map(drop)
+        self.down(&ids, DownOptions::default()).await.map(drop)
     }
 
     /// Stop one instance (data volumes kept), then drop the workspace's mesh network if no
@@ -1277,15 +1118,12 @@ impl Host {
     }
 
     /// Take `instance_ids` down: each that is wanted running or still has containers is
-    /// stopped (with its named volumes when `volumes`), or, with `remove`, removed with its
-    /// tree, its row and its Neon binding's credentials, releasing its slot. Then each
-    /// workspace's mesh network goes if no instance of it is left.
-    pub async fn down(
-        &self,
-        instance_ids: &[String],
-        volumes: bool,
-        remove: bool,
-    ) -> Result<DownReport> {
+    /// stopped (with its named volumes, with [`DownOptions::volumes`]), or, with
+    /// [`DownOptions::remove`], removed with its tree, its row and its Neon binding's
+    /// credentials, releasing its slot. Then each workspace's mesh network goes if no
+    /// instance of it is left.
+    pub async fn down(&self, instance_ids: &[String], opts: DownOptions) -> Result<DownReport> {
+        let DownOptions { volumes, remove } = opts;
         let all = self.store_projects().await?;
         let mut report = DownReport::default();
         let mut workspaces = BTreeSet::new();
@@ -1392,7 +1230,7 @@ impl Host {
             let running = match self.is_running(&id).await {
                 Ok(running) => running,
                 // Deleted from the store.
-                Err(RunError::Other { .. }) => false,
+                Err(Error::Other { .. }) => false,
                 Err(e) => return Err(e),
             };
             if !running {
@@ -1429,7 +1267,7 @@ impl Host {
         let network = format!("trestle-{}-mesh", ws.name);
         let removed = remove_mesh_if_idle(self.instances.engine(), &network, &members)
             .await
-            .map_err(engine_error)?;
+            .map_err(Error::from)?;
         Ok(removed.then_some(network))
     }
 
@@ -1442,7 +1280,7 @@ impl Host {
             .engine()
             .events(&EventFilter::All)
             .await
-            .map_err(engine_error)?;
+            .map_err(Error::from)?;
         Ok(events
             .take_while(|e| futures::future::ready(e.is_ok()))
             .filter_map(|e| {
@@ -1497,7 +1335,7 @@ impl Host {
         let instance = self.store.instance(&self::instance_id(instance_id))?;
         // Asking for a placement leases a slot: an instance without one never ran.
         if instance.slot.is_none() {
-            return Err(RunError::Other {
+            return Err(Error::Other {
                 message: "the instance hasn't been started, so it has no logs".into(),
             });
         }
@@ -1507,7 +1345,7 @@ impl Host {
             .engine()
             .logs(&project, &opts)
             .await
-            .map_err(engine_error)?;
+            .map_err(Error::from)?;
         Ok(lines.map(|line| line.map(LogEntry::from).map_err(|e| e.to_string())))
     }
 
@@ -1533,18 +1371,22 @@ impl Host {
     }
 
     /// The compose project `instance` runs as (computed, so no slot is leased for it).
-    pub fn project_of(&self, instance: &Instance) -> Result<String> {
+    pub(crate) fn project_of(&self, instance: &Instance) -> Result<String> {
         let env = self.store.environment(&instance.environment)?;
         let ws = self.store.workspace_by_id(&env.workspace)?;
         Ok(instance_project(&ws.name, &env.name, instance.revision))
     }
 
-    /// `instances` as `trestle ps` lists them, from one `compose ls` (nothing runs when the
-    /// engine isn't there), sorted by workspace, environment, revision and id.
-    pub async fn summaries(&self, instances: Vec<Instance>) -> Result<Vec<InstanceSummary>> {
+    /// Instances `instance_ids` as `trestle ps` lists them, from one `compose ls` (nothing
+    /// runs when the engine isn't there), sorted by workspace, environment, revision and id.
+    pub async fn instance_summaries(
+        &self,
+        instance_ids: &[String],
+    ) -> Result<Vec<InstanceSummary>> {
         let projects = self.store_projects().await?;
         let mut rows = Vec::new();
-        for i in instances {
+        for id in instance_ids {
+            let i = self.store.instance(&self::instance_id(id))?;
             let env = self.store.environment(&i.environment)?;
             let ws = self.store.workspace_by_id(&env.workspace)?;
             let project = instance_project(&ws.name, &env.name, i.revision);
@@ -1562,7 +1404,7 @@ impl Host {
                 instance: i.id.0,
                 project,
                 slot: i.slot,
-                desired: i.desired,
+                desired: desired_word(i.desired),
                 containers,
             });
         }
@@ -1578,7 +1420,7 @@ impl Host {
     }
 
     /// The workspace's environments, each with its instances and their containers.
-    pub async fn workspace(&self, workspace_id: &str) -> Result<WorkspaceRun> {
+    pub async fn workspace_run(&self, workspace_id: &str) -> Result<WorkspaceRun> {
         let ws = WorkspaceId(workspace_id.to_owned());
         let mut environments = Vec::new();
         let mut engine_problem = None;
@@ -1590,7 +1432,7 @@ impl Host {
                 let ask = engine_problem.is_none();
                 match self.instance_status(&instance, ask).await {
                     Ok(status) => instances.push(status),
-                    Err(RunError::Unavailable { message }) => {
+                    Err(Error::Unavailable { message, .. }) => {
                         engine_problem = Some(message);
                         instances.push(self.instance_status(&instance, false).await?);
                     }
@@ -1624,7 +1466,7 @@ impl Host {
             self.engine
                 .ps(&project)
                 .await
-                .map_err(engine_error)?
+                .map_err(Error::from)?
                 .iter()
                 .map(service_row)
                 .collect()
@@ -1683,16 +1525,6 @@ impl Host {
         None
     }
 
-    /// The instance's revision, planned at its placement (without secrets, which neither the
-    /// gateway URL nor a service's root depend on), as a manifest whose context carries that
-    /// placement, and the catalog it plans with. A front end's service directory reads where
-    /// each module is reached from it.
-    pub fn placed_manifest(&self, instance_id: &str) -> Result<(EnvManifest, Catalog)> {
-        let instance = self.store.instance(&self::instance_id(instance_id))?;
-        let env = self.store.environment(&instance.environment)?;
-        self.placed(&instance, &env.name)
-    }
-
     pub(crate) fn placed(
         &self,
         instance: &Instance,
@@ -1739,8 +1571,8 @@ impl Host {
         Ok((plan.gateway_url(), modules))
     }
 
-    /// The instance, as the current environment.
-    pub fn describe(&self, instance_id: &str) -> Result<CurrentEnvironment> {
+    /// The instance, as the current environment a front end shows.
+    pub fn instance(&self, instance_id: &str) -> Result<CurrentEnvironment> {
         let instance = self.store.instance(&self::instance_id(instance_id))?;
         let env = self.store.environment(&instance.environment)?;
         let workspace = self.store.workspace_by_id(&env.workspace)?;
@@ -1771,7 +1603,7 @@ impl Host {
             Ok(projects) => Ok(projects),
             // Nothing can be running without a daemon.
             Err(e) if e.is_unavailable() => Ok(Vec::new()),
-            Err(e) => Err(engine_error(e)),
+            Err(e) => Err(Error::from(e)),
         }
     }
 
@@ -1869,7 +1701,7 @@ fn revision_plan_error(
     revision: &Revision,
     catalog: &Catalog,
     e: olai_stack_topology::PlanError,
-) -> RunError {
+) -> Error {
     let mut message = e.to_string();
     if revision.release_manifest().is_none() && on_neon(&revision.manifest().selection, catalog) {
         message.push_str(
@@ -1878,5 +1710,5 @@ fn revision_plan_error(
              release",
         );
     }
-    RunError::Other { message }
+    Error::Other { message }
 }
