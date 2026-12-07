@@ -9,17 +9,19 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::Args;
+use olai_stack_host::state::{self, StateError};
+use olai_stack_host::vars;
 use olai_stack_runtime::MaskedVar;
 use olai_stack_state::{Draft, Environment, Revision, Store, VarSet, VarValue, read_env_dir};
 use olai_stack_topology::{
-    Catalog, DistributionManifest, EnvManifest, ModuleId, NeonRelease, PlanCtx,
-    RELEASE_MANIFEST_FILE, Selection, baseline_catalog, baseline_selection,
+    Catalog, DistributionManifest, EnvManifest, ModuleId, PlanCtx, RELEASE_MANIFEST_FILE,
+    Selection, baseline_selection,
 };
 use serde::Serialize;
 
 use super::env::{map_plan_err, parse_knob_override};
 use super::output::emit;
-use super::state::{Ctx, environment_keychain_refs, with_instances_hint};
+use super::state::{Ctx, with_instances_hint};
 use super::target::{Rev, Target, revision};
 use super::util::ensure_writable_dir;
 use super::var::{VarRow, var_rows};
@@ -153,13 +155,7 @@ pub struct RmArgs {
 /// The catalog a draft or revision plans against: the baseline with its module manifests
 /// merged over it.
 pub(super) fn catalog_for(modules: &BTreeMap<String, String>) -> Result<Catalog> {
-    let mut catalog = baseline_catalog();
-    for (path, text) in modules {
-        let custom = Catalog::from_manifests([text.as_str()])
-            .map_err(|e| Error::other(format!("module manifest `{path}`: {e}")))?;
-        catalog = catalog.merge(custom);
-    }
-    Ok(catalog)
+    Ok(state::catalog_for(modules)?)
 }
 
 /// Plan `rev` without secrets, against its module manifests and with its release manifest
@@ -167,16 +163,6 @@ pub(super) fn catalog_for(modules: &BTreeMap<String, String>) -> Result<Catalog>
 /// keys plans with, so it agrees with `env render`.
 pub(super) fn plan_revision(rev: &Revision) -> Result<olai_stack_topology::Plan> {
     rev.plan(&catalog_for(rev.modules())?).map_err(map_plan_err)
-}
-
-/// Check that `draft` plans (without secrets, so hosted references stay as they are), with
-/// its release manifest: one that doesn't fit its pin or its functions is refused here, as
-/// `env render` refuses it.
-fn validate(draft: &Draft) -> Result<()> {
-    catalog_for(&draft.modules)?
-        .plan(&draft.manifest.selection, &draft.plan_ctx()?)
-        .map(drop)
-        .map_err(map_plan_err)
 }
 
 /// The text of the release manifest at `path`, checked to be one.
@@ -221,8 +207,7 @@ pub(super) fn run_create(args: CreateArgs) -> Result<()> {
             Draft::new(EnvManifest::new(selection, PlanCtx::default()))
         }
     };
-    validate(&draft)?;
-    ctx.store.create_environment(&ws.id, &name, draft)?;
+    ctx.host().create_environment_from(&ws.id.0, &name, draft)?;
     println!(
         "created {}/{name} (a draft; nothing committed yet)",
         ws.name
@@ -231,15 +216,24 @@ pub(super) fn run_create(args: CreateArgs) -> Result<()> {
     Ok(())
 }
 
-/// Change the target's draft with `f`, check it still plans, and write it.
+/// Change the target's draft with `f`, and write it if it still plans (with its release, when
+/// it goes onto Neon).
 fn edit(target: &Target, f: impl FnOnce(&mut Draft) -> Result<()>) -> Result<()> {
     let ctx = Ctx::open()?;
     target.no_rev()?;
     let (_, env) = target.environment(&ctx.store)?;
-    ctx.store.modify_draft(&env.id, |draft| {
-        f(draft)?;
-        validate(draft)
-    })?;
+    let mut failed = None;
+    let edited = ctx.host().modify_draft(&env.id.0, |draft| {
+        f(draft).map_err(|e| {
+            let message = e.to_string();
+            failed = Some(e);
+            StateError::Invalid { message }
+        })
+    });
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    edited?;
     println!("updated the draft of {target}");
     Ok(())
 }
@@ -269,25 +263,13 @@ pub(super) fn run_remove_module(args: ModulesArgs) -> Result<()> {
 /// `env set-release`: store a release manifest with the draft and pin its version, so a pin
 /// bump is one edit and one commit.
 pub(super) fn run_set_release(args: SetReleaseArgs) -> Result<()> {
-    let (text, manifest) = read_release_manifest(&args.manifest)?;
-    edit(&args.target, |draft| {
-        let release = draft
-            .manifest
-            .context
-            .neon_release
-            .get_or_insert_with(|| NeonRelease {
-                version: String::new(),
-                repository: None,
-                web_origin: None,
-            });
-        release.version = manifest
-            .version
-            .strip_prefix('v')
-            .unwrap_or(&manifest.version)
-            .to_owned();
-        draft.release_manifest = Some(text);
-        Ok(())
-    })
+    let (text, _) = read_release_manifest(&args.manifest)?;
+    let ctx = Ctx::open()?;
+    args.target.no_rev()?;
+    let (_, env) = args.target.environment(&ctx.store)?;
+    ctx.host().set_release_manifest(&env.id.0, text)?;
+    println!("updated the draft of {}", args.target);
+    Ok(())
 }
 
 pub(super) fn run_set_knob(args: SetKnobArgs) -> Result<()> {
@@ -325,39 +307,32 @@ fn revision_toml(env: &Environment, rev: &Revision) -> Result<String> {
     toml_as(env, rev.manifest())
 }
 
-/// Whether the environment's draft would commit as something other than `rev`.
+/// Whether the environment's draft would commit as something other than `rev` (a rename
+/// alone doesn't).
 pub(super) fn draft_differs(env: &Environment, rev: &Revision) -> Result<bool> {
-    Ok(draft_toml(env)? != revision_toml(env, rev)?
-        || &env.draft.modules != rev.modules()
-        || &env.draft.vars != rev.vars()
-        || env.draft.release_manifest.as_deref() != rev.release_manifest_json())
+    Ok(state::draft_differs(env, rev)?)
 }
 
 pub(super) fn run_commit(args: CommitArgs) -> Result<()> {
     let ctx = Ctx::open()?;
     args.target.no_rev()?;
     let (ws, env) = args.target.environment(&ctx.store)?;
-    if let Some(head) = env.head {
-        let head = ctx.store.revision(&env.id, head)?;
-        if !draft_differs(&env, &head)? {
+    let rev = match ctx.host().commit_with(&env.id.0, args.message.as_deref()) {
+        Err(StateError::NoChanges { head }) => {
             println!(
-                "nothing to commit: the draft of {}/{} is r{}",
-                ws.name,
-                env.name,
-                head.number()
+                "nothing to commit: the draft of {}/{} is r{head}",
+                ws.name, env.name
             );
             return Ok(());
         }
-    }
-    let rev = ctx
-        .store
-        .commit_draft_with(&env.id, args.message.as_deref())?;
+        other => other?,
+    };
     println!(
         "committed {}/{} r{} ({})",
         ws.name,
         env.name,
-        rev.number(),
-        &rev.digest()[..12]
+        rev.number,
+        &rev.digest[..12]
     );
     Ok(())
 }
@@ -569,11 +544,7 @@ pub(super) fn run_rm(args: RmArgs) -> Result<()> {
         args.force,
         &format!("environment `{}/{}`", ws.name, env.name),
     ))?;
-    let (refs, kept) = super::key::keep_keyrings(environment_keychain_refs(&ctx.store, &env)?);
-    ctx.store.delete_environment(&env.id)?;
-    for r in refs {
-        ctx.secrets().delete(&r.key)?;
-    }
+    let kept = ctx.host().delete_environment(&env.id.0)?;
     super::key::report_kept(&kept);
     println!("deleted {}/{}", ws.name, env.name);
     Ok(())
@@ -622,7 +593,7 @@ pub(super) fn run_show(args: ShowArgs) -> Result<()> {
         return emit(args.json, "effective_env", &detail, |d| {
             println!("{}/{}@{} ({})", d.workspace, d.name, d.revision, d.instance);
             for (k, v) in &d.vars {
-                println!("{k}={}  [{}]", v.value, layer_name(&v.provenance));
+                println!("{k}={}  [{}]", v.value, vars::layer_name(&v.provenance));
             }
         });
     }
@@ -683,22 +654,6 @@ pub(super) fn run_show(args: ShowArgs) -> Result<()> {
             println!("var {v}");
         }
     })
-}
-
-fn layer_name(layer: &olai_stack_runtime::Layer) -> String {
-    use olai_stack_runtime::Layer;
-    match layer {
-        Layer::CatalogDefaults => "catalog defaults".into(),
-        Layer::RevisionManifest => "revision manifest".into(),
-        Layer::Placement => "placement".into(),
-        Layer::ClientEnv => "client env".into(),
-        Layer::WorkspaceVars => "workspace vars".into(),
-        Layer::EnvironmentVars => "environment vars".into(),
-        Layer::RevisionVars => "revision vars".into(),
-        Layer::LocalVars => "local vars".into(),
-        Layer::Source(name) => format!("source:{name}"),
-        Layer::InstanceOverrides => "instance overrides".into(),
-    }
 }
 
 /// The effective environment of revision `number`: that of its instance, or of a throwaway one

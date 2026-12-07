@@ -13,7 +13,7 @@ use olai_stack_state::{Desired, Store, Workspace};
 use serde::Serialize;
 
 use super::output::emit;
-use super::state::{Ctx, any_running, with_instances_hint, workspace_keychain_refs};
+use super::state::{Ctx, any_running, with_instances_hint};
 use super::target::find_workspace;
 use super::util::ensure_writable_dir;
 use super::var::{VarRow, var_rows};
@@ -396,11 +396,10 @@ async fn run_rm(ctx: &Ctx, args: RmArgs) -> Result<()> {
         &format!("workspace `{}`", ws.name),
     )
     .await?;
-    let (refs, kept) = super::key::keep_keyrings(workspace_keychain_refs(&ctx.store, &ws)?);
+    let (refs, kept) =
+        super::key::keep_keyrings(olai_stack_host::vars::workspace_refs(&ctx.store, &ws)?);
     ctx.store.delete_workspace(&ws.id)?;
-    for r in refs {
-        ctx.secrets().delete(&r.key)?;
-    }
+    ctx.host().forget_secrets(refs)?;
     super::key::report_kept(&kept);
     if ws.mesh {
         forget_mesh(ctx, &ws.name).await;

@@ -164,6 +164,18 @@ impl From<olai_stack_host::models::Error> for Error {
     }
 }
 
+impl From<olai_stack_host::state::StateError> for Error {
+    fn from(e: olai_stack_host::state::StateError) -> Self {
+        Error::Other(e.to_string())
+    }
+}
+
+impl From<olai_stack_host::planner::PlanError> for Error {
+    fn from(e: olai_stack_host::planner::PlanError) -> Self {
+        Error::Other(e.to_string())
+    }
+}
+
 impl From<olai_stack_host::run::RunError> for Error {
     fn from(e: olai_stack_host::run::RunError) -> Self {
         Error::Run(e)

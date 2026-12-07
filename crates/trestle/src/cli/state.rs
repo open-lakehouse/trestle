@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use olai_stack_host::Host;
 use olai_stack_host::neon::{NeonEnvironments, ProjectDefaults, SecretSink};
+use olai_stack_host::release::{ReleaseDefaults, Releases};
 use olai_stack_host::run::HostEngine;
 use olai_stack_runtime::neon::{NeonCli, NeonError};
 use olai_stack_runtime::{
@@ -16,10 +17,7 @@ use olai_stack_runtime::{
     Instances, LogLine, LogOptions, ProjectStatus, SecretError, SecretProvider, SecretProviders,
     SecretValue, ServiceStatus, UpOptions, instance_project,
 };
-use olai_stack_state::{
-    DB_FILE, Environment, Instance, SecretRef, Store, TRESTLE_HOME_VAR, VarSet, VarValue,
-    Workspace, trestle_home,
-};
+use olai_stack_state::{DB_FILE, Instance, Store, TRESTLE_HOME_VAR, trestle_home};
 
 use crate::error::{Error, Result};
 
@@ -27,7 +25,7 @@ use crate::error::{Error, Result};
 pub(super) const KEYCHAIN_SERVICE: &str = "trestle";
 
 /// The provider name secret references to the keychain carry.
-pub(super) const KEYCHAIN: &str = "keychain";
+pub(super) use olai_stack_host::vars::KEYCHAIN;
 
 /// Test seam (feature `test-engine`): run on a [`FakeEngine`](olai_stack_runtime::FakeEngine)
 /// whose running projects persist in this JSON file between invocations.
@@ -37,6 +35,15 @@ const FAKE_ENGINE_VAR: &str = "TRESTLE_FAKE_ENGINE";
 /// Test seam (feature `test-engine`): keep "keychain" secrets in this JSON file.
 #[cfg(feature = "test-engine")]
 const FAKE_KEYCHAIN_VAR: &str = "TRESTLE_FAKE_KEYCHAIN";
+
+/// Test seam (feature `test-engine`): fetch every release from this directory of a release's
+/// assets, so no test reaches GitHub.
+#[cfg(feature = "test-engine")]
+const FAKE_RELEASES_VAR: &str = "TRESTLE_FAKE_RELEASES";
+
+/// What a release that can't be fetched says to do, from the CLI.
+const RELEASE_HINT: &str =
+    "store the release's manifest.json with `trestle env set-release <ws>/<env> --manifest <file>`";
 
 /// The attached shared state `--state` (or `TRESTLE_STATE`) names, set once per run.
 static SELECTED_STATE: OnceLock<Option<String>> = OnceLock::new();
@@ -164,7 +171,8 @@ fn host(store: &Arc<Store>, engine: &CliEngine, secrets: &SecretStore, home: &Pa
         .with(secrets.clone());
     let mut host = Host::new(Arc::clone(store), Arc::new(engine.clone()))
         .with_home(home)
-        .with_secrets(Arc::new(secrets.clone()), providers);
+        .with_secrets(Arc::new(secrets.clone()), providers)
+        .with_releases(Arc::new(releases()));
     // Instances bound to a Neon branch take its overlay. Without the Neon CLI nothing can be
     // bound, and a pure compose environment never needs it.
     if let Ok(neon) = NeonCli::new() {
@@ -179,6 +187,20 @@ fn host(store: &Arc<Store>, engine: &CliEngine, secrets: &SecretStore, home: &Pa
     } else {
         host
     }
+}
+
+/// The CLI's releases: from GitHub, pinning nothing for you, a pin without a repository
+/// naming `TRESTLE_RELEASE_REPOSITORY`'s.
+fn releases() -> Releases {
+    let defaults = ReleaseDefaults {
+        hint: Some(RELEASE_HINT.into()),
+        ..ReleaseDefaults::from_env()
+    };
+    #[cfg(feature = "test-engine")]
+    if let Some(dir) = std::env::var_os(FAKE_RELEASES_VAR) {
+        return Releases::from_dir(defaults, PathBuf::from(dir));
+    }
+    Releases::github(defaults)
 }
 
 /// `e` with a hint at what to do about it.
@@ -425,43 +447,6 @@ fn write_file_secrets(path: &Path, map: &BTreeMap<String, String>) -> Result<()>
 
 fn secret_err(e: SecretError) -> Error {
     Error::other(format!("keychain: {e}"))
-}
-
-/// Every keychain reference `vars` holds.
-pub(super) fn keychain_refs(vars: &VarSet) -> impl Iterator<Item = &SecretRef> {
-    vars.0.values().filter_map(|v| match v {
-        VarValue::Secret(r) if r.provider == KEYCHAIN => Some(r),
-        _ => None,
-    })
-}
-
-/// Every keychain reference the workspace and its environments (drafts and revisions) hold.
-pub(super) fn workspace_keychain_refs(store: &Store, ws: &Workspace) -> Result<Vec<SecretRef>> {
-    let mut refs: Vec<SecretRef> = keychain_refs(&ws.vars).cloned().collect();
-    for env in store.environments(&ws.id)? {
-        refs.extend(environment_keychain_refs(store, &env)?);
-    }
-    Ok(refs)
-}
-
-/// Every keychain reference the environment (its vars, this machine's own, its draft and
-/// revisions) holds.
-pub(super) fn environment_keychain_refs(
-    store: &Store,
-    env: &Environment,
-) -> Result<Vec<SecretRef>> {
-    let local = store.local_vars(&env.id)?;
-    let mut refs: Vec<SecretRef> = keychain_refs(&env.vars)
-        .chain(keychain_refs(&local))
-        .chain(keychain_refs(&env.draft.vars))
-        .cloned()
-        .collect();
-    for rev in store.revisions(&env.id)? {
-        refs.extend(keychain_refs(rev.vars()).cloned());
-    }
-    refs.sort();
-    refs.dedup();
-    Ok(refs)
 }
 
 /// `e` as a CLI error. A rename or mesh change of `target` that its instances block gets a
