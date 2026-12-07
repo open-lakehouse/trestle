@@ -171,6 +171,10 @@ pub(super) fn secret_target(
 
 fn run_set(ctx: &Ctx, args: SetArgs) -> Result<()> {
     let mut var_target = target_of(ctx, &args.target, args.draft, args.local)?;
+    // Where a secret goes (or that it can't go there) is said before any value is read.
+    if args.secret {
+        var_target = route_secret(ctx, &args.target, args.draft, var_target, args.shared)?;
+    }
     let mut changes = Vec::new();
     for var in &args.vars {
         if args.secret {
@@ -197,9 +201,6 @@ fn run_set(ctx: &Ctx, args: SetArgs) -> Result<()> {
             super::key::refuse_keyring_var(key, "trestle var set")?;
             changes.push((key.to_owned(), VarInput::Literal(value.to_owned())));
         }
-    }
-    if args.secret {
-        var_target = route_secret(ctx, &args.target, args.draft, var_target, args.shared)?;
     }
     let wrote = ctx
         .host()
