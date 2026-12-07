@@ -48,6 +48,7 @@ use serde::{Deserialize, Serialize};
 
 mod augment;
 pub(crate) use augment::NEON_AUTH_MODULE;
+pub use augment::on_neon;
 mod bind;
 mod client_env;
 mod demands;

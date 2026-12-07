@@ -1,0 +1,174 @@
+//! The native half of the planner parity test: the environment editor's planner, as a native
+//! host runs it (`serde_json` in and out), on the cases of `fixtures/editor.json`, must give
+//! the outputs recorded there. `tests/parity.rs` runs the same cases through the wasm
+//! bindings, so the browser's planner and a native one give the editor the same JSON.
+//!
+//! `BLESS=1 cargo test -p stack-topology-wasm --test editor_fixture` regenerates the fixture.
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use olai_stack_topology::projection::editor;
+use serde_json::{Value, json};
+
+fn fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/editor.json")
+}
+
+/// The calls the fixture records, by the binding they go through and its arguments.
+fn cases() -> Vec<(&'static str, &'static str, Value)> {
+    let hybrid = include_str!("../../../test/scenarios/hybrid/env.toml");
+    vec![
+        ("catalog", "catalog", json!({})),
+        (
+            "the default selection",
+            "plan",
+            json!({ "selection": editor::catalog().default_selection }),
+        ),
+        (
+            "knobs, a hosted provider, a platform feature, a context and a target",
+            "plan",
+            json!({
+                "selection": {
+                    "modules": ["hosted-postgres", "rustfs", "mlflow"],
+                    "knob_overrides": { "mlflow": { "upstream": "keys" }, "rustfs": { "generic_endpoint_env": "true" } },
+                    "hosted": {
+                        "hosted-postgres": {
+                            "cloud": "aws",
+                            "vendor": "aws-rds",
+                            "connection": {
+                                "kind": "postgres",
+                                "host": "db.example.com",
+                                "port": 5432,
+                                "username": "lakehouse",
+                                "password": "${PG_PASSWORD}"
+                            }
+                        }
+                    },
+                    "platform": { "observability": true }
+                },
+                "target": "compose",
+                "context": { "env_name": "alpha", "project_name": "ws-alpha" }
+            }),
+        ),
+        (
+            "a module id from before a rename",
+            "plan",
+            json!({ "selection": { "modules": ["postgres", "rustfs", "unity-catalog"] } }),
+        ),
+        (
+            "a bundle with fresh credentials",
+            "bundle",
+            json!({
+                "selection": { "modules": ["postgres"] },
+                "credentials": {},
+                "context": { "env_name": "beta" }
+            }),
+        ),
+        (
+            "a saved manifest",
+            "planManifest",
+            json!({ "manifest": hybrid }),
+        ),
+        (
+            "a selection that isn't one",
+            "plan",
+            json!({ "selection": { "modules": 7 } }),
+        ),
+        (
+            "an unknown module",
+            "plan",
+            json!({ "selection": { "modules": ["no-such-module"] } }),
+        ),
+    ]
+}
+
+/// What the call gives a native host: the DTO as `serde_json` serializes it, or the error's
+/// message.
+fn native(call: &str, args: &Value) -> Result<Value, String> {
+    let selection = || editor::selection(args["selection"].clone());
+    let context = || {
+        editor::context(
+            args.get("context").cloned(),
+            args.get("target").and_then(Value::as_str),
+        )
+    };
+    let out = match call {
+        "catalog" => Ok(serde_json::to_value(editor::catalog()).unwrap()),
+        "plan" => selection()
+            .and_then(|s| editor::plan(&s, &context()?))
+            .map(|dto| serde_json::to_value(dto).unwrap()),
+        "bundle" => {
+            let credentials: BTreeMap<String, String> =
+                serde_json::from_value(args["credentials"].clone()).unwrap();
+            selection()
+                .and_then(|s| {
+                    let creds = editor::credentials(credentials)?;
+                    editor::bundle(&s, context()?, &creds)
+                })
+                .map(|dto| serde_json::to_value(dto).unwrap())
+        }
+        "planManifest" => editor::plan_manifest(args["manifest"].as_str().unwrap())
+            .map(|dto| serde_json::to_value(dto).unwrap()),
+        other => panic!("no call {other}"),
+    };
+    out.map_err(|e| e.to_string())
+}
+
+fn generated() -> String {
+    let cases: Vec<Value> = cases()
+        .into_iter()
+        .map(|(name, call, args)| {
+            let mut case = json!({ "name": name, "call": call, "args": args });
+            match native(call, &args) {
+                Ok(output) => case["output"] = output,
+                Err(message) => case["error"] = Value::String(message),
+            }
+            case
+        })
+        .collect();
+    let doc = json!({
+        "$comment": "Generated by crates/stack-topology-wasm/tests/editor_fixture.rs (BLESS=1 to regenerate); tests/parity.rs checks the wasm planner against it.",
+        "cases": cases,
+    });
+    serde_json::to_string_pretty(&doc).unwrap() + "\n"
+}
+
+#[test]
+fn the_native_planner_gives_the_recorded_outputs() {
+    let generated = generated();
+    let path = fixture_path();
+    if std::env::var_os("BLESS").is_some() {
+        std::fs::write(&path, &generated).unwrap();
+        return;
+    }
+    let recorded = std::fs::read_to_string(&path).unwrap_or_default();
+    let recorded: Value = serde_json::from_str(&recorded).unwrap_or(Value::Null);
+    let generated: Value = serde_json::from_str(&generated).unwrap();
+    assert!(
+        recorded == generated,
+        "{} is stale: BLESS=1 cargo test -p stack-topology-wasm --test editor_fixture",
+        path.display()
+    );
+}
+
+#[test]
+fn the_fixture_covers_every_binding_and_both_errors() {
+    let cases = cases();
+    for call in ["catalog", "plan", "bundle", "planManifest"] {
+        assert!(cases.iter().any(|(_, c, _)| *c == call), "{call}");
+    }
+    let errors: Vec<String> = cases
+        .iter()
+        .filter_map(|(_, call, args)| native(call, args).err())
+        .collect();
+    assert!(
+        errors.iter().any(|e| e.starts_with("invalid selection")),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| e.contains("no-such-module")),
+        "{errors:?}"
+    );
+}

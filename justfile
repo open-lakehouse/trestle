@@ -243,6 +243,14 @@ build-stack-wasm:
     --out-dir node/stack-wasm/pkg \
     target/wasm32-unknown-unknown/release/stack_topology_wasm.wasm
 
+# The wasm bindings, under node, must give what the native planner recorded in
+# crates/stack-topology-wasm/tests/fixtures/editor.json (`BLESS=1 cargo test -p
+# stack-topology-wasm --test editor_fixture` re-records it). Needs `just setup-wasm`.
+# Run the planner parity test (wasm vs native)
+test-stack-wasm:
+  CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+    cargo test -p stack-topology-wasm --target wasm32-unknown-unknown
+
 # Install the node workspace dependencies (Bun).
 ui-install:
   cd node && bun install

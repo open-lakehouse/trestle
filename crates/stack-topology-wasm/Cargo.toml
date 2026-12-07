@@ -27,6 +27,17 @@ olai-stack-topology = { path = "../stack-topology", version = "0.0.32", default-
 # projection core stays natively testable.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = { workspace = true }
+serde = { workspace = true }
 serde-wasm-bindgen = { workspace = true }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true }
+
+[dev-dependencies]
+# The parity test's fixture (tests/editor_fixture.rs natively, tests/parity.rs on wasm32).
+serde_json = { workspace = true }
+
+# The wasm half of the parity test, run under node by `wasm-bindgen-test-runner`, which
+# `wasm-bindgen-cli` installs (kept in lockstep with `wasm-bindgen`; see the root Cargo.toml).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = { workspace = true }
+wasm-bindgen-test = { workspace = true }

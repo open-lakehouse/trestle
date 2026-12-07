@@ -159,9 +159,11 @@ fn default_provider(
 /// The module that signs users in with a Neon branch's Neon Auth (see [`default_provider`]).
 pub(crate) const NEON_AUTH_MODULE: &str = "neon-auth";
 
-/// Whether some module `selection` lists is hosted by a Neon vendor: configured so
-/// (`[selection.hosted]`), or by its own default (`neon-storage`).
-fn on_neon(selection: &Selection, catalog: &Catalog) -> bool {
+/// Whether `selection` runs partly on Neon: some module it lists is hosted by a Neon vendor,
+/// configured so (`[selection.hosted]`), or by its own default (`neon-storage`). Such an
+/// environment plans from its release ([`PlanCtx::release_manifest`](crate::PlanCtx)), and its
+/// identity defaults to the branch's Neon Auth.
+pub fn on_neon(selection: &Selection, catalog: &Catalog) -> bool {
     selection
         .hosted
         .values()

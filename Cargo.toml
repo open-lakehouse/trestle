@@ -45,6 +45,9 @@ chrono = { version = "0.4", features = ["serde"] }
 # console). Only pulled in by the wasm crate, and only on wasm32.
 console_error_panic_hook = "0.1"
 futures = "0.3"
+# The wasm planner's parity test (`stack-topology-wasm/tests/parity.rs`): `JSON.stringify` of
+# what the bindings return. In lockstep with `wasm-bindgen`.
+js-sys = "=0.3.103"
 itertools = "0.14"
 pbjson = "0.9"
 pbjson-types = "0.9"
@@ -78,9 +81,13 @@ tracing = { version = "0.1", features = ["log"] }
 url = { version = "2.5", features = ["serde", "std"], default-features = false }
 uuid = { version = "1", features = ["serde"] }
 # The wasm-bindgen crate MUST be kept in lockstep with the installed `wasm-bindgen-cli`
-# (`just setup-wasm` installs the matching CLI). Pinned exactly so `cargo build` +
+# (`just setup-wasm` installs the matching CLI, CI's Wasm32 job checks it), and with
+# `js-sys` and `wasm-bindgen-test` below. Pinned exactly so `cargo build` +
 # `wasm-bindgen` agree on the ABI schema. Only the wasm crate depends on it, on wasm32.
 wasm-bindgen = "=0.2.126"
+# The test harness of the same wasm-bindgen release (its `wasm-bindgen-test-runner` comes with
+# `wasm-bindgen-cli`).
+wasm-bindgen-test = "=0.3.76"
 zeroize = { version = "1.8", features = ["derive"] }
 
 # Local dev/test builds: line tables for workspace crates, so panics and
