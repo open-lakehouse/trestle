@@ -18,7 +18,7 @@ token-endpoint = ["dep:axum", "tokio/net", "tokio/rt", "tokio/sync"]
 # `specta::Type` on the doctor's and the Databricks profiles' types, for a front end that
 # generates TypeScript bindings with specta. Needs Rust 1.93 (the pinned specta release
 # candidate's), above the crate's MSRV.
-specta = ["dep:specta"]
+specta = ["dep:specta", "dep:specta-typescript"]
 # `SecretSink` for olai-stack-runtime's `KeychainProvider`: the Neon binding keeps its
 # credentials' secrets in the OS keychain.
 keychain = ["olai-stack-runtime/keychain"]
@@ -64,6 +64,8 @@ sha2 = "0.10"
 # Pinned exactly: specta's release candidates break between versions, and a front end's
 # bindings need the one it generates with.
 specta = { version = "=2.0.0-rc.26", features = ["derive"], optional = true }
+# `Json`'s `unknown` type in generated TypeScript; the release paired with that specta.
+specta-typescript = { version = "=0.0.13", optional = true }
 tar = "0.4"
 tower = { version = "0.5", default-features = false, features = ["util"], optional = true }
 # A release's function zips.
