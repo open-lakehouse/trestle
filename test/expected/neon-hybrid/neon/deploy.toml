@@ -9,7 +9,7 @@ functions = ["headwaters", "authz", "unitycatalog"]
 version = "0.0.8"
 
 [web]
-origin = "https://luminescent-lakehouse.vercel.app"
+origin = "https://auth.example.com"
 
 [auth]
 trusted_domains = ["https://neon-hybrid.localhost:9080"]

@@ -25,6 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
+use olai_stack_host::release::{RELEASE_WEB_ORIGIN_VAR, ReleaseDefaults};
 use olai_stack_topology::projection::export::{
     ExportMeta, Generator, catalog_export, catalog_export_json, plan_export, plan_export_json,
 };
@@ -162,9 +163,10 @@ pub struct EnvNewArgs {
     pub data_root: Option<String>,
 
     /// The release the environment's Neon Functions deploy from (`[context.neon_release]`),
-    /// of the repository TRESTLE_RELEASE_REPOSITORY names (`owner/name`). With that release's
+    /// of the repository TRESTLE_RELEASE_REPOSITORY names (`owner/name`), its sign-in pages
+    /// served from TRESTLE_RELEASE_WEB_ORIGIN (`https://…`). With that release's
     /// `manifest.json` saved as `neon-manifest.json` beside env.toml, rendering writes their
-    /// deploy repository under `neon/`.
+    /// deploy repository under `neon/`, which needs the web origin.
     #[clap(long, value_name = "VERSION")]
     pub neon_release: Option<String>,
 
@@ -392,12 +394,14 @@ pub(super) fn new_env(
         ctx.data_root = root.clone();
     }
     if let Some(version) = &args.neon_release {
-        // Of TRESTLE_RELEASE_REPOSITORY's repository, so the deploy repository it renders
-        // names where to fetch it.
+        // Of TRESTLE_RELEASE_REPOSITORY's repository and TRESTLE_RELEASE_WEB_ORIGIN's origin,
+        // so the deploy repository it renders names where to fetch it and where its sign-in
+        // pages are.
+        let defaults = ReleaseDefaults::from_env();
         ctx.neon_release = Some(NeonRelease {
             version: version.clone(),
-            repository: olai_stack_host::release::ReleaseDefaults::from_env().repository,
-            web_origin: None,
+            repository: defaults.repository,
+            web_origin: defaults.web_origin,
         });
     }
     for (role, providers) in &args.prefer {
@@ -929,6 +933,12 @@ pub(super) fn render_env(
 
     manifest.context.secrets = Some(load_secrets(dir)?);
     manifest.context.release_manifest = load_release_manifest(dir)?;
+    // A pin without a web origin takes TRESTLE_RELEASE_WEB_ORIGIN's, as the state store's do.
+    if let Some(pin) = &mut manifest.context.neon_release
+        && pin.web_origin.is_none()
+    {
+        pin.web_origin = ReleaseDefaults::from_env().web_origin;
+    }
     let plan = match manifest.plan(&catalog) {
         // The deployment guide creates the hosted resources (and saves their secrets), so
         // write it from a secret-free preview even though the stack can't render yet.
@@ -1111,6 +1121,10 @@ pub(super) fn map_plan_err(e: PlanError) -> Error {
             let targets: Vec<String> = builtin_targets().iter().map(|t| t.id().0).collect();
             format!("valid deploy targets: {}", targets.join(", "))
         }
+        PlanError::NeonRelease(m) if m.contains("`web_origin`") => format!(
+            "set {RELEASE_WEB_ORIGIN_VAR}, or `web_origin` under `[context.neon_release]` in \
+             env.toml"
+        ),
         _ => "run `trestle env list-modules` to see valid module ids and knobs".to_string(),
     };
     Error::other(format!("planning the environment failed: {e}")).with_hint(hint)

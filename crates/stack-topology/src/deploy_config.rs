@@ -11,7 +11,7 @@
 //! repository = "example-org/example-distribution"
 //!
 //! [neon]
-//! project_id = "cool-poetry-28343550"
+//! project_id = "example-project-12345678"
 //!
 //! [web]
 //! origin = "https://auth.example.com"
@@ -455,7 +455,7 @@ version = "v0.0.8"
 repository = "example-org/example-distribution"
 
 [neon]
-project_id = "cool-poetry-28343550"
+project_id = "example-project-12345678"
 
 [web]
 origin = "https://auth.example.com"
@@ -523,7 +523,7 @@ compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
             }))
             .contains("not an integer")
         );
-        // `authz_reset` was luminescent.toml's; deploy.toml has no such key.
+        // `authz_reset` was its predecessor's; deploy.toml has no such key.
         let text = FULL.replace("ttl = \"7d\"", "ttl = \"7d\"\nauthz_reset = \"legacy\"");
         assert!(refused(&text).contains("authz_reset"), "{}", refused(&text));
         assert!(matches!(
@@ -541,7 +541,7 @@ compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
                 "repository = \"nope\"",
             ),
             (
-                "project_id = \"cool-poetry-28343550\"",
+                "project_id = \"example-project-12345678\"",
                 "project_id = \"no way\"",
             ),
             (

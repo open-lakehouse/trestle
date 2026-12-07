@@ -613,7 +613,7 @@ export interface PlanContext {
   /** A network shared across environments, which only the gateway joins. */
   mesh_network?: string;
   data_root?: string;
-  /** The luminescent-lakehouse release the Neon Functions deploy from
+  /** The release the Neon Functions deploy from
    *  (`[context.neon_release]`). The planner only reads it together with
    *  `release_manifest`. */
   neon_release?: NeonRelease;
@@ -678,9 +678,10 @@ export interface DistributionManifest {
 export interface NeonRelease {
   /** Its version (`0.0.6`; a leading `v` is fine). */
   version: string;
-  /** Whose GitHub releases (`open-lakehouse/luminescent-lakehouse` by default). */
+  /** Whose GitHub releases (`owner/name`; the front end's default when absent). */
   repository?: string;
-  /** The Neon Auth pages' origin (the shared deployment's by default). */
+  /** The Neon Auth pages' origin (the front end's default when absent; a deploy
+   *  repository needs one). */
   web_origin?: string;
 }
 

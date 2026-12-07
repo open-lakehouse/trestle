@@ -25,9 +25,6 @@ use crate::deploy_config::{
 };
 use crate::distribution::DistributionManifest;
 
-/// The origin of the shared Neon Auth pages, unless a [`NeonRelease`] says otherwise.
-pub const DEFAULT_WEB_ORIGIN: &str = "https://luminescent-lakehouse.vercel.app";
-
 /// Where, under the environment's root, the deploy repository is written.
 pub const NEON_DEPLOY_DIR: &str = "neon";
 
@@ -46,8 +43,10 @@ pub struct NeonRelease {
     /// once its `deploy.toml` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
-    /// The origin serving the Neon Auth pages: `https`, no path or port
-    /// ([`DEFAULT_WEB_ORIGIN`] when `None`).
+    /// The origin serving the Neon Auth pages: `https`, no path or port. When `None`, the
+    /// front end's default (`TRESTLE_RELEASE_WEB_ORIGIN` for the CLI); a deploy repository
+    /// needs one (`deploy.toml`'s `[web] origin`), so a plan with Neon Functions to deploy
+    /// and no origin is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_origin: Option<String>,
 }
@@ -129,8 +128,9 @@ impl NeonDeploy {
 
 /// The [`NeonDeploy`] of an environment running the functions `slugs`, from `release` and
 /// `manifest`: `None` without a manifest or a function. An error (as text) when the manifest
-/// isn't `release`'s, there is no release to pin, it lacks one of `slugs`, or one of `slugs`
-/// [requires](crate::distribution::DistributionFunction::requires) a function `slugs` leaves out.
+/// isn't `release`'s, there is no release to pin, it lacks one of `slugs`, one of `slugs`
+/// [requires](crate::distribution::DistributionFunction::requires) a function `slugs` leaves out,
+/// or `release` names no web origin.
 pub(crate) fn resolve(
     release: Option<&NeonRelease>,
     manifest: Option<&DistributionManifest>,
@@ -187,13 +187,14 @@ pub(crate) fn resolve(
             unmet.join("; "),
         ));
     }
+    let web_origin = release.web_origin.clone().ok_or(
+        "`[context.neon_release]` names no `web_origin`, the https origin serving the Neon Auth \
+         pages, which the deploy repository's deploy.toml needs (`[web] origin`)",
+    )?;
     Ok(Some(NeonDeploy {
         version: release.version().to_owned(),
         repository: release.repository.clone(),
-        web_origin: release
-            .web_origin
-            .clone()
-            .unwrap_or_else(|| DEFAULT_WEB_ORIGIN.to_owned()),
+        web_origin,
         commit: manifest.commit.clone(),
         functions: slugs.to_vec(),
         dir: NEON_DEPLOY_DIR.to_owned(),
@@ -292,9 +293,11 @@ mod tests {
         NeonRelease {
             version: version.into(),
             repository: None,
-            web_origin: None,
+            web_origin: Some(ORIGIN.into()),
         }
     }
+
+    const ORIGIN: &str = "https://auth.example.com";
 
     #[test]
     fn a_manifest_is_checked_against_the_pin_and_the_functions() {
@@ -304,7 +307,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(deploy.version, "0.0.6");
-        assert_eq!(deploy.web_origin, DEFAULT_WEB_ORIGIN);
+        assert_eq!(deploy.web_origin, ORIGIN);
         assert!(deploy.optional_secrets.is_empty());
         // No functions: nothing to deploy.
         assert_eq!(
@@ -326,6 +329,34 @@ mod tests {
             err.contains("no function `headwaters`") && err.contains("`authz`, `unitycatalog`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_deploy_needs_a_web_origin() {
+        let bare = NeonRelease {
+            web_origin: None,
+            ..release("0.0.6")
+        };
+        let slugs = vec!["unitycatalog".to_owned()];
+        let err = resolve(Some(&bare), Some(&manifest()), &slugs).unwrap_err();
+        assert!(
+            err.contains("names no `web_origin`") && err.contains("`[web] origin`"),
+            "{err}"
+        );
+        // Nothing to deploy, nothing to serve the pages for.
+        assert_eq!(resolve(Some(&bare), None, &slugs), Ok(None));
+        assert_eq!(resolve(Some(&bare), Some(&manifest()), &[]), Ok(None));
+        // The pin's other faults come first.
+        let err = resolve(
+            Some(&NeonRelease {
+                web_origin: None,
+                ..release("0.0.7")
+            }),
+            Some(&manifest()),
+            &slugs,
+        )
+        .unwrap_err();
+        assert!(err.contains("v0.0.7"), "{err}");
     }
 
     #[test]
