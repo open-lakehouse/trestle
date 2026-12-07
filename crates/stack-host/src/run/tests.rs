@@ -5,7 +5,7 @@ use olai_stack_runtime::{FakeCall, FakeEngine, Keyring, parse_log_line};
 use olai_stack_state::{
     DB_FILE, Draft, EnvironmentId, SecretRef, VarScope, VarValue, read_env_dir,
 };
-use olai_stack_topology::{ModuleId, PlanCtx, baseline_selection};
+use olai_stack_topology::{ModuleId, PlanCtx, Selection, baseline_selection};
 
 use super::secrets::{self, SealingKey};
 use super::*;

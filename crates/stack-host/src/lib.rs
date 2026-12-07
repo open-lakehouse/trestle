@@ -17,6 +17,9 @@
 //! - [`models`]: an environment's Models choice (provider keys, a Databricks profile, the
 //!   Neon AI Gateway of its branch), whether each upstream can serve, and how an agent reaches
 //!   a running instance's MLflow AI Gateway.
+//! - [`release`]: releases of a distribution: their manifests fetched and checked against
+//!   their `SHA256SUMS`, once, for the deploy engine and for planning an environment on Neon,
+//!   with the front end's defaults ([`Host::with_releases`]).
 //! - [`run`]: the instance runner: start, stop, reconcile, logs and `changes()` over
 //!   olai-stack-runtime's instances, the secrets a start mints and the keyrings it makes.
 //! - [`services`]: the service directory behind `@open-lakehouse/host`: each service's key,
@@ -46,6 +49,7 @@ pub mod deploy;
 pub mod kube;
 pub mod models;
 pub mod neon;
+pub mod release;
 pub mod run;
 pub mod services;
 #[cfg(any(test, feature = "testing"))]
@@ -66,6 +70,7 @@ pub struct Host {
     neon: Option<Arc<neon::NeonEnvironments>>,
     run: run::RunConfig,
     instances: olai_stack_runtime::Instances<run::HostEngine>,
+    releases: Arc<release::Releases>,
 }
 
 impl Host {
@@ -112,6 +117,7 @@ impl Host {
             neon: None,
             run,
             instances,
+            releases: Arc::new(release::Releases::default()),
         }
     }
 
@@ -166,6 +172,20 @@ impl Host {
         self.run.kube_cli = Some(cli);
         self.rebuild();
         self
+    }
+
+    /// The host, fetching environments' releases with `releases` (with the front end's
+    /// [`ReleaseDefaults`](release::ReleaseDefaults): the release a new environment on Neon is
+    /// pinned to, the repository a pin without one names). Without it, releases come from
+    /// GitHub and nothing is pinned for you.
+    pub fn with_releases(mut self, releases: Arc<release::Releases>) -> Self {
+        self.releases = releases;
+        self
+    }
+
+    /// Where environments' releases come from ([`with_releases`](Self::with_releases)).
+    pub fn releases(&self) -> &Arc<release::Releases> {
+        &self.releases
     }
 
     /// The Neon binding, if the host has one ([`with_neon`](Self::with_neon)).

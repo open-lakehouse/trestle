@@ -35,7 +35,7 @@ use olai_stack_state::{
     Desired, EnvironmentId, Instance, InstanceId, Revision, Store, WorkspaceId,
 };
 use olai_stack_topology::manifest::EnvManifest;
-use olai_stack_topology::{Catalog, NeonRequirements, Plan, Selection, baseline_catalog};
+use olai_stack_topology::{Catalog, NeonRequirements, Plan, baseline_catalog, on_neon};
 use serde::Serialize;
 
 use crate::Host;
@@ -1861,22 +1861,6 @@ pub fn revision_catalog(revision: &Revision) -> Catalog {
         }
     }
     catalog
-}
-
-/// Whether `selection` runs partly on Neon: a module it lists is hosted by a Neon vendor,
-/// configured so or by its own default.
-fn on_neon(selection: &Selection, catalog: &Catalog) -> bool {
-    selection
-        .hosted
-        .values()
-        .any(|h| h.vendor.is_some_and(|v| v.is_neon()))
-        || selection.modules.iter().any(|m| {
-            catalog
-                .get(m)
-                .and_then(|m| m.provides().hosted_default.as_ref())
-                .and_then(|h| h.vendor)
-                .is_some_and(|v| v.is_neon())
-        })
 }
 
 /// Why `revision` doesn't plan: the planner's message, and for a revision on Neon committed

@@ -30,6 +30,17 @@ Auth, checks the functions' secrets and their health. A second run changes nothi
 engine never names a product: what a release needs beyond functions reaches it as data in
 the manifest.
 
+## Releases
+
+`release` is the one release client. The deploy engine fetches a release into a deploy
+repository through `release::fetch_manifest`, and an environment editor plans an
+environment on Neon from its release's manifest through `release::Releases`, which fetches
+each release once (checked against its `SHA256SUMS` and the pinned version) and remembers a
+failed fetch for 30 seconds. Which release a new environment on Neon is pinned to, and which
+repository a pin without one names, is the front end's (`release::ReleaseDefaults`, given
+with `Host::with_releases`): a desktop app pins the release it ships with; the CLI pins
+nothing and reads `TRESTLE_RELEASE_REPOSITORY`.
+
 ## The doctor
 
 `toolchain::doctor` reports which `docker`, Compose plugin and daemon (Docker Desktop,
