@@ -142,3 +142,50 @@ impl olai_stack_runtime::SecretProvider for MemoryProvider {
             })
     }
 }
+
+/// The version of the release [`release_fixture`] serves.
+pub const FIXTURE_RELEASE: &str = "0.0.8";
+
+/// The repository [`release_fixture`] pins to.
+pub const FIXTURE_REPOSITORY: &str = "example/distribution";
+
+/// A tagged release's `manifest.json` and `SHA256SUMS` (`tests/fixtures/release-v0.0.8`), in
+/// memory.
+pub struct FixtureRelease;
+
+#[async_trait::async_trait]
+impl crate::release::ReleaseSource for FixtureRelease {
+    async fn get(&self, name: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(match name {
+            "manifest.json" => {
+                include_bytes!("../tests/fixtures/release-v0.0.8/manifest.json").to_vec()
+            }
+            "SHA256SUMS" => include_bytes!("../tests/fixtures/release-v0.0.8/SHA256SUMS").to_vec(),
+            other => anyhow::bail!("the fixture release has no {other}"),
+        })
+    }
+
+    fn describe(&self) -> String {
+        format!("the fixture release v{FIXTURE_RELEASE}")
+    }
+}
+
+/// Releases that serve the fixture release, v[`FIXTURE_RELEASE`], whatever is asked for (so
+/// another version is the wrong release), pinning new environments on Neon to it, of
+/// [`FIXTURE_REPOSITORY`]. No test reaches the network.
+pub fn release_fixture() -> crate::release::Releases {
+    crate::release::Releases::new(fixture_defaults(), |_, _| Ok(Box::new(FixtureRelease)))
+}
+
+/// Releases that can't be fetched (offline), with [`release_fixture`]'s defaults.
+pub fn offline_releases() -> crate::release::Releases {
+    crate::release::Releases::new(fixture_defaults(), |_, _| anyhow::bail!("offline"))
+}
+
+fn fixture_defaults() -> crate::release::ReleaseDefaults {
+    crate::release::ReleaseDefaults {
+        version: Some(FIXTURE_RELEASE.into()),
+        repository: Some(FIXTURE_REPOSITORY.into()),
+        hint: Some("choose another release".into()),
+    }
+}

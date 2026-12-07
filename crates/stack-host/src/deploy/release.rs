@@ -22,100 +22,24 @@ use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
-use async_trait::async_trait;
 use olai_stack_topology::DeployConfig;
-use olai_stack_topology::deploy_check::{is_plain_name, is_sha256};
+use olai_stack_topology::deploy_check::is_plain_name;
 use olai_stack_topology::distribution::{Asset, DISTRIBUTION_FILE, DistributionManifest};
-use sha2::{Digest, Sha256};
+
+use crate::release::{CheckedManifest, ManifestError, fetch_manifest};
+pub use crate::release::{
+    DirRelease, GithubRelease, RELEASE_BASE_URL_VAR, ReleaseSource, SUMS_FILE, parse_sums,
+    sha256_hex, verify,
+};
 
 use super::render::{RELEASE_TS, release_ts};
 
 /// The directory the deploy engine owns, under the deploy repository.
 pub const STATE_DIR: &str = ".trestle";
 
-/// The release's checksums file (`sha256sum`'s format).
-pub const SUMS_FILE: &str = "SHA256SUMS";
-
-/// Overrides where [`GithubRelease`] downloads from (`<base>/v<version>/<asset>`), for a
-/// mirror or a test server.
-pub const RELEASE_BASE_URL_VAR: &str = "TRESTLE_RELEASE_BASE_URL";
-
 /// The target triple this host runs: which of the release's [CLI
 /// tarballs](DistributionManifest::cli) its steps come from.
 pub const HOST_TARGET: &str = env!("OLAI_STACK_HOST_TARGET");
-
-/// Where a release's assets come from.
-#[async_trait]
-pub trait ReleaseSource: Send + Sync {
-    /// The asset `name`'s bytes.
-    async fn get(&self, name: &str) -> anyhow::Result<Vec<u8>>;
-    /// Where, for messages.
-    fn describe(&self) -> String;
-}
-
-/// A GitHub release's assets: `https://github.com/<repo>/releases/download/v<version>/<name>`
-/// ([`RELEASE_BASE_URL_VAR`] replaces the part before `/v<version>`).
-pub struct GithubRelease {
-    client: reqwest::Client,
-    base: String,
-}
-
-impl GithubRelease {
-    /// The release `v<version>` of `repository` (`owner/name`).
-    pub fn new(repository: &str, version: &str) -> anyhow::Result<Self> {
-        let base = std::env::var(RELEASE_BASE_URL_VAR)
-            .ok()
-            .filter(|b| !b.is_empty())
-            .unwrap_or_else(|| format!("https://github.com/{repository}/releases/download"));
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("olai-stack-host/", env!("CARGO_PKG_VERSION")))
-            .build()?;
-        Ok(GithubRelease {
-            client,
-            base: format!("{}/v{version}", base.trim_end_matches('/')),
-        })
-    }
-}
-
-#[async_trait]
-impl ReleaseSource for GithubRelease {
-    async fn get(&self, name: &str) -> anyhow::Result<Vec<u8>> {
-        let url = format!("{}/{name}", self.base);
-        let response = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .with_context(|| format!("downloading {url}"))?;
-        let status = response.status();
-        ensure!(status.is_success(), "downloading {url}: {status}");
-        Ok(response
-            .bytes()
-            .await
-            .with_context(|| format!("downloading {url}"))?
-            .to_vec())
-    }
-
-    fn describe(&self) -> String {
-        self.base.clone()
-    }
-}
-
-/// A directory holding a release's assets, as a release pipeline leaves them before it
-/// uploads them.
-pub struct DirRelease(pub PathBuf);
-
-#[async_trait]
-impl ReleaseSource for DirRelease {
-    async fn get(&self, name: &str) -> anyhow::Result<Vec<u8>> {
-        let path = self.0.join(name);
-        std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
-    }
-
-    fn describe(&self) -> String {
-        self.0.display().to_string()
-    }
-}
 
 /// The source of `config`'s release: the directory `assets` when given, else the GitHub
 /// release of `release.repository`.
@@ -134,68 +58,6 @@ pub fn release_source(
         repository,
         config.release.version(),
     )?))
-}
-
-/// `SHA256SUMS` (`sha256sum`'s format): asset name → sha256.
-pub fn parse_sums(text: &str) -> anyhow::Result<BTreeMap<String, String>> {
-    let mut sums = BTreeMap::new();
-    for (i, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let (sum, name) = line
-            .split_once("  ")
-            .or_else(|| line.split_once(" *"))
-            .with_context(|| format!("SHA256SUMS line {}: not `<sha256>  <name>`", i + 1))?;
-        ensure!(
-            is_sha256(sum),
-            "SHA256SUMS line {}: '{sum}' is not a sha256",
-            i + 1
-        );
-        ensure!(
-            is_plain_name(name),
-            "SHA256SUMS line {}: '{name}' is not a file name",
-            i + 1
-        );
-        ensure!(
-            sums.insert(name.to_owned(), sum.to_owned()).is_none(),
-            "SHA256SUMS lists {name} twice"
-        );
-    }
-    Ok(sums)
-}
-
-/// The sha256 of `bytes`, in lowercase hex.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// Check `bytes` against `SHA256SUMS`, and against `expected` (the manifest's sum) when
-/// given.
-pub fn verify(
-    name: &str,
-    bytes: &[u8],
-    sums: &BTreeMap<String, String>,
-    expected: Option<&str>,
-) -> anyhow::Result<()> {
-    let actual = sha256_hex(bytes);
-    let listed = sums
-        .get(name)
-        .with_context(|| format!("{name} is not in the release's SHA256SUMS"))?;
-    ensure!(
-        *listed == actual,
-        "{name}: sha256 {actual} doesn't match SHA256SUMS ({listed})"
-    );
-    if let Some(expected) = expected {
-        ensure!(
-            expected == actual,
-            "{name}: sha256 {actual} doesn't match manifest.json ({expected})"
-        );
-    }
-    Ok(())
 }
 
 /// A fetched release.
@@ -295,19 +157,21 @@ pub async fn fetch(
     // Ignored even in a repository whose .gitignore misses it.
     std::fs::write(state.join(".gitignore"), "*\n")?;
 
-    let sums_text = source.get(SUMS_FILE).await?;
-    let sums = parse_sums(std::str::from_utf8(&sums_text).context("SHA256SUMS is not UTF-8")?)?;
-    let manifest_bytes = source.get(DISTRIBUTION_FILE).await?;
-    verify(DISTRIBUTION_FILE, &manifest_bytes, &sums, None)?;
-    let manifest = DistributionManifest::from_json(
-        std::str::from_utf8(&manifest_bytes).context("manifest.json is not UTF-8")?,
-    )?;
-    ensure!(
-        manifest.version() == version,
-        "{} is release {}, but deploy.toml pins {version}",
-        source.describe(),
-        manifest.version()
-    );
+    let checked = fetch_manifest(source, version).await.map_err(|e| match e {
+        ManifestError::WrongVersion { found } => anyhow::anyhow!(
+            "{} is release {found}, but deploy.toml pins {version}",
+            source.describe(),
+        ),
+        ManifestError::Fetch(e) => e,
+        e => anyhow::Error::new(e),
+    })?;
+    let CheckedManifest {
+        bytes: manifest_bytes,
+        manifest,
+        sums_text,
+        sums,
+        ..
+    } = checked;
     std::fs::write(dir.join(SUMS_FILE), &sums_text)?;
     std::fs::write(dir.join(DISTRIBUTION_FILE), &manifest_bytes)?;
 
