@@ -269,7 +269,8 @@ fn the_defaults_name_the_web_origin_a_pin_without_one_takes() {
 fn an_auto_pinned_draft_plans_its_deploy_repository_with_the_default_web_origin() {
     let catalog = baseline_catalog();
     let mut d = uc_and_pdp_on_neon();
-    release_fixture().attach(&mut d, &catalog);
+    let done = release_fixture().attach(&mut d, &catalog);
+    assert!(done.changed && done.error.is_none(), "{done:?}");
     let plan = catalog
         .plan(&d.manifest.selection, &d.plan_ctx().unwrap())
         .unwrap();
@@ -281,7 +282,8 @@ fn an_auto_pinned_draft_plans_its_deploy_repository_with_the_default_web_origin(
 fn a_pin_without_a_web_origin_takes_the_default_when_attached() {
     let catalog = baseline_catalog();
     let mut d = uc_and_pdp_on_neon();
-    release_fixture().attach(&mut d, &catalog);
+    let done = release_fixture().attach(&mut d, &catalog);
+    assert!(done.changed && done.error.is_none(), "{done:?}");
     d.manifest.context.neon_release.as_mut().unwrap().web_origin = None;
     let done = release_fixture().attach(&mut d, &catalog);
     assert!(done.changed && done.error.is_none(), "{done:?}");
