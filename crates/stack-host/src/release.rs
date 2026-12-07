@@ -483,8 +483,9 @@ impl Releases {
 
     /// Give `draft` the release it plans from, if it runs on Neon ([`on_neon`]): pin the
     /// default ([`ReleaseDefaults::pin`]) when it pins none, and fetch the pinned release's
-    /// manifest when the draft doesn't hold it. A fetch that fails leaves the manifest out and
-    /// is the error (the pin is kept).
+    /// manifest when the draft holds none. A fetch that fails is the error (the pin is kept).
+    /// A manifest the draft holds is left as it is, another release's too, so planning says
+    /// it doesn't fit; [`set`](Self::set) replaces it.
     pub fn attach(&self, draft: &mut Draft, catalog: &Catalog) -> AttachResult {
         if !on_neon(&draft.manifest.selection, catalog) {
             return AttachResult::default();
@@ -498,12 +499,9 @@ impl Releases {
             }
         }
         let release = ctx.neon_release.clone().expect("pinned above");
-        let held = draft
-            .parsed_release_manifest()
-            .ok()
-            .flatten()
-            .is_some_and(|m| m.version() == release.version());
-        if held {
+        // A manifest the draft holds is kept, even another release's: the plan then says it
+        // doesn't fit the pin, rather than one given by hand being replaced unseen.
+        if draft.release_manifest.is_some() {
             return AttachResult {
                 changed: pinned,
                 error: None,
@@ -517,14 +515,10 @@ impl Releases {
                     error: None,
                 }
             }
-            Err(error) => {
-                // Another release's manifest doesn't plan this pin.
-                let dropped = draft.release_manifest.take().is_some();
-                AttachResult {
-                    changed: pinned || dropped,
-                    error: Some(error),
-                }
-            }
+            Err(error) => AttachResult {
+                changed: pinned,
+                error: Some(error),
+            },
         }
     }
 

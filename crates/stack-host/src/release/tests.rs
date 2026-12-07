@@ -180,6 +180,23 @@ fn offline_a_draft_is_still_pinned_and_says_why_it_has_no_manifest() {
 }
 
 #[test]
+fn another_release_s_manifest_a_draft_holds_is_left_for_the_plan_to_refuse() {
+    let mut d = uc_on_neon();
+    let text = std::fs::read_to_string(fixture_dir().join("manifest.json")).unwrap();
+    d.release_manifest = Some(text.replace("\"0.0.8\"", "\"0.0.9\""));
+    let held = d.release_manifest.clone();
+    let done = release_fixture().attach(&mut d, &baseline_catalog());
+    assert!(done.error.is_none());
+    assert_eq!(d.release_manifest, held);
+    // `set` replaces it.
+    release_fixture().set(&mut d, default_pin()).unwrap();
+    assert_eq!(
+        d.parsed_release_manifest().unwrap().unwrap().version(),
+        FIXTURE_RELEASE
+    );
+}
+
+#[test]
 fn setting_a_release_that_can_t_be_fetched_changes_nothing() {
     let mut d = uc_on_neon();
     let before = d.clone();
