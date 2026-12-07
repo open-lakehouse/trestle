@@ -8,7 +8,7 @@
 //! (`crates/stack-host/bindings/host.ts`).
 //!
 //! Types whose Rust names would shadow a TypeScript global are exported under their own:
-//! [`Error`](crate::Error) is `HostError` (and [`ErrorKind`](crate::ErrorKind)
+//! [`Error`] is `HostError` (and [`ErrorKind`]
 //! `HostErrorKind`), the deploy engine's `Event` is `DeployEvent`, and its `Missing` is
 //! `MissingSecret`.
 
@@ -84,4 +84,12 @@ pub fn types() -> Types {
         .register::<services::proxy::ResponseHead>()
         .register::<services::proxy::ProxyError>();
     types
+}
+
+/// [`types`] as TypeScript, with serde's shapes (tags, renames), under `header`: what
+/// `bindings/host.ts` holds, for a front end that exports the host's types on their own.
+pub fn typescript(header: &str) -> Result<String, specta_typescript::Error> {
+    specta_typescript::Typescript::default()
+        .header(header.to_owned())
+        .export(&types(), specta_serde::Format)
 }
