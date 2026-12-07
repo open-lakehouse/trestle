@@ -1,6 +1,6 @@
 {%- set d = stack.neon_deploy -%}
 The environment's Neon Functions ({% for slug in d.functions %}`{{ slug }}`{% if not loop.last %}, {% endif %}{% endfor %}) come from
-luminescent-lakehouse v{{ d.version }}{% if d.repository %} (`{{ d.repository }}`){% endif %}, deployed from the repository in [`{{ d.dir }}/`]({{ d.dir }}/):
+release v{{ d.version }}{% if d.repository %} of `{{ d.repository }}`{% endif %}, deployed from the repository in [`{{ d.dir }}/`]({{ d.dir }}/):
 `deploy.toml` pins the release, `neon.ts` applies it, and
 `.github/workflows/deploy.yml` deploys it. Either push it as a repository of its own (the
 workflow deploys the Neon project's default branch on every push to `main`, and any branch

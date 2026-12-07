@@ -47,8 +47,8 @@ pub struct SetReleaseArgs {
     /// `<ws>/<env>`.
     pub target: Target,
 
-    /// The release's `manifest.json` (e.g. `gh release download v0.0.8 --repo
-    /// open-lakehouse/luminescent-lakehouse -p manifest.json`). The draft pins its version.
+    /// The release's `manifest.json` (e.g. `gh release download v1.2.3 --repo <owner>/<name>
+    /// -p manifest.json`). The draft pins its version.
     #[clap(long)]
     pub manifest: PathBuf,
 }
