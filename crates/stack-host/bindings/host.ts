@@ -20,6 +20,8 @@ export type AgentConnect = {
 
 /**  The branch an instance is bound to, as its status shows it. */
 export type BoundBranch = {
+	/**  The Neon project it is a branch of. */
+	project: string,
 	id: string,
 	name: string,
 	/**  What it runs as functions for the instance, by their [`FunctionKeys`] key. */

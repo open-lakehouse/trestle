@@ -331,6 +331,8 @@ impl NeonNeeds {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BoundBranch {
+    /// The Neon project it is a branch of.
+    pub project: String,
     pub id: String,
     pub name: String,
     /// What it runs as functions for the instance, by their [`FunctionKeys`] key.
@@ -349,6 +351,7 @@ pub fn binding_of(instance: &Instance) -> Option<NeonBinding> {
 /// The instance's branch, as its status shows it.
 pub fn bound_branch(instance: &Instance, keys: &dyn FunctionKeys) -> Option<BoundBranch> {
     binding_of(instance).map(|b| BoundBranch {
+        project: b.project_id,
         id: b.branch,
         name: b.branch_name,
         functions: b.functions.keys().map(|s| keys.function(s)).collect(),

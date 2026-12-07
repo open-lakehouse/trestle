@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use olai_stack_runtime::neon::{FakeNeon, NeonBinding};
+use olai_stack_runtime::neon::FakeNeon;
 use olai_stack_runtime::{FakeCall, FakeEngine, Keyring, parse_log_line};
 use olai_stack_state::{
     DB_FILE, Draft, EnvironmentId, SecretRef, VarScope, VarValue, read_env_dir,
@@ -55,15 +55,6 @@ fn fixture() -> Fixture {
 /// Instances' ids.
 pub(crate) fn ids_of(instances: Vec<Instance>) -> Vec<String> {
     instances.into_iter().map(|i| i.id.0).collect()
-}
-
-/// The branch environment `env`'s instances are bound to.
-fn bound_branch(store: &Store, env: &str) -> Option<NeonBinding> {
-    store
-        .instances_of(&EnvironmentId(env.to_owned()))
-        .unwrap()
-        .iter()
-        .find_map(neon::binding_of)
 }
 
 fn host_on(store: &Arc<Store>, engine: &FakeEngine) -> Host {
@@ -1233,7 +1224,11 @@ async fn start_on_a_branch_binds_it_and_its_functions() {
     let roots = f.host.function_roots(&status.id).await.unwrap();
     let keys: Vec<&str> = roots.iter().map(|r| r.key.as_str()).collect();
     assert_eq!(keys, ["headwaters", "olai-pdp", "unity-catalog"]);
-    assert_eq!(bound_branch(&f.store, &f.dev).unwrap().branch_name, "main");
+    let branch = f.host.environment_branch(&f.dev).unwrap().unwrap();
+    assert_eq!(
+        (branch.project.as_str(), branch.name.as_str()),
+        ("p", "main")
+    );
 
     // It stays bound: the next start needs no branch.
     f.host.stop_environment(&f.dev).await.unwrap();
@@ -1304,7 +1299,7 @@ async fn a_branch_is_released_only_once_nothing_runs_on_it() {
         .release_neon_branch(&f.workspace, &branch)
         .await
         .unwrap();
-    assert!(bound_branch(&f.store, &f.dev).is_none());
+    assert!(f.host.environment_branch(&f.dev).unwrap().is_none());
 }
 
 #[tokio::test]

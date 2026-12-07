@@ -941,6 +941,22 @@ impl Host {
         Ok(())
     }
 
+    /// The branch environment `env_id` runs on: the one its head revision's instance is
+    /// bound to, else any of its instances' (none when no instance is bound).
+    pub fn environment_branch(&self, env_id: &str) -> Result<Option<BoundBranch>> {
+        let env = self.store.environment(&env_id_of(env_id))?;
+        let mut instances = self.store.instances_of(&env.id)?;
+        instances.sort_by_key(|i| Some(i.revision) != env.head);
+        let Some(instance) = instances
+            .into_iter()
+            .find(|i| neon::binding_of(i).is_some())
+        else {
+            return Ok(None);
+        };
+        let keys = self.service_keys(&instance.environment, instance.revision)?;
+        Ok(neon::bound_branch(&instance, &keys))
+    }
+
     /// Undo the instance's branch binding (its credentials revoked).
     pub async fn unbind(&self, instance_id: &str) -> Result<()> {
         let instance = self.store.instance(&self::instance_id(instance_id))?;
