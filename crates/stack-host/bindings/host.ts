@@ -482,11 +482,8 @@ export type MissingSecret = {
 
 /**  What [`Host::set_models`] did. */
 export type ModelsApplied = {
-	/**
-	 *  The number of the revision it committed, if the knob changed and the draft was
-	 *  otherwise the head.
-	 */
-	committed: number | null,
+	/**  The revision it committed, if the knob changed and the draft was otherwise the head. */
+	committed: RevisionInfo | null,
 	/**
 	 *  The draft has the knob, but other changes too: commit it before the next start picks
 	 *  the choice up (its variables apply at once).

@@ -125,13 +125,12 @@ pub struct ModelsInfo {
 }
 
 /// What [`Host::set_models`] did.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelsApplied {
-    /// The number of the revision it committed, if the knob changed and the draft was
-    /// otherwise the head.
-    pub committed: Option<u32>,
+    /// The revision it committed, if the knob changed and the draft was otherwise the head.
+    pub committed: Option<crate::state::RevisionInfo>,
     /// The draft has the knob, but other changes too: commit it before the next start picks
     /// the choice up (its variables apply at once).
     pub needs_commit: bool,
@@ -420,7 +419,7 @@ pub(crate) fn set(
     validate(&draft)?;
     let revision = store.commit_draft_with(&env_id, Some(&choice.message()))?;
     Ok(ModelsApplied {
-        committed: Some(revision.number()),
+        committed: Some(crate::state::RevisionInfo::from(&revision)),
         needs_commit: false,
     })
 }

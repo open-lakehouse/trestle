@@ -130,7 +130,7 @@ fn a_profile_writes_two_literals_and_commits_mlflow_s_upstream() {
     assert!(before.wants_models);
 
     let applied = f.set(&profile(), false).unwrap();
-    assert_eq!(applied.committed, Some(2));
+    assert_eq!(applied.committed.as_ref().map(|r| r.number), Some(2));
     assert!(!applied.needs_commit);
     assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("databricks"));
     let head = f.store.revision(&f.env(), 2).unwrap();
@@ -226,7 +226,7 @@ fn the_neon_ai_gateway_is_the_knob_alone_and_commits() {
     let f = fixture(&["mlflow"]);
     f.set(&profile(), false).unwrap();
     let applied = f.set(&ModelsChoice::NeonAiGateway, true).unwrap();
-    assert_eq!(applied.committed, Some(3));
+    assert_eq!(applied.committed.as_ref().map(|r| r.number), Some(3));
     assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("neon"));
     let info = f.info();
     assert_eq!(info.choice, ModelsChoice::NeonAiGateway);

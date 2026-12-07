@@ -192,7 +192,10 @@ fn print(doc: &ModelsDoc) {
         return;
     }
     if let Some(applied) = &doc.applied {
-        match (applied.committed, applied.needs_commit) {
+        match (
+            applied.committed.as_ref().map(|r| r.number),
+            applied.needs_commit,
+        ) {
             (Some(n), _) => println!("  committed r{n}"),
             (None, true) => println!(
                 "  the draft has other changes: `trestle env commit {}` to apply it",
