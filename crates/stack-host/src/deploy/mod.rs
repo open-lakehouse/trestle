@@ -145,6 +145,8 @@ pub struct Options<'a> {
 /// What [`deploy`] did, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+// The name TypeScript sees (the Rust one would shadow a global); JSON carries no type name.
+#[serde(rename = "DeployEvent")]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

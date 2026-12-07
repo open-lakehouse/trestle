@@ -66,6 +66,50 @@ export type DatabricksProfile = {
 	authType: string | null,
 };
 
+/**  What [`deploy`] did, in order. */
+export type DeployEvent = 
+/**  The release is fetched and `release.ts` written. */
+{ kind: "fetched" } | 
+/**  The branch was missing, and was created from `parent` (the default branch when `None`). */
+{ kind: "createdBranch"; 
+/**  Its parent. */
+parent: string | null } | 
+/**  Neon Auth was enabled on the branch. */
+{ kind: "enabledAuth" } | 
+/**  A database a deployed function keeps its state in was created. */
+{ kind: "createdDatabase"; 
+/**  The database. */
+name: string } | 
+/**  A step ran. */
+{ kind: "ran"; 
+/**  Its phase: `migrate` or `post-apply`. */
+phase: string; 
+/**  Its `argv`. */
+argv: string[] } | 
+/**  `neon deploy` ran. */
+{ kind: "deployed"; 
+/**  With `--allow-protected`. */
+allowProtected: boolean } | 
+/**
+ *  `neon deploy` again, with the env (`<slug>.<VAR>`) that referred to functions the first
+ *  one created.
+ */
+{ kind: "redeployed"; 
+/**  That env. */
+resolved: string[] } | 
+/**  Neon Auth was reconciled, with this many changes. */
+{ kind: "authSetup"; 
+/**  The changes made. */
+changes: number } | 
+/**  The required secrets the branch lacks. */
+{ kind: "secretsMissing"; 
+/**  How many. */
+count: number } | 
+/**  A function answered its health check. */
+{ kind: "healthy"; 
+/**  The function (slug). */
+function: string };
+
 /**
  *  What [`Host::deploy`] and [`Host::check_secrets`] deploy, and where: a deploy repository
  *  and a branch, as `trestle deploy` and `trestle secrets check` take them.
@@ -193,12 +237,35 @@ export type EnvironmentRun = {
 	instances: InstanceStatus[],
 };
 
+/**  A model the branch's gateway serves to the account. */
+export type GatewayModel = {
+	/**  Its catalog id, which requests name it by (`claude-opus-5-5`). */
+	id: string,
+	/**  Its display name. */
+	name: string,
+	/**  Its provider (`anthropic`, `openai`, …). */
+	ownedBy: string,
+};
+
+/**  Why the gateway can't serve the environment's models. */
+export type GatewayProblem = 
+/**  The project's region has no AI Gateway. */
+{ kind: "region"; region: string | null } | 
+/**  The gateway needs a paid Neon plan (Launch or Scale). */
+{ kind: "paidPlan" } | 
+/**  The organization has no prepaid AI Gateway credits left. */
+{ kind: "credits"; recoveryUrl: string | null } | 
+/**  The account may call none of the branch's models, for `reason`. */
+{ kind: "noModels"; reason: string | null } | 
+/**  The gateway didn't answer as expected. */
+{ kind: "unreachable"; message: string };
+
 /**
  *  Why a [`Host`](crate::Host) operation failed. A front end switches on its
  *  [`kind`](Error::kind) (in TypeScript, on the `kind` tag of the serialized error) and shows
  *  its message.
  */
-export type Error = 
+export type HostError = 
 /**  A workspace, environment, revision, instance or branch that isn't there. */
 { kind: "notFound"; message: string } | 
 /**  A name already taken. */
@@ -268,74 +335,7 @@ export type Error =
 { kind: "store"; message: string } | { kind: "other"; message: string };
 
 /**  An [`Error`]'s kind, without its fields: what a Rust front end matches on. */
-export type ErrorKind = "notFound" | "duplicate" | "invalid" | "noChanges" | "conflict" | "noRevision" | "needsBranch" | "needsKubeContext" | "missingSecrets" | "portsBusy" | "unavailable" | "notSignedIn" | "noNeon" | "noProject" | "compose" | "toolchain" | "kubernetes" | "neon" | "databricks" | "secret" | "release" | "deploy" | "store" | "other";
-
-/**  What [`deploy`] did, in order. */
-export type Event = 
-/**  The release is fetched and `release.ts` written. */
-{ kind: "fetched" } | 
-/**  The branch was missing, and was created from `parent` (the default branch when `None`). */
-{ kind: "createdBranch"; 
-/**  Its parent. */
-parent: string | null } | 
-/**  Neon Auth was enabled on the branch. */
-{ kind: "enabledAuth" } | 
-/**  A database a deployed function keeps its state in was created. */
-{ kind: "createdDatabase"; 
-/**  The database. */
-name: string } | 
-/**  A step ran. */
-{ kind: "ran"; 
-/**  Its phase: `migrate` or `post-apply`. */
-phase: string; 
-/**  Its `argv`. */
-argv: string[] } | 
-/**  `neon deploy` ran. */
-{ kind: "deployed"; 
-/**  With `--allow-protected`. */
-allowProtected: boolean } | 
-/**
- *  `neon deploy` again, with the env (`<slug>.<VAR>`) that referred to functions the first
- *  one created.
- */
-{ kind: "redeployed"; 
-/**  That env. */
-resolved: string[] } | 
-/**  Neon Auth was reconciled, with this many changes. */
-{ kind: "authSetup"; 
-/**  The changes made. */
-changes: number } | 
-/**  The required secrets the branch lacks. */
-{ kind: "secretsMissing"; 
-/**  How many. */
-count: number } | 
-/**  A function answered its health check. */
-{ kind: "healthy"; 
-/**  The function (slug). */
-function: string };
-
-/**  A model the branch's gateway serves to the account. */
-export type GatewayModel = {
-	/**  Its catalog id, which requests name it by (`claude-opus-5-5`). */
-	id: string,
-	/**  Its display name. */
-	name: string,
-	/**  Its provider (`anthropic`, `openai`, …). */
-	ownedBy: string,
-};
-
-/**  Why the gateway can't serve the environment's models. */
-export type GatewayProblem = 
-/**  The project's region has no AI Gateway. */
-{ kind: "region"; region: string | null } | 
-/**  The gateway needs a paid Neon plan (Launch or Scale). */
-{ kind: "paidPlan" } | 
-/**  The organization has no prepaid AI Gateway credits left. */
-{ kind: "credits"; recoveryUrl: string | null } | 
-/**  The account may call none of the branch's models, for `reason`. */
-{ kind: "noModels"; reason: string | null } | 
-/**  The gateway didn't answer as expected. */
-{ kind: "unreachable"; message: string };
+export type HostErrorKind = "notFound" | "duplicate" | "invalid" | "noChanges" | "conflict" | "noRevision" | "needsBranch" | "needsKubeContext" | "missingSecrets" | "portsBusy" | "unavailable" | "notSignedIn" | "noNeon" | "noProject" | "compose" | "toolchain" | "kubernetes" | "neon" | "databricks" | "secret" | "release" | "deploy" | "store" | "other";
 
 /**  What [`Host::import`] made of a directory. */
 export type Imported = 
@@ -467,7 +467,7 @@ export type LogEntry = {
 };
 
 /**  A secret a function on the branch lacks. */
-export type Missing = {
+export type MissingSecret = {
 	/**  The function (slug). */
 	function: string,
 	/**  The secret's name. */
@@ -731,7 +731,7 @@ export type SecretsReport = {
 	/**  The branch, resolved (`@default` named). */
 	branch: string,
 	/**  What it lacks, in deploy order. */
-	missing: Missing[],
+	missing: MissingSecret[],
 };
 
 /**  A bound service, as a UI may see it: no URL, no credential. */

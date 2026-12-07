@@ -19,6 +19,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// its message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+// The name TypeScript sees (the Rust one would shadow a global); JSON carries no type name.
+#[serde(rename = "HostError")]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -109,6 +111,8 @@ pub enum Error {
 /// An [`Error`]'s kind, without its fields: what a Rust front end matches on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+// The name TypeScript sees (the Rust one would shadow a global); JSON carries no type name.
+#[serde(rename = "HostErrorKind")]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum ErrorKind {

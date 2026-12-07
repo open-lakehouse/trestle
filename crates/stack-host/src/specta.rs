@@ -6,6 +6,11 @@
 //! them, so its bindings and the host can't drift. [`types`] registers them all, for a front
 //! end that exports them on their own, and for the host's own checked-in bindings
 //! (`crates/stack-host/bindings/host.ts`).
+//!
+//! Types whose Rust names would shadow a TypeScript global are exported under their own:
+//! [`Error`](crate::Error) is `HostError` (and [`ErrorKind`](crate::ErrorKind)
+//! `HostErrorKind`), the deploy engine's `Event` is `DeployEvent`, and its `Missing` is
+//! `MissingSecret`.
 
 use specta::Types;
 
