@@ -110,13 +110,8 @@ pub struct ShowArgs {
     pub json: bool,
 }
 
-/// The prefix of every keyring's variable (see `keyring_var`).
-const KEYRING_PREFIX: &str = "TRESTLE_KEYRING_";
-
 /// Whether `var` holds a keyring, which only `trestle key` writes.
-pub(super) fn is_keyring_var(var: &str) -> bool {
-    var.starts_with(KEYRING_PREFIX)
-}
+pub(super) use olai_stack_host::vars::is_keyring_var;
 
 /// Refuse to write or remove the keyring `var` other than through `trestle key`: those writes
 /// would bypass the add-only check.
@@ -131,20 +126,8 @@ pub(super) fn refuse_keyring_var(var: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
-/// Split `refs` into those to delete and the keyrings' entries, which are kept: removing an
-/// environment never deletes the only copy of a key its data may be sealed under.
-pub(super) fn keep_keyrings(
-    refs: Vec<olai_stack_state::SecretRef>,
-) -> (
-    Vec<olai_stack_state::SecretRef>,
-    Vec<olai_stack_state::SecretRef>,
-) {
-    refs.into_iter().partition(|r| {
-        !r.key
-            .rsplit_once('/')
-            .is_some_and(|(_, var)| is_keyring_var(var))
-    })
-}
+/// The keychain refs to delete, and the keyrings among them, which are kept.
+pub(super) use olai_stack_host::vars::keep_keyrings;
 
 /// Print the keychain entries `keep_keyrings` kept.
 pub(super) fn report_kept(kept: &[olai_stack_state::SecretRef]) {
@@ -377,15 +360,9 @@ fn write(ctx: &Ctx, resolved: &Resolved, stored: Option<&Keyring>, new: &Keyring
     let (_, env) = resolved.env_target.environment(&ctx.store)?;
     let current = load(ctx, &env, &resolved.var)?;
     check_write(stored, current.as_ref(), new)?;
-    let (scope, prefix, _) =
-        super::var::secret_scope(ctx, &resolved.env_target, &resolved.var, false, false)?;
-    super::var::store_secret(
-        ctx,
-        &resolved.env_target,
-        (&scope, &prefix),
-        &resolved.var,
-        &new.to_secret(),
-    )?;
+    let target = super::var::secret_target(ctx, &resolved.env_target, false, false)?;
+    ctx.host()
+        .store_keyring(target, &resolved.var, new.to_secret().expose())?;
     let (_, env) = resolved.env_target.environment(&ctx.store)?;
     match load(ctx, &env, &resolved.var)? {
         Some(back) if &back == new => Ok(()),

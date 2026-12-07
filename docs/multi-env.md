@@ -64,16 +64,18 @@ Instance = a revision to run ─── SlotLease (host-wide)
 
 - An environment's **draft** is what its next revision will be. `env
   add-module`, `remove-module` and `set-knob` edit it, and every edit is checked
-  by planning the draft. `env commit` freezes it as the next numbered
-  **revision**, which nothing changes afterwards. `env commit -m <message>`
+  by planning the draft. `env commit` checks the draft plans too, then freezes
+  it as the next numbered **revision**, which nothing changes afterwards. `env commit -m <message>`
   records what it changes; `env revisions` lists each revision's time and
   message.
-- An environment whose Neon Functions deploy from a luminescent-lakehouse
-  release (`[context.neon_release]`) keeps that release's manifest
+- An environment whose Neon Functions deploy from a distribution's release
+  (`[context.neon_release]`) keeps that release's manifest
   (`neon-manifest.json`) in its draft and each revision. `env create --from`
-  reads it from beside `env.toml`, and `env set-release <ws>/<env> --manifest
-  <file>` replaces it and pins its version, so a pin bump is one edit and one
-  commit. `env render`, `env create`, `up --neon-branch`, the secret and key
+  reads it from beside `env.toml`, or, when there is none, fetches the pinned
+  release's from GitHub (checked against its `SHA256SUMS`) from the pin's
+  repository, else the one `TRESTLE_RELEASE_REPOSITORY` names (`owner/name`).
+  `env set-release <ws>/<env> --manifest <file>` replaces it and pins its
+  version, so a pin bump is one edit and one commit. `env render`, `env create`, `up --neon-branch`, the secret and key
   commands and a running instance all plan with it, so the functions' env and
   secrets are the release's everywhere. A manifest that doesn't fit the pin or
   the environment's functions is refused when it is stored.
@@ -88,7 +90,11 @@ Instance = a revision to run ─── SlotLease (host-wide)
   keeps only a reference to it. Each revision's draft secrets get keychain keys
   of their own, so editing the draft never changes what a committed revision
   resolves to. Keychain keys are built from ids, not names, so a renamed
-  environment's secrets never clash with a new one that takes its old name.
+  environment's secrets never clash with a new one that takes its old name. A
+  keyring (`TRESTLE_KEYRING_*`) is only `trestle key`'s to write, and a secret
+  replaced or unset leaves the keychain unless a revision or an instance still
+  refers to it. A desktop app's variable editors write the same sets by the
+  same rules (`olai-stack-host`'s `vars`).
 - **Renames and the mesh.** `trestle env rename demo/dev staging` and `trestle
   ws rename demo lab` keep the ids, revisions and vars, and `trestle ws set-mesh
   demo on|off` switches the gateway mesh. All three wait until the workspace or

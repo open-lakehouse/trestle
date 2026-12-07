@@ -161,10 +161,10 @@ pub struct EnvNewArgs {
     #[clap(long)]
     pub data_root: Option<String>,
 
-    /// The release the environment's Neon Functions deploy from
-    /// (`[context.neon_release]`). With that release's `manifest.json` saved as
-    /// `neon-manifest.json` beside env.toml, rendering writes their deploy repository under
-    /// `neon/`.
+    /// The release the environment's Neon Functions deploy from (`[context.neon_release]`),
+    /// of the repository TRESTLE_RELEASE_REPOSITORY names (`owner/name`). With that release's
+    /// `manifest.json` saved as `neon-manifest.json` beside env.toml, rendering writes their
+    /// deploy repository under `neon/`.
     #[clap(long, value_name = "VERSION")]
     pub neon_release: Option<String>,
 
@@ -392,9 +392,11 @@ pub(super) fn new_env(
         ctx.data_root = root.clone();
     }
     if let Some(version) = &args.neon_release {
+        // Of TRESTLE_RELEASE_REPOSITORY's repository, so the deploy repository it renders
+        // names where to fetch it.
         ctx.neon_release = Some(NeonRelease {
             version: version.clone(),
-            repository: None,
+            repository: olai_stack_host::release::ReleaseDefaults::from_env().repository,
             web_origin: None,
         });
     }

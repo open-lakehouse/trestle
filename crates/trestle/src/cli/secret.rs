@@ -11,8 +11,9 @@
 //! restarts.
 
 use clap::{Args, Subcommand};
+use olai_stack_host::vars::{self, SecretRoute, VarInput, VarTarget};
 use olai_stack_runtime::Layer;
-use olai_stack_state::{Instance, VarScope};
+use olai_stack_state::Instance;
 use olai_stack_topology::plan::egress::SECRET_SERVER_SERVICE;
 
 use super::state::{Ctx, project_of, running_projects};
@@ -80,16 +81,17 @@ fn run_rotate(ctx: &Ctx, args: RotateArgs) -> Result<()> {
         rev: None,
         ..args.target.clone()
     };
-    let (scope, prefix, local) =
-        super::var::secret_scope(ctx, &env_target, name, args.local, args.shared)?;
+    let var_target = super::var::secret_target(ctx, &env_target, args.local, args.shared)?;
+    let local = matches!(var_target, VarTarget::Local { .. });
 
     let running = running_instances(ctx, &args.target)?;
     check_route_secret(ctx, &args.target, &running, name)?;
     let runtime = ctx.instances();
     // A value stored where a higher layer overrides it would never reach the secret server.
-    let stored_at = match scope {
-        VarScope::Local(_) => Layer::LocalVars,
-        _ => Layer::EnvironmentVars,
+    let stored_at = if local {
+        Layer::LocalVars
+    } else {
+        Layer::EnvironmentVars
     };
     for instance in &running {
         let effective = ctx.block_on(async { Ok(runtime.effective_env(&instance.id).await?) })?;
@@ -99,14 +101,18 @@ fn run_rotate(ctx: &Ctx, args: RotateArgs) -> Result<()> {
             return Err(Error::other(format!(
                 "`{name}` of {} is set by its {}, which override where this would store it",
                 project_of(&ctx.store, instance)?,
-                layer_name(&var.provenance)
+                vars::layer_name(&var.provenance)
             ))
             .with_hint("rotate it where it is set, or remove it there first"));
         }
     }
 
     let value = super::var::read_secret(name)?;
-    super::var::store_secret(ctx, &env_target, (&scope, &prefix), name, &value)?;
+    ctx.host().set_vars(
+        var_target,
+        vec![(name.clone(), VarInput::Secret(value.expose().to_owned()))],
+        SecretRoute::AsGiven,
+    )?;
     println!(
         "stored {name} on {env_target}{}",
         if local { " (this machine only)" } else { "" }
@@ -184,14 +190,4 @@ fn check_route_secret(ctx: &Ctx, target: &Target, running: &[Instance], name: &s
 fn served_secrets(rev: &olai_stack_state::Revision) -> Result<Vec<String>> {
     let plan = super::env_store::plan_revision(rev)?;
     Ok(plan.egress.map(|e| e.secrets).unwrap_or_default())
-}
-
-/// How `env show --effective` names a layer (`revision_vars`, `source:neon`, …).
-fn layer_name(layer: &Layer) -> String {
-    let value = serde_json::to_value(layer).unwrap_or_default();
-    match (value["layer"].as_str(), value["name"].as_str()) {
-        (Some(layer), Some(name)) => format!("{layer}:{name}"),
-        (Some(layer), None) => layer.to_owned(),
-        _ => format!("{layer:?}"),
-    }
 }

@@ -1191,7 +1191,7 @@ fn a_route_credential_rotates_into_the_running_instances() {
     home.ok(&["var", "set", "demo/dev", "--local", "SEARCH_API_KEY=pinned"]);
     let err = home.fails(&["secret", "rotate", "demo/dev", "SEARCH_API_KEY"]);
     assert!(
-        err.contains("is set by its local_vars") && err.contains("demo_dev_r1"),
+        err.contains("is set by its local vars") && err.contains("demo_dev_r1"),
         "{err}"
     );
     assert_eq!(home.keychain()[&key], "v2");
@@ -2080,4 +2080,64 @@ fn the_models_choice_sets_the_upstream_knob_and_commits_it_alone() {
     // A profile needs `--profile`.
     let err = home.fails(&["env", "models", "demo/dev", "--upstream", "databricks"]);
     assert!(err.contains("--profile"), "{err}");
+}
+
+#[test]
+fn a_pinned_environment_without_its_manifest_fetches_its_release() {
+    let home = Home::new();
+    home.ok(&["ws", "create", "demo"]);
+    // The neon-hybrid scenario's env.toml pins v0.0.8, but brings no manifest.
+    let dir = home.path("pinned");
+    std::fs::create_dir_all(&dir).unwrap();
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/scenarios/neon-hybrid");
+    for file in ["env.toml", "secrets.env"] {
+        std::fs::copy(scenario.join(file), dir.join(file)).unwrap();
+    }
+    let from = dir.to_str().unwrap();
+
+    // The pin names no repository, and the CLI has no default: it says how to give one.
+    let err = home.fails(&["env", "create", "demo/dev", "--from", from]);
+    assert!(
+        err.contains("names no repository") && err.contains("TRESTLE_RELEASE_REPOSITORY"),
+        "{err}"
+    );
+    assert!(err.contains("trestle env set-release"), "{err}");
+
+    // With one, the release is fetched (here from the fixture release's assets) and kept.
+    let release =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../stack-host/tests/fixtures/release-v0.0.8");
+    let out = home
+        .cmd(&["env", "create", "demo/dev", "--from", from])
+        .env("TRESTLE_RELEASE_REPOSITORY", "example/distribution")
+        .env("TRESTLE_FAKE_RELEASES", &release)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shown = home.json(&["env", "show", "demo/dev", "--json"], "environment");
+    assert_eq!(shown["release_manifest"], "0.0.8");
+}
+
+#[test]
+fn var_set_refuses_keyrings_and_keeps_scopes_apart() {
+    let home = Home::new();
+    home.ok(&["ws", "create", "demo"]);
+    home.ok(&["env", "create", "demo/dev", "--select", "postgres"]);
+    let err = home.fails(&["var", "set", "demo/dev", "TRESTLE_KEYRING_UC__KEK=x"]);
+    assert!(err.contains("holds a keyring"), "{err}");
+
+    // A secret on this machine's vars holds `<env>@local/TOKEN`; an environment secret of
+    // the same name gets a key of its own, so both stand.
+    home.ok_with_stdin(
+        &["var", "set", "demo/dev", "--local", "--secret", "TOKEN"],
+        "a",
+    );
+    home.ok_with_stdin(&["var", "set", "demo/dev", "--secret", "TOKEN"], "b");
+    assert_eq!(home.keychain().len(), 2);
+    // Unset, a secret's keychain entry goes with it.
+    home.ok(&["var", "unset", "demo/dev", "--local", "TOKEN"]);
+    assert_eq!(home.keychain().len(), 1);
 }

@@ -15,12 +15,13 @@ use std::fmt;
 use std::io::{IsTerminal, Read};
 
 use clap::{Args, Subcommand};
+use olai_stack_host::vars::{self, SecretRoute, VarInput, VarTarget};
 use olai_stack_runtime::SecretValue;
-use olai_stack_state::{SecretRef, VarScope, VarSet, VarValue};
+use olai_stack_state::{SecretRef, VarSet, VarValue};
 use serde::Serialize;
 
 use super::output::emit;
-use super::state::{Ctx, KEYCHAIN, environment_keychain_refs};
+use super::state::Ctx;
 use super::target::{Rev, Target, revision};
 use crate::error::{Error, Result};
 
@@ -102,80 +103,78 @@ pub fn run(cmd: VarCommand) -> Result<()> {
     }
 }
 
-/// The var set `target` (with `--draft`) names, and the keychain key prefix of its secrets.
-///
-/// The prefix is built from ids, not names: a workspace or environment can be renamed, and a
-/// new one may then take the old name. Name-based keys would let its secrets overwrite the
-/// keychain entries the renamed one still refers to.
-fn scope(ctx: &Ctx, target: &Target, draft: bool, local: bool) -> Result<(VarScope, String)> {
+/// The var set `target` (with `--draft` or `--local`) names, by id: the host builds its
+/// secrets' keychain keys from the ids, so a renamed workspace or environment never shares
+/// keys with a new one that takes its old name.
+pub(super) fn target_of(ctx: &Ctx, target: &Target, draft: bool, local: bool) -> Result<VarTarget> {
     target.no_rev()?;
     match &target.env {
         None if draft => Err(Error::other("--draft needs an environment (<ws>/<env>)")),
         None if local => Err(Error::other("--local needs an environment (<ws>/<env>)")),
-        None => {
-            let ws = target.workspace(&ctx.store)?;
-            let prefix = ws.id.0.clone();
-            Ok((VarScope::Workspace(ws.id), prefix))
-        }
+        None => Ok(VarTarget::Workspace {
+            workspace: target.workspace(&ctx.store)?.id.0,
+        }),
         Some(_) => {
-            let (_, env) = target.environment(&ctx.store)?;
-            if local {
-                // Apart from the environment's own keys, which a colleague may share.
-                let prefix = format!("{}@local", env.id);
-                Ok((VarScope::Local(env.id), prefix))
+            let environment = target.environment(&ctx.store)?.1.id.0;
+            Ok(if local {
+                VarTarget::Local { environment }
             } else if draft {
-                // Each revision's secrets get keys of their own, so a later edit of the draft
-                // never changes what a committed revision resolves to.
-                let next = env.head.unwrap_or(0) + 1;
-                let prefix = format!("{}@r{next}", env.id);
-                Ok((VarScope::Draft(env.id), prefix))
+                VarTarget::Draft { environment }
             } else {
-                let prefix = env.id.0.clone();
-                Ok((VarScope::Environment(env.id), prefix))
-            }
+                VarTarget::Environment { environment }
+            })
         }
     }
 }
 
 pub(super) fn check_key(key: &str) -> Result<()> {
-    let mut chars = key.chars();
-    let valid = matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if valid {
-        Ok(())
-    } else {
-        Err(Error::other(format!(
-            "`{key}` is not a variable name (letters, digits and `_`, not starting with a digit)"
-        )))
-    }
+    Ok(vars::check_key(key)?)
 }
 
-/// Whether `args` set this machine's own vars: asked for, or a secret on a team's
-/// environment. A secret a team's workspace or draft would carry is refused unless
-/// `--shared`: no colleague could resolve it.
-fn sets_local(ctx: &Ctx, args: &SetArgs) -> Result<bool> {
-    if args.local {
-        return Ok(true);
+/// Where a secret for `var_target` goes, as the host routes it on a team's state
+/// ([`VarTarget::for_secret`]: this machine's own vars for an environment's), unless `shared`
+/// (`--shared`) puts it in the shared vars anyway. A secret a team's workspace or draft would
+/// carry is refused: no colleague could resolve it.
+fn route_secret(
+    ctx: &Ctx,
+    target: &Target,
+    draft: bool,
+    var_target: VarTarget,
+    shared: bool,
+) -> Result<VarTarget> {
+    if shared {
+        return Ok(var_target);
     }
-    if !args.secret || !ctx.is_shared() || args.shared {
-        return Ok(false);
-    }
-    if args.target.env.is_none() || args.draft {
-        return Err(Error::other(format!(
+    var_target.for_secret(ctx.is_shared()).map_err(|_| {
+        Error::other(format!(
             "a secret on {} would be shared with the team, whose keychains don't hold it",
-            describe(&args.target, args.draft)
+            describe(target, draft)
         ))
         .with_hint(
             "set it on an environment (`<ws>/<env>`, kept on this machine), or pass `--shared` \
              if every colleague sets the same keychain key",
-        ));
-    }
-    Ok(true)
+        )
+    })
+}
+
+/// Where `var set <target> --secret` (with `--local` / `--shared`) puts a secret: what
+/// `secret rotate` and `trestle key` store into.
+pub(super) fn secret_target(
+    ctx: &Ctx,
+    target: &Target,
+    local: bool,
+    shared: bool,
+) -> Result<VarTarget> {
+    let var_target = target_of(ctx, target, false, local)?;
+    route_secret(ctx, target, false, var_target, shared)
 }
 
 fn run_set(ctx: &Ctx, args: SetArgs) -> Result<()> {
-    let local = sets_local(ctx, &args)?;
-    let (scope, prefix) = scope(ctx, &args.target, args.draft, local)?;
+    let mut var_target = target_of(ctx, &args.target, args.draft, args.local)?;
+    // Where a secret goes (or that it can't go there) is said before any value is read.
+    if args.secret {
+        var_target = route_secret(ctx, &args.target, args.draft, var_target, args.shared)?;
+    }
     let mut changes = Vec::new();
     for var in &args.vars {
         if args.secret {
@@ -192,7 +191,7 @@ fn run_set(ctx: &Ctx, args: SetArgs) -> Result<()> {
             check_key(var)?;
             super::key::refuse_keyring_var(var, "trestle var set")?;
             let value = read_secret(var)?;
-            changes.push((var.clone(), keychain_secret(ctx, &prefix, var, &value)?));
+            changes.push((var.clone(), VarInput::Secret(value.expose().to_owned())));
         } else {
             let (key, value) = var.split_once('=').ok_or_else(|| {
                 Error::other(format!("expected KEY=VALUE, got `{var}`"))
@@ -200,129 +199,39 @@ fn run_set(ctx: &Ctx, args: SetArgs) -> Result<()> {
             })?;
             check_key(key)?;
             super::key::refuse_keyring_var(key, "trestle var set")?;
-            changes.push((key.to_owned(), VarValue::Literal(value.to_owned())));
+            changes.push((key.to_owned(), VarInput::Literal(value.to_owned())));
         }
     }
-    let mut replaced = Vec::new();
-    ctx.store.modify_vars(&scope, |vars| {
-        for (key, value) in changes {
-            if let Some(old) = vars.0.insert(key, value) {
-                replaced.push(old);
-            }
-        }
-        Ok::<_, Error>(())
-    })?;
-    // A literal that replaced a secret leaves its keychain entry unused.
-    forget_unused(ctx, &args.target, replaced)?;
+    let wrote = ctx
+        .host()
+        .set_vars(var_target, changes, SecretRoute::AsGiven)?;
     println!(
         "set {} on {}{}",
         args.vars.len(),
         describe(&args.target, args.draft),
-        if local { " (this machine only)" } else { "" }
+        if matches!(wrote, VarTarget::Local { .. }) {
+            " (this machine only)"
+        } else {
+            ""
+        }
     );
     Ok(())
-}
-
-/// Put `value` in the keychain under `<prefix>/<var>` and return the reference a var set holds.
-fn keychain_secret(ctx: &Ctx, prefix: &str, var: &str, value: &SecretValue) -> Result<VarValue> {
-    let key = format!("{prefix}/{var}");
-    ctx.secrets().set(&key, value)?;
-    Ok(VarValue::Secret(SecretRef {
-        provider: KEYCHAIN.into(),
-        key,
-    }))
-}
-
-/// Where `var set <target> --secret <var>` (with `--local` / `--shared`) would put `var`, and
-/// whether that is this machine's own set: what `secret rotate` stores into.
-pub(super) fn secret_scope(
-    ctx: &Ctx,
-    target: &Target,
-    var: &str,
-    local: bool,
-    shared: bool,
-) -> Result<(VarScope, String, bool)> {
-    let args = SetArgs {
-        target: target.clone(),
-        vars: vec![var.to_owned()],
-        secret: true,
-        draft: false,
-        local,
-        shared,
-    };
-    let local = sets_local(ctx, &args)?;
-    let (scope, prefix) = scope(ctx, target, false, local)?;
-    Ok((scope, prefix, local))
-}
-
-/// Store `value` as the secret `var` of `scope` (keychain key prefix `prefix`), as
-/// `var set --secret` does, dropping the keychain entry it replaces when nothing else uses it.
-pub(super) fn store_secret(
-    ctx: &Ctx,
-    target: &Target,
-    (scope, prefix): (&VarScope, &str),
-    var: &str,
-    value: &SecretValue,
-) -> Result<()> {
-    let new = keychain_secret(ctx, prefix, var, value)?;
-    let mut replaced = Vec::new();
-    ctx.store.modify_vars(scope, |vars| {
-        if let Some(old) = vars.0.insert(var.to_owned(), new) {
-            replaced.push(old);
-        }
-        Ok::<_, Error>(())
-    })?;
-    forget_unused(ctx, target, replaced)
 }
 
 fn run_unset(ctx: &Ctx, args: UnsetArgs) -> Result<()> {
     for key in &args.keys {
         super::key::refuse_keyring_var(key, "trestle var unset")?;
     }
-    let (scope, _) = scope(ctx, &args.target, args.draft, args.local)?;
-    let mut removed = Vec::new();
-    let mut missing = Vec::new();
-    ctx.store.modify_vars(&scope, |vars| {
-        for key in &args.keys {
-            match vars.remove(key) {
-                Some(v) => removed.push(v),
-                None => missing.push(key.clone()),
-            }
-        }
-        Ok::<_, Error>(())
-    })?;
-    let count = removed.len();
-    forget_unused(ctx, &args.target, removed)?;
-    for key in missing {
+    let var_target = target_of(ctx, &args.target, args.draft, args.local)?;
+    let missing = ctx.host().unset_vars(&var_target, &args.keys)?;
+    for key in &missing {
         eprintln!("warning: `{key}` was not set");
     }
-    println!("unset {count} on {}", describe(&args.target, args.draft));
-    Ok(())
-}
-
-/// Delete the keychain entries of `dropped` secrets nothing in the target's workspace still
-/// refers to (a committed revision may).
-fn forget_unused(ctx: &Ctx, target: &Target, dropped: Vec<VarValue>) -> Result<()> {
-    let refs: Vec<SecretRef> = dropped
-        .into_iter()
-        .filter_map(|v| match v {
-            VarValue::Secret(r) if r.provider == KEYCHAIN => Some(r),
-            _ => None,
-        })
-        .collect();
-    if refs.is_empty() {
-        return Ok(());
-    }
-    let ws = target.workspace(&ctx.store)?;
-    let mut used: Vec<SecretRef> = super::state::keychain_refs(&ws.vars).cloned().collect();
-    for env in ctx.store.environments(&ws.id)? {
-        used.extend(environment_keychain_refs(&ctx.store, &env)?);
-    }
-    for r in refs {
-        if !used.contains(&r) {
-            ctx.secrets().delete(&r.key)?;
-        }
-    }
+    println!(
+        "unset {} on {}",
+        args.keys.len() - missing.len(),
+        describe(&args.target, args.draft)
+    );
     Ok(())
 }
 

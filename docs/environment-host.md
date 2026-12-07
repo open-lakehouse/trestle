@@ -1,8 +1,9 @@
 # The environment host, `trestle deploy`, and the repository boundary
 
-Status: design, decided 2026-12-03. Step 2 (`trestle deploy`) is
-implemented: `olai-stack-host`'s `deploy` module and `trestle init` /
-`deploy` / `secrets check`. The later steps are not.
+Status: design, decided 2026-12-03. Steps 1 to 3 are implemented: the
+contracts, `trestle deploy` (`olai-stack-host`'s `deploy` module and `trestle
+init` / `deploy` / `secrets check`), and the host core (the slices below).
+Step 4 (the server and MCP) is not.
 
 Trestle is the standalone platform: anyone can plan, run and deploy their own
 stack with it. Luminescent Lakehouse is one product built on it. This note
@@ -275,6 +276,26 @@ a pin bump. Three things keep that cheap:
    start) and, with the `kubernetes` feature, an engine over `helm` and `kubectl` behind the
    runner's engine seam. `trestle up --kube-context <context>` binds through it; kind and a
    real cluster differ only in the context.
+   The editor's side is in (slice 6): `state` (the store as an environment editor sees it,
+   behind `Host`: workspaces, drafts with their draft-version check, releases, commits that
+   refuse a draft equal to its head, a rename alone included, revisions, imports and exports,
+   and `state_changes`, the feed that picks up the CLI's writes), `vars` (the var sets and
+   their secrets, one rule for every front end: a keyring is `trestle key`'s, a key in use
+   elsewhere is refused, a dropped secret is forgotten unless a revision or an instance still
+   refers to it; and `effective_view`, beside the runner's `effective_env`), `release` (one
+   release client: the deploy engine's fetch and the editor's cached `Releases` share the
+   sums and version checks; the release a new environment on Neon is pinned to and the
+   repository a pin without one names are the front end's `ReleaseDefaults`, like
+   `ProjectDefaults`), and `planner` (the editor's catalog, plan and bundle). The planner's
+   JSON layer is `olai-stack-topology`'s `projection::editor`, not the host's: the browser's
+   wasm planner can't depend on the host (tokio, reqwest, SQLite), and planning is pure, so
+   both call it, and the host only adds the release lookup before it plans. A parity test runs
+   the wasm build under node against what the native planner records. `trestle var`, `secret
+   rotate`, `key` and `env create` / `add-module` / `set-release` / `commit` / `rm` run on the
+   same `Host` calls. Trestle no longer names a default release repository
+   (`TRESTLE_RELEASE_REPOSITORY` for the CLI); the default Neon Auth origin
+   (`DEFAULT_WEB_ORIGIN`) is the last product default left, to move into `ReleaseDefaults`
+   next.
 4. **Server and MCP.** The proto contract, the router, the MCP adapter,
    `trestle serve` / `trestle mcp`, and the desktop's in-process mount. The
    factory's agents get the MCP tools.
