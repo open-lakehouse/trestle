@@ -20,6 +20,9 @@
 //! - [`state`]: the state store as an environment editor sees it: workspaces, drafts,
 //!   commits, revisions, imports and exports, and the change feed that picks up the CLI's
 //!   writes ([`Host::state_changes`]).
+//! - [`vars`]: the var sets (workspace, environment, draft, this machine's, an instance's) as
+//!   `trestle var` and an editor set them, secrets in the host's sink, and an instance's
+//!   effective environment as a view shows it ([`Host::effective_view`]).
 //! - [`planner`]: the editor's planner, natively: olai-stack-topology's, which the browser's
 //!   wasm planner runs too, with an environment on Neon planned from its release.
 //! - [`release`]: releases of a distribution: their manifests fetched and checked against
@@ -68,6 +71,7 @@ pub mod testing;
 #[cfg_attr(docsrs, doc(cfg(feature = "token-endpoint")))]
 pub mod token_endpoint;
 pub mod toolchain;
+pub mod vars;
 
 /// The environment host (see the [crate docs](crate)).
 pub struct Host {

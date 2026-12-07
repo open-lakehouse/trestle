@@ -441,11 +441,6 @@ impl Host {
         Ok(self.draft_of(env))
     }
 
-    /// Delete environment `id` (refused while it has instances).
-    pub fn delete_environment(&self, id: &str) -> Result<()> {
-        Ok(self.store.delete_environment(&env_id(id))?)
-    }
-
     /// Replace the draft's selection, keeping its context, module manifests and vars, if the
     /// draft is still at `expected` (the [`EnvironmentDraft::draft_version`] the editor loaded
     /// it at). Returns the new version; [`StateError::Conflict`] when it was edited since, and

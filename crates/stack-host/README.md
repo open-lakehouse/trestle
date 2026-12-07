@@ -52,6 +52,14 @@ commit as the head, a rename alone included), revisions, imports and exports, an
 JSON (`specta` types with that feature); `tests/fixtures/editor-contract.json` records their
 shapes.
 
+`vars` is the var sets (workspace, environment, draft, this machine's, an instance's
+overrides) as `trestle var` and an editor set them: `Host::set_vars` writes several in one
+transaction, a secret's value goes to the host's secret sink (`Host::with_secrets`) under a
+key built from ids, and the same rules hold for every front end: a keyring is refused, a key
+something else refers to is refused, and a dropped secret is forgotten unless a revision or an
+instance still refers to it. `Host::effective_view` is an instance's effective environment
+with each layer named, secrets masked.
+
 `planner` is the editor's planner, natively: olai-stack-topology's `projection::editor`,
 which the browser's wasm planner runs too (a parity test holds the two to the same output),
 with an environment on Neon planned from its release.
