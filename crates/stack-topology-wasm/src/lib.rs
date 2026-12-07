@@ -6,11 +6,14 @@
 //! `wasm32`-clean (disk I/O is feature-gated out of `olai-stack-topology`), so the whole
 //! catalog → plan → render pipeline runs in the browser.
 //!
-//! The projection itself (planner types → `#[derive(Serialize)]` DTOs, and the pure
-//! `plan_result` core) lives in [`olai_stack_topology::projection`], so the native CLI and the
-//! browser share one implementation. [`dto`] re-exports it under the path this crate has always
-//! exposed. `bindings` holds the thin `#[wasm_bindgen]` JSON-in / JsValue-out wrappers, compiled
-//! only on `wasm32` so native builds never need the wasm-bindgen toolchain.
+//! The projection itself (planner types → `#[derive(Serialize)]` DTOs) and the editor's
+//! planner on JSON input ([`olai_stack_topology::projection::editor`]) live in
+//! `olai-stack-topology`, so a native host and the browser share one implementation. [`dto`]
+//! re-exports the projection under the path this crate has always exposed. `bindings` holds
+//! the thin `#[wasm_bindgen]` JSON-in / JsValue-out wrappers, compiled only on `wasm32` so
+//! native builds never need the wasm-bindgen toolchain. They serialize JSON-compatibly, and a
+//! parity test (`tests/parity.rs`, under node) checks they give what the native planner gives
+//! (`tests/editor_fixture.rs` records it).
 
 /// The serializable projection (re-exported from [`olai_stack_topology::projection`]).
 pub mod dto {

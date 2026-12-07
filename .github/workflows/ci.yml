@@ -93,6 +93,23 @@ jobs:
       # with every store backend.
       - run: cargo check --locked -p olai-vended-store --target wasm32-unknown-unknown --no-default-features
       - run: cargo check --locked -p olai-vended-store --target wasm32-unknown-unknown --all-features
+      # The browser's planner gives the editor what a native host's planner gives it: the
+      # wasm bindings, run under node, against the fixture the native planner records
+      # (stack-topology-wasm/tests/parity.rs). The runner comes with wasm-bindgen-cli, which
+      # must be the release of the locked wasm-bindgen.
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: wasm-bindgen@0.2.126
+      - name: wasm-bindgen-cli matches the locked wasm-bindgen
+        run: |
+          locked=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          installed=$(wasm-bindgen --version | cut -d' ' -f2)
+          echo "locked $locked, installed $installed"
+          test "$locked" = "$installed"
+      - name: Planner parity (wasm, under node)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --locked -p stack-topology-wasm --target wasm32-unknown-unknown
 
   machete:
     name: Unused Dependencies

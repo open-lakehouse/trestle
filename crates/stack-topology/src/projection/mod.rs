@@ -6,7 +6,11 @@
 //! defines plain `#[derive(Serialize)]` DTOs and projects the planner's output into them, so a
 //! consumer (the browser planner, the CLI's JSON output) never sees a trait object. It is pure
 //! and compiles on every target.
+//!
+//! [`editor`] is the environment editor's planner over it, on the editor's JSON: what the
+//! browser's wasm planner and a native host both call.
 
+pub mod editor;
 pub mod export;
 pub mod mermaid;
 pub mod topology;
