@@ -1,7 +1,7 @@
 //! The Neon deploy repository of an environment with Neon-hosted functions (#364).
 //!
-//! The functions an environment runs on a Neon branch come from a release (by default one of
-//! [luminescent-lakehouse](https://github.com/open-lakehouse/luminescent-lakehouse)), deployed
+//! The functions an environment runs on a Neon branch come from a release of a distribution
+//! (a GitHub repository publishing a [distribution manifest](crate::distribution)), deployed
 //! with `trestle deploy` from a repository of the deployer's own: a `deploy.toml`
 //! ([`DeployConfig`]) pinning the release, a `neon.ts`, a `package.json`, a `.gitignore` and a
 //! deploy workflow (what `trestle init` writes). Given the release pin
@@ -25,9 +25,6 @@ use crate::deploy_config::{
 };
 use crate::distribution::DistributionManifest;
 
-/// The repository whose GitHub releases a [`NeonRelease`] names, unless it says otherwise.
-pub const DEFAULT_RELEASE_REPOSITORY: &str = "open-lakehouse/luminescent-lakehouse";
-
 /// The origin of the shared Neon Auth pages, unless a [`NeonRelease`] says otherwise.
 pub const DEFAULT_WEB_ORIGIN: &str = "https://luminescent-lakehouse.vercel.app";
 
@@ -43,7 +40,10 @@ pub const RELEASE_MANIFEST_FILE: &str = "neon-manifest.json";
 pub struct NeonRelease {
     /// The release's version (`0.0.6`; a leading `v` is fine).
     pub version: String,
-    /// The GitHub repository whose releases it is ([`DEFAULT_RELEASE_REPOSITORY`] when `None`).
+    /// The GitHub repository whose releases it is (`owner/name`). When `None`, the front end's
+    /// default: a desktop app's own distribution, `TRESTLE_RELEASE_REPOSITORY` for the CLI.
+    /// The planner passes it through, so a deploy repository rendered without one deploys only
+    /// once its `deploy.toml` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
     /// The origin serving the Neon Auth pages: `https`, no path or port
@@ -66,7 +66,7 @@ impl NeonRelease {
 pub struct NeonDeploy {
     /// The release's version, without a leading `v`.
     pub version: String,
-    /// The repository whose release it is, when not [`DEFAULT_RELEASE_REPOSITORY`].
+    /// The repository whose release it is, when the pin names one.
     pub repository: Option<String>,
     /// The Neon Auth pages' origin.
     pub web_origin: String,

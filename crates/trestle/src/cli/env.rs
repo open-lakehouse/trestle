@@ -161,7 +161,7 @@ pub struct EnvNewArgs {
     #[clap(long)]
     pub data_root: Option<String>,
 
-    /// The luminescent-lakehouse release the environment's Neon Functions deploy from
+    /// The release the environment's Neon Functions deploy from
     /// (`[context.neon_release]`). With that release's `manifest.json` saved as
     /// `neon-manifest.json` beside env.toml, rendering writes their deploy repository under
     /// `neon/`.
