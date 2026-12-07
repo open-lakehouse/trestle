@@ -41,6 +41,21 @@ repository a pin without one names, is the front end's (`release::ReleaseDefault
 with `Host::with_releases`): a desktop app pins the release it ships with; the CLI pins
 nothing and reads `TRESTLE_RELEASE_REPOSITORY`.
 
+## The editor's state and planner
+
+`state` is the state store as an environment editor sees it, behind `Host`: workspaces
+(`workspace_snapshot`), drafts (`create_environment`, `set_selection_if` with its
+draft-version check, `modify_draft`), releases (`set_release` fetches one,
+`set_release_manifest` takes a file's), commits (`commit_with`, refused when the draft would
+commit as the head, a rename alone included), revisions, imports and exports, and
+`state_changes`, the change feed that picks up the CLI's writes. Its DTOs are the editor's
+JSON (`specta` types with that feature); `tests/fixtures/editor-contract.json` records their
+shapes.
+
+`planner` is the editor's planner, natively: olai-stack-topology's `projection::editor`,
+which the browser's wasm planner runs too (a parity test holds the two to the same output),
+with an environment on Neon planned from its release.
+
 ## The doctor
 
 `toolchain::doctor` reports which `docker`, Compose plugin and daemon (Docker Desktop,

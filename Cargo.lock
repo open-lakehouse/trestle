@@ -3405,6 +3405,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "specta",
+ "specta-typescript",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -5194,6 +5195,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "specta-typescript"
+version = "0.0.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ecbe75dc1d27b36141b50b02b7c73bed00945710cee6edffa86d296a159a6f9"
+dependencies = [
+ "specta",
 ]
 
 [[package]]

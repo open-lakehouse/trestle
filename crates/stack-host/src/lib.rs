@@ -17,6 +17,11 @@
 //! - [`models`]: an environment's Models choice (provider keys, a Databricks profile, the
 //!   Neon AI Gateway of its branch), whether each upstream can serve, and how an agent reaches
 //!   a running instance's MLflow AI Gateway.
+//! - [`state`]: the state store as an environment editor sees it: workspaces, drafts,
+//!   commits, revisions, imports and exports, and the change feed that picks up the CLI's
+//!   writes ([`Host::state_changes`]).
+//! - [`planner`]: the editor's planner, natively: olai-stack-topology's, which the browser's
+//!   wasm planner runs too, with an environment on Neon planned from its release.
 //! - [`release`]: releases of a distribution: their manifests fetched and checked against
 //!   their `SHA256SUMS`, once, for the deploy engine and for planning an environment on Neon,
 //!   with the front end's defaults ([`Host::with_releases`]).
@@ -42,16 +47,20 @@ pub use olai_stack_state::Store;
 /// repository's `deploy.toml`.
 pub use olai_stack_topology::{DeployConfig, DistributionManifest};
 
+pub use json::Json;
 use toolchain::{DoctorReport, HostSystem, System};
 
 pub mod databricks;
 pub mod deploy;
+mod json;
 pub mod kube;
 pub mod models;
 pub mod neon;
+pub mod planner;
 pub mod release;
 pub mod run;
 pub mod services;
+pub mod state;
 #[cfg(any(test, feature = "testing"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod testing;
