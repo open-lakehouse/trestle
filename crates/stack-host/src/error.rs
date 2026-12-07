@@ -337,5 +337,13 @@ mod tests {
             serde_json::to_value(Error::NoNeon).unwrap(),
             serde_json::json!({"kind": "noNeon"})
         );
+        // A Databricks CLI failure reaches a front end as `databricks`, with what it said.
+        let cli = crate::testing::FakeCli::default();
+        let e = Error::from(crate::databricks::list_profiles(&cli).unwrap_err());
+        let Error::Databricks { message } = &e else {
+            panic!("expected a Databricks error: {e:?}");
+        };
+        assert!(message.contains("isn't installed"), "{message}");
+        assert_eq!(serde_json::to_value(&e).unwrap()["kind"], "databricks");
     }
 }

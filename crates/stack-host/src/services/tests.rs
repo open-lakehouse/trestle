@@ -12,18 +12,25 @@ use crate::testing::{MemoryProvider, MemorySecrets};
 struct Fixture {
     _dir: tempfile::TempDir,
     store: Arc<Store>,
+    engine: FakeEngine,
     host: Host,
     dev: String,
 }
 
-/// Workspace `local` with environment `dev` on the baseline plus `modules`, committed, on a
-/// fake engine.
+/// Workspace `local` with environment `dev` on the baseline plus `modules` (a Unity Catalog
+/// among them in place of the baseline's), committed, on a fake engine.
 fn fixture(modules: &[&str]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join(DB_FILE)).unwrap());
     let ws = store.create_workspace("local", false).unwrap();
     let mut selection: Selection = baseline_selection();
     for m in modules {
+        // An environment runs one Unity Catalog: a named one replaces the baseline's.
+        if m.starts_with("unity-catalog") {
+            selection
+                .modules
+                .retain(|x| !x.as_str().starts_with("unity-catalog"));
+        }
         selection.modules.push((*m).into());
     }
     let env = store
@@ -35,7 +42,8 @@ fn fixture(modules: &[&str]) -> Fixture {
         .unwrap();
     store.commit_draft(&env.id).unwrap();
     let keychain = Arc::new(MemorySecrets::default());
-    let host = Host::builder(Arc::clone(&store), Arc::new(FakeEngine::new()))
+    let engine = FakeEngine::new();
+    let host = Host::builder(Arc::clone(&store), Arc::new(engine.clone()))
         .without_port_probe()
         .start_timeout(START_TIMEOUT)
         .secrets(
@@ -46,6 +54,7 @@ fn fixture(modules: &[&str]) -> Fixture {
     Fixture {
         _dir: dir,
         store,
+        engine,
         host,
         dev: env.id.0,
     }
@@ -206,6 +215,54 @@ async fn service_uis_open_on_the_instance_s_own_host_name() {
     );
     // A service with no UI endpoint isn't listed.
     assert!(uis.iter().all(|u| u.key != "rustfs"), "{uis:?}");
+}
+
+/// Omnigent under its base path, and `uc-mcp`, which has none, at the gateway root, where an
+/// agent's `/uc-mcp/mcp` lands on its endpoint. Omnigent trusts only the `Origin`s on its
+/// allowlist for uploads and WebSockets: its UI's, on the instance's host name, must be on it.
+#[tokio::test]
+async fn the_agent_services_are_bound_where_an_agent_reaches_them() {
+    let f = fixture(&["unity-catalog-rs", "mlflow", "omnigent", "uc-mcp"]);
+    let id = f.start().await;
+    let roots = f.host.service_roots(&id, &Vantage::Host).unwrap();
+    assert_eq!(at(&roots, "omnigent"), "http://localhost:9080/omnigent/");
+    let uc_mcp = reqwest::Url::parse(at(&roots, "uc-mcp")).unwrap();
+    assert_eq!(uc_mcp.as_str(), "http://localhost:9080/");
+    #[cfg(feature = "proxy")]
+    assert_eq!(
+        crate::services::join_under(&uc_mcp, "/uc-mcp/mcp")
+            .unwrap()
+            .as_str(),
+        "http://localhost:9080/uc-mcp/mcp"
+    );
+
+    let ui = f
+        .host
+        .service_uis(&id)
+        .unwrap()
+        .into_iter()
+        .find(|ui| ui.key == "omnigent")
+        .expect("an Omnigent UI");
+    let ui = reqwest::Url::parse(&ui.url).unwrap();
+    assert!(ui.host_str().unwrap().ends_with(".localhost"), "{ui}");
+    let dir = f
+        .engine
+        .calls()
+        .into_iter()
+        .find_map(|c| match c {
+            olai_stack_runtime::FakeCall::Up { dir, .. } => Some(dir),
+            _ => None,
+        })
+        .expect("an up");
+    let fragment = std::fs::read_to_string(dir.join("modules/omnigent/compose.yaml")).unwrap();
+    let allowed = fragment
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("OMNIGENT_WS_ALLOWED_ORIGINS:"))
+        .unwrap_or_else(|| panic!("no origin allowlist: {fragment}"))
+        .trim()
+        .trim_matches('"');
+    let port = ui.port_or_known_default().unwrap();
+    assert_eq!(allowed, format!("http://*.localhost:{port}"), "{fragment}");
 }
 
 #[tokio::test]
