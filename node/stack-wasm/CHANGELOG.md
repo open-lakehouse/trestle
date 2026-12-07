@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.13](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.12...stack-wasm-v0.0.13) - 2026-12-07
+
+### Added
+
+- [**breaking**] no default web origin (#568)
+- the environment editor's planner, shared with the wasm planner (#559)
+
 ## [0.0.12](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.11...stack-wasm-v0.0.12) - 2026-12-04
 
 ### Added

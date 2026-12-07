@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.3](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.2...trestle-diagram-v0.16.3) - 2026-12-07
+
+### Added
+
+- [**breaking**] no default web origin (#568)
+- the environment editor's planner, shared with the wasm planner (#559)
+
 ## [0.16.2](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.1...trestle-diagram-v0.16.2) - 2026-12-04
 
 ### Added

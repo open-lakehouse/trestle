@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.33](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.32...olai-stack-topology-v0.0.33) - 2026-12-07
+
+### Added
+
+- [**breaking**] no default web origin (#568)
+- [**breaking**] no default release repository (#560)
+- the environment editor's planner, shared with the wasm planner (#559)
+- the origin of each gateway listener per vantage (#554)
+- a Kubernetes deploy target (#546)
+
 ## [0.0.32](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.31...olai-stack-topology-v0.0.32) - 2026-12-05
 
 ### Added
