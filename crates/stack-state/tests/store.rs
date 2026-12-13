@@ -691,6 +691,76 @@ fn the_release_manifest_rides_with_its_revision(h: &Harness) {
     );
 }
 
+fn modify_environment_edits_draft_and_vars_and_commits_in_one_go(h: &Harness) {
+    let store = h.store();
+    let ws = store.create_workspace("demo", false).unwrap();
+    let env = store.create_environment(&ws.id, "dev", draft(&[])).unwrap();
+    let r1 = store.commit_draft(&env.id).unwrap();
+
+    // Without a commit: the draft and the vars change together, the head stays.
+    let ((), committed) = store
+        .modify_environment(&env.id, |edit| {
+            assert_eq!(edit.head(), Some(&r1));
+            edit.draft.manifest.context.env_name = "renamed".into();
+            edit.draft.manifest.add_module("mlflow");
+            edit.draft.vars.set("A", VarValue::Literal("1".into()));
+            edit.vars.set("B", VarValue::Literal("2".into()));
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    assert_eq!(committed, None);
+    let after = store.environment(&env.id).unwrap();
+    assert_eq!(after.draft.manifest.context.env_name, "dev");
+    assert_eq!(
+        after.draft.vars.get("A"),
+        Some(&VarValue::Literal("1".into()))
+    );
+    assert_eq!(after.vars.get("B"), Some(&VarValue::Literal("2".into())));
+    assert_eq!(after.head, Some(1));
+    assert_eq!(after.draft_version, env.draft_version + 1);
+
+    // An edit that changes nothing keeps the draft's version.
+    store
+        .modify_environment(&env.id, |_| Ok::<_, Error>(()))
+        .unwrap();
+    assert_eq!(
+        store.environment(&env.id).unwrap().draft_version,
+        after.draft_version
+    );
+
+    // With a commit: the revision carries the edit made in the same transaction.
+    let (n, committed) = store
+        .modify_environment(&env.id, |edit| {
+            edit.draft.vars.set("C", VarValue::Literal("3".into()));
+            edit.vars.remove("B");
+            edit.commit(Some("  both at once "));
+            Ok::<_, Error>(7)
+        })
+        .unwrap();
+    assert_eq!(n, 7);
+    let r2 = committed.expect("committed");
+    assert_eq!(r2.number(), 2);
+    assert_eq!(r2.message(), Some("both at once"));
+    assert_eq!(r2.vars().get("C"), Some(&VarValue::Literal("3".into())));
+    assert_eq!(r2.manifest().selection.modules.len(), 1);
+    let after = store.environment(&env.id).unwrap();
+    assert_eq!(after.head, Some(2));
+    assert!(after.vars.get("B").is_none());
+    assert_eq!(store.revision(&env.id, 2).unwrap(), r2);
+
+    // A failing edit writes nothing, its commit included.
+    let failed = store.modify_environment(&env.id, |edit| {
+        edit.draft.vars.set("D", VarValue::Literal("4".into()));
+        edit.vars.set("E", VarValue::Literal("5".into()));
+        edit.commit(None);
+        Err::<(), _>(Error::InvalidName("no".into()))
+    });
+    assert!(failed.is_err());
+    let unchanged = store.environment(&env.id).unwrap();
+    assert_eq!(unchanged, after);
+    assert_eq!(store.revisions(&env.id).unwrap().len(), 2);
+}
+
 on_both!(
     the_release_manifest_rides_with_its_revision,
     drafts_commit_to_numbered_revisions,
@@ -710,4 +780,5 @@ on_both!(
     concurrent_leases_never_share_a_slot_and_run_out_cleanly,
     reopening_keeps_the_data,
     modify_draft_keeps_the_name_and_concurrent_edits,
+    modify_environment_edits_draft_and_vars_and_commits_in_one_go,
 );

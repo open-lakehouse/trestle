@@ -300,6 +300,37 @@ pub struct Environment {
     pub draft_version: u64,
 }
 
+/// An environment as [`Store::modify_environment`](crate::Store::modify_environment) hands it
+/// to its closure: its draft and own vars to edit, and its head revision as of the same
+/// transaction.
+#[derive(Debug)]
+pub struct EnvironmentEdit {
+    /// The draft, to edit.
+    pub draft: Draft,
+    /// The vars every revision of the environment sees, to edit.
+    pub vars: VarSet,
+    pub(crate) head: Option<Revision>,
+    pub(crate) commit: Option<Option<String>>,
+}
+
+impl EnvironmentEdit {
+    /// The environment's head revision, if it has one.
+    pub fn head(&self) -> Option<&Revision> {
+        self.head.as_ref()
+    }
+
+    /// Commit the draft, as edited, as the next revision when the transaction ends, with
+    /// `message` (trimmed; a blank one counts as none).
+    pub fn commit(&mut self, message: Option<&str>) {
+        self.commit = Some(
+            message
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned),
+        );
+    }
+}
+
 /// A numbered, immutable snapshot of an environment: the placement-free manifest, the module
 /// manifests it lists and its vars, with a digest of all three, plus when it was committed and
 /// with what message. Nothing in the API changes a revision once committed; the type has no

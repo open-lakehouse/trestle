@@ -77,9 +77,9 @@ mod watch;
 
 pub use error::{Error, Result};
 pub use model::{
-    Attachment, AttachmentId, Desired, Draft, Environment, EnvironmentId, Instance, InstanceId,
-    RemoteLocation, Revision, SecretRef, SlotLease, SourceBinding, VarScope, VarSet, VarValue,
-    Workspace, WorkspaceId,
+    Attachment, AttachmentId, Desired, Draft, Environment, EnvironmentEdit, EnvironmentId,
+    Instance, InstanceId, RemoteLocation, Revision, SecretRef, SlotLease, SourceBinding, VarScope,
+    VarSet, VarValue, Workspace, WorkspaceId,
 };
 #[cfg(feature = "postgres")]
 pub use pg::REMOTE_SCHEMA_VERSION;
