@@ -41,7 +41,10 @@ use serde::{Deserialize, Serialize};
 use crate::Host;
 use crate::neon::{self, BoundBranch, NeonNeeds, NeonTarget, SecretSink};
 use crate::services::{ServiceKeys, ServiceRoot};
+use progress::timed;
+pub use progress::{ContainerState, StartEvent, StartPhase, StartReport, no_report};
 
+mod progress;
 pub mod secrets;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -998,6 +1001,19 @@ impl Host {
     /// the branch's Postgres or storage) refuses to start unbound
     /// ([`Error::NeedsBranch`]).
     pub async fn start(&self, env_id: &str, opts: StartOptions) -> Result<Started> {
+        self.start_with_progress(env_id, opts, &progress::no_report)
+            .await
+    }
+
+    /// [`start`](Self::start), reporting each [`StartPhase`] to `report` as it begins and
+    /// ends, with how long it took, and the instance's containers as Compose brings them up
+    /// ([`StartEvent`]). The same phases go to `tracing` at `debug`.
+    pub async fn start_with_progress(
+        &self,
+        env_id: &str,
+        opts: StartOptions,
+        report: StartReport<'_>,
+    ) -> Result<Started> {
         let env = self.store.environment(&env_id_of(env_id))?;
         let number = match opts.revision.or(env.head) {
             Some(n) => n,
@@ -1012,23 +1028,31 @@ impl Host {
             check(&revision).map_err(|message| Error::Invalid { message })?;
         }
         let before = self.store.instances_of(&env.id)?;
-        let mut notes = self.ensure_secrets(&env.id, number, &before)?;
-        let existing = before
-            .iter()
-            .filter(|i| i.revision == number)
-            .min_by_key(|i| i.desired != Desired::Running)
-            .cloned();
-        let instance = match existing {
-            Some(instance) => instance,
-            None => self.store.create_instance(&env.id, number)?,
-        };
-        let (req, keys) = self.requirements(&env.id, number)?;
+        let mut notes = timed(report, StartPhase::Secrets, async {
+            self.ensure_secrets(&env.id, number, &before)
+        })
+        .await?;
+        let (instance, req, keys) = timed(report, StartPhase::Instance, async {
+            let existing = before
+                .iter()
+                .filter(|i| i.revision == number)
+                .min_by_key(|i| i.desired != Desired::Running)
+                .cloned();
+            let instance = match existing {
+                Some(instance) => instance,
+                None => self.store.create_instance(&env.id, number)?,
+            };
+            let (req, keys) = self.requirements(&env.id, number)?;
+            Ok::<_, Error>((instance, req, keys))
+        })
+        .await?;
         match &opts.bind {
             Some(to) => {
                 let ws = self.store.workspace_by_id(&env.workspace)?;
-                let binding = self
-                    .neon_binding()?
-                    .bind_branch(
+                let binding = timed(
+                    report,
+                    StartPhase::NeonBranch,
+                    self.neon_binding()?.bind_branch(
                         &ws,
                         &env,
                         &instance,
@@ -1036,8 +1060,9 @@ impl Host {
                         to.project.as_deref(),
                         (&to.branch).into(),
                         &req,
-                    )
-                    .await?;
+                    ),
+                )
+                .await?;
                 notes.push(format!(
                     "bound to Neon branch `{}` ({})",
                     binding.branch_name, binding.branch
@@ -1055,29 +1080,49 @@ impl Host {
                 // calls for.
                 Some(binding) if req.ai_gateway && binding.ai_gateway_credential.is_none() => {
                     let ws = self.store.workspace_by_id(&env.workspace)?;
-                    self.neon_binding()?
-                        .ensure_ai_gateway(&ws, &env, &instance, number, binding, &req)
-                        .await?;
+                    timed(
+                        report,
+                        StartPhase::NeonBranch,
+                        self.neon_binding()?
+                            .ensure_ai_gateway(&ws, &env, &instance, number, binding, &req),
+                    )
+                    .await?;
                 }
                 Some(_) => {}
             },
         }
-        notes.extend(
-            self.bind_kube(&env, &revision, &instance, opts.kube.as_ref())
-                .await?,
-        );
+        let kube = self.bind_kube(&env, &revision, &instance, opts.kube.as_ref());
+        notes.extend(if opts.kube.is_some() {
+            timed(report, StartPhase::Kube, kube).await?
+        } else {
+            kube.await?
+        });
         if opts.one_at_a_time {
-            for other in self.live_instances(&env.workspace).await? {
-                if other != instance.id {
-                    self.stop_instance(&other.0).await?;
+            timed(report, StartPhase::StopOthers, async {
+                for other in self.live_instances(&env.workspace).await? {
+                    if other != instance.id {
+                        self.stop_instance(&other.0).await?;
+                    }
                 }
-            }
+                Ok::<_, Error>(())
+            })
+            .await?;
         }
         // Binding recorded a source: read the instance again.
         let instance = self.store.instance(&instance.id)?;
         #[cfg(feature = "token-endpoint")]
-        self.bind_profile(&env, &revision, &instance)?;
-        self.instances.start(&instance.id).await?;
+        timed(report, StartPhase::Profile, async {
+            self.bind_profile(&env, &revision, &instance)
+        })
+        .await?;
+        let runtime_report = |p| {
+            if let Some(event) = progress::from_runtime(p) {
+                report(event);
+            }
+        };
+        self.instances
+            .start_with(&instance.id, &runtime_report)
+            .await?;
         let status = self
             .instance_status(&self.store.instance(&instance.id)?, true)
             .await?;

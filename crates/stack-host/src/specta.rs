@@ -47,6 +47,7 @@ pub fn types() -> Types {
         // Run
         .register::<run::StartOptions>()
         .register::<run::Started>()
+        .register::<run::StartEvent>()
         .register::<run::DownOptions>()
         .register::<run::DownReport>()
         .register::<run::WorkspaceRun>()
