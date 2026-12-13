@@ -19,6 +19,7 @@ use crate::engine::{ComposeEngine, DownOptions, EngineStream, Progress, UpOption
 use crate::events::{EngineEvent, EventAction, EventFilter};
 use crate::host_source::{HostEndpointError, HostSecretEndpoint, HostValue, mint_token};
 use crate::ports::{BusyPort, probe_host_ports};
+use crate::progress::{StartProgress, StartReport, StartStep, no_report, timed};
 use crate::secrets::{ENV_PROVIDER, SecretError, SecretProviders};
 use crate::source::{Source, SourceCtx, SourceError};
 use crate::status::Health;
@@ -482,13 +483,36 @@ impl<E: ComposeEngine> Instances<E> {
     }
 
     async fn resolve(&self, id: &InstanceId) -> Result<(EffectiveEnv, Plan)> {
-        let (layers, revision, placement) = self.base_layers(id).await?;
+        self.resolve_with(id, &no_report).await
+    }
+
+    async fn resolve_with(
+        &self,
+        id: &InstanceId,
+        report: StartReport<'_>,
+    ) -> Result<(EffectiveEnv, Plan)> {
+        let (layers, revision, placement) =
+            timed(report, StartStep::Sources, self.base_layers(id)).await?;
+        timed(report, StartStep::Resolve, async {
+            self.resolve_layers(id, layers, &revision, &placement)
+        })
+        .await
+    }
+
+    /// [`resolve`](Self::resolve) once the base layers are read.
+    fn resolve_layers(
+        &self,
+        id: &InstanceId,
+        layers: EnvLayers,
+        revision: &Revision,
+        placement: &RuntimePlacement,
+    ) -> Result<(EffectiveEnv, Plan)> {
         let env_name = self.describe(id)?.2.name;
         // The plan's own variables are layers too, but planning needs the credentials the
         // other layers resolve to: plan with those, then add the plan's layers and resolve
         // again.
         let first = layers.resolve(&self.providers)?;
-        let plan = self.plan(&revision, &env_name, &placement, &first)?;
+        let plan = self.plan(revision, &env_name, placement, &first)?;
         // The plan's variables can carry a credential under a key of their own (a module's
         // password variable, say): those are secrets too.
         let secrets: Vec<&str> = first
@@ -518,7 +542,23 @@ impl<E: ComposeEngine> Instances<E> {
     /// Render the instance into its directory, from scratch, and return what it launches
     /// with. The tree holds no credential.
     pub async fn materialize(&self, id: &InstanceId) -> Result<Materialized> {
-        let (env, plan) = self.resolve(id).await?;
+        self.materialize_with(id, &no_report).await
+    }
+
+    async fn materialize_with(
+        &self,
+        id: &InstanceId,
+        report: StartReport<'_>,
+    ) -> Result<Materialized> {
+        let (env, plan) = self.resolve_with(id, report).await?;
+        timed(report, StartStep::Render, async {
+            self.render(id, env, plan)
+        })
+        .await
+    }
+
+    /// Write the tree `plan` renders to, and gather the launch environment.
+    fn render(&self, id: &InstanceId, env: EffectiveEnv, plan: Plan) -> Result<Materialized> {
         let (output, launch_env) = plan.materialize()?.into_launch_env()?;
         let dir = self.dir(id);
         write_tree(&dir, &output)?;
@@ -587,6 +627,17 @@ impl<E: ComposeEngine> Instances<E> {
     /// afresh and `up` it, waiting for health. The store records it as wanted running first,
     /// so a crash mid-start is reconciled as running.
     pub async fn start(&self, id: &InstanceId) -> Result<Materialized> {
+        self.start_with(id, &no_report).await
+    }
+
+    /// [`start`](Self::start), reporting each [`StartStep`] as it begins and ends to `report`,
+    /// and, while Compose runs, the instance's container events (created, started, healthy),
+    /// so a front end can say what a start is waiting for.
+    pub async fn start_with(
+        &self,
+        id: &InstanceId,
+        report: StartReport<'_>,
+    ) -> Result<Materialized> {
         let instance = self.store.instance(id)?;
         let project = self.placement(id)?.project_name;
         for other in self.store.instances()? {
@@ -601,7 +652,7 @@ impl<E: ComposeEngine> Instances<E> {
                 });
             }
         }
-        let mut materialized = self.materialize(id).await?;
+        let mut materialized = self.materialize_with(id, report).await?;
         if !materialized.missing_secrets.is_empty() {
             return Err(InstanceError::MissingSecrets(
                 materialized.missing_secrets.clone(),
@@ -614,21 +665,32 @@ impl<E: ComposeEngine> Instances<E> {
         let binds_host_ports =
             materialized.plan.target != olai_stack_topology::TargetId::kubernetes();
         if self.probe_ports && binds_host_ports {
-            let running = self
-                .engine
-                .ls()
-                .await?
-                .into_iter()
-                .any(|p| p.name == project && p.is_running());
-            // A running project holds its own ports.
-            if !running {
-                let busy = probe_host_ports(&materialized.plan);
-                if !busy.is_empty() {
-                    return Err(InstanceError::PortsBusy(busy));
+            timed(report, StartStep::Ports, async {
+                let running = self
+                    .engine
+                    .ls()
+                    .await?
+                    .into_iter()
+                    .any(|p| p.name == project && p.is_running());
+                // A running project holds its own ports.
+                if !running {
+                    let busy = probe_host_ports(&materialized.plan);
+                    if !busy.is_empty() {
+                        return Err(InstanceError::PortsBusy(busy));
+                    }
                 }
-            }
+                Ok(())
+            })
+            .await?;
         }
-        self.register_host(id, &mut materialized).await?;
+        if materialized.host.is_some() {
+            timed(
+                report,
+                StartStep::HostEndpoint,
+                self.register_host(id, &mut materialized),
+            )
+            .await?;
+        }
         self.store.set_desired(id, Desired::Running)?;
         let opts = UpOptions {
             wait: true,
@@ -636,8 +698,53 @@ impl<E: ComposeEngine> Instances<E> {
             env: materialized.launch.clone(),
             progress: Progress::Quiet,
         };
-        self.engine.up(&materialized.dir, &opts).await?;
+        timed(
+            report,
+            StartStep::Compose,
+            self.up_watched(&project, &materialized.dir, &opts, report),
+        )
+        .await?;
         Ok(materialized)
+    }
+
+    /// `up` the project in `dir`, reporting its containers' events meanwhile. Events are a
+    /// courtesy: when the engine can't stream them, the `up` runs all the same.
+    async fn up_watched(
+        &self,
+        project: &str,
+        dir: &Path,
+        opts: &UpOptions,
+        report: StartReport<'_>,
+    ) -> Result<()> {
+        // Subscribed before the `up`, so its first containers' events are in.
+        let events = self
+            .engine
+            .events(&EventFilter::Project(project.to_owned()))
+            .await;
+        let Ok(mut events) = events else {
+            return Ok(self.engine.up(dir, opts).await?);
+        };
+        let up = self.engine.up(dir, opts);
+        tokio::pin!(up);
+        let mut streaming = true;
+        let out = loop {
+            tokio::select! {
+                biased;
+                out = &mut up => break out,
+                event = events.next(), if streaming => match event {
+                    Some(Ok(event)) => report(StartProgress::Container(event)),
+                    Some(Err(_)) | None => streaming = false,
+                },
+            }
+        };
+        // What the engine had already sent when the `up` returned.
+        while streaming {
+            match futures::FutureExt::now_or_never(events.next()) {
+                Some(Some(Ok(event))) => report(StartProgress::Container(event)),
+                _ => streaming = false,
+            }
+        }
+        Ok(out?)
     }
 
     /// Recreate `service` of the running instance alone, with the launch environment it
