@@ -487,8 +487,8 @@ export type ModelsApplied = {
 	/**  The revision it committed, if the knob changed and the draft was otherwise the head. */
 	committed: RevisionInfo | null,
 	/**
-	 *  The draft has the knob, but other changes too: commit it before the next start picks
-	 *  the choice up (its variables apply at once).
+	 *  The draft has the choice (its knob and variables), but other changes too: commit it
+	 *  before a start picks the choice up. Until then the head starts as it did.
 	 */
 	needsCommit: boolean,
 };

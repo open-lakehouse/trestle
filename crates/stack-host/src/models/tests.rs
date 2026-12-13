@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use olai_stack_runtime::FakeEngine;
 use olai_stack_runtime::neon::{FakeNeon, NeonCall};
-use olai_stack_state::{DB_FILE, Draft, SecretRef};
+use olai_stack_state::{DB_FILE, Draft, SecretRef, VarScope};
 use olai_stack_topology::{PlanCtx, Selection, baseline_selection};
 
 use super::*;
@@ -88,6 +88,38 @@ impl Fixture {
         knob(head.manifest(), module)
     }
 
+    fn head_number(&self) -> u32 {
+        self.environment().head.unwrap()
+    }
+
+    /// The head revision's literal `name`.
+    fn head_var(&self, name: &str) -> Option<String> {
+        let env = self.environment();
+        literal(
+            self.store
+                .revision(&env.id, env.head.unwrap())
+                .unwrap()
+                .vars(),
+            name,
+        )
+    }
+
+    /// The draft's literal `name`.
+    fn draft_var(&self, name: &str) -> Option<String> {
+        literal(&self.environment().draft.vars, name)
+    }
+
+    /// Set `name` to the literal `value` in the environment's own vars, as an older trestle
+    /// wrote the choice.
+    fn set_env_literal(&self, name: &str, value: &str) {
+        self.store
+            .modify_vars(&VarScope::Environment(self.env()), |vars| {
+                vars.set(name, VarValue::Literal(value.into()));
+                Ok::<_, Error>(())
+            })
+            .unwrap();
+    }
+
     fn set(&self, choice: &ModelsChoice, on_branch: bool) -> Result<ModelsApplied> {
         set(&self.store, &self.dev, choice, on_branch)
     }
@@ -136,17 +168,13 @@ fn a_profile_writes_two_literals_and_commits_mlflow_s_upstream() {
     let head = f.store.revision(&f.env(), 2).unwrap();
     assert_eq!(head.message(), Some("Models: Databricks profile work"));
 
-    let env = f.environment();
+    // The literals are the revision's, beside the knob; the environment's own vars stay empty.
+    assert_eq!(f.head_var(PROFILE_VAR).as_deref(), Some("work"));
     assert_eq!(
-        env.vars.get(PROFILE_VAR),
-        Some(&VarValue::Literal("work".into()))
+        f.head_var(HOST_VAR).as_deref(),
+        Some("https://dbc-1.cloud.databricks.com")
     );
-    assert_eq!(
-        env.vars.get(HOST_VAR),
-        Some(&VarValue::Literal(
-            "https://dbc-1.cloud.databricks.com".into()
-        ))
-    );
+    assert!(f.environment().vars.is_empty());
     let after = f.info();
     assert!(after.chosen);
     assert_eq!(
@@ -198,7 +226,8 @@ fn keys_drop_the_profile_and_set_the_knob_explicitly() {
     let applied = f.set(&ModelsChoice::Keys, false).unwrap();
     assert!(applied.committed.is_some());
     assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("keys"));
-    assert!(f.environment().vars.get(PROFILE_VAR).is_none());
+    assert_eq!(f.head_var(PROFILE_VAR), None);
+    assert_eq!(f.head_var(HOST_VAR), None);
     let info = f.info();
     assert_eq!(info.choice, ModelsChoice::Keys);
     assert!(info.chosen, "keys, chosen");
@@ -233,8 +262,8 @@ fn the_neon_ai_gateway_is_the_knob_alone_and_commits() {
     assert!(info.chosen);
     // The profile's literals are gone, and no gateway variable is written: the binding
     // supplies both at start.
+    assert_eq!(f.head_var(PROFILE_VAR), None);
     let env = f.environment();
-    assert!(env.vars.get(PROFILE_VAR).is_none());
     let ws = f.store.workspace_by_id(&env.workspace).unwrap();
     for vars in [&env.vars, &ws.vars] {
         assert!(
@@ -328,9 +357,169 @@ fn an_environment_without_models_only_keeps_the_variables() {
     let f = fixture(&[]);
     assert!(!f.info().wants_models);
     let applied = f.set(&profile(), false).unwrap();
+    // No knob: the variables alone, committed as any choice is.
+    assert_eq!(applied.committed.as_ref().map(|r| r.number), Some(2));
+    assert!(!applied.needs_commit);
+    assert_eq!(f.head_var(PROFILE_VAR).as_deref(), Some("work"));
+    assert!(knob(&f.environment().draft.manifest, MLFLOW).is_none());
+}
+
+// ---- Variables and knob move together (#569) ------------------------------------------
+
+/// `dev` with MLflow, its head r2 on the profile `work`.
+fn on_a_profile() -> Fixture {
+    let f = fixture(&["mlflow"]);
+    assert_eq!(
+        f.set(&profile(), false).unwrap().committed.unwrap().number,
+        2
+    );
+    f
+}
+
+/// The head's profile is still all there: knob, variables, and what a start binds.
+fn assert_head_runs_the_profile(f: &Fixture, head: u32) {
+    assert_eq!(f.head_number(), head);
+    assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("databricks"));
+    assert_eq!(f.head_var(PROFILE_VAR).as_deref(), Some("work"));
+    assert_eq!(
+        f.head_var(HOST_VAR).as_deref(),
+        Some("https://dbc-1.cloud.databricks.com")
+    );
+    assert!(f.host.is_set(&f.dev, HOST_VAR).unwrap(), "a start finds it");
+    assert_eq!(
+        f.info().applied,
+        Some(UpstreamKnob {
+            module: MLFLOW.into(),
+            value: "databricks".into()
+        })
+    );
+}
+
+#[test]
+fn a_switch_in_a_draft_with_other_changes_leaves_the_head_startable() {
+    let f = on_a_profile();
+    f.edit(|s| s.modules.push(ModuleId("jaeger".into())));
+    let applied = f.set(&ModelsChoice::Keys, false).unwrap();
+    assert_eq!(applied.committed, None);
+    assert!(applied.needs_commit);
+    // The head is as it ran; the draft has the switch, knob and variables both.
+    assert_head_runs_the_profile(&f, 2);
+    assert_eq!(
+        knob(&f.environment().draft.manifest, MLFLOW).as_deref(),
+        Some("keys")
+    );
+    assert_eq!(f.draft_var(PROFILE_VAR), None);
+    assert_eq!(f.draft_var(HOST_VAR), None);
+    assert_eq!(f.info().choice, ModelsChoice::Keys);
+
+    // Committing the draft moves both at once.
+    let r3 = f.store.commit_draft(&f.env()).unwrap();
+    assert_eq!(knob(r3.manifest(), MLFLOW).as_deref(), Some("keys"));
+    assert_eq!(literal(r3.vars(), PROFILE_VAR), None);
+    assert_eq!(literal(r3.vars(), HOST_VAR), None);
+}
+
+#[test]
+fn a_switch_in_a_clean_draft_commits_knob_and_variables_together() {
+    let f = on_a_profile();
+    let applied = f.set(&ModelsChoice::Keys, false).unwrap();
+    let r3 = applied.committed.expect("committed");
+    assert_eq!(r3.number, 3);
+    assert!(!applied.needs_commit);
+    assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("keys"));
+    assert_eq!(f.head_var(PROFILE_VAR), None);
+    // Another profile is a change of variables alone, and commits too.
+    let other = ModelsChoice::DatabricksProfile {
+        profile: "other".into(),
+        host: "https://dbc-2.cloud.databricks.com".into(),
+    };
+    f.set(&profile(), false).unwrap();
+    let applied = f.set(&other, false).unwrap();
+    assert_eq!(applied.committed.map(|r| r.number), Some(5));
+    assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("databricks"));
+    assert_eq!(f.head_var(PROFILE_VAR).as_deref(), Some("other"));
+}
+
+#[test]
+fn switching_back_in_a_dirty_draft_restores_the_head_s_choice() {
+    let f = on_a_profile();
+    f.edit(|s| s.modules.push(ModuleId("jaeger".into())));
+    assert!(f.set(&ModelsChoice::Keys, false).unwrap().needs_commit);
+    // Back to the head's choice: the head has it already, nothing to commit for it.
+    let applied = f.set(&profile(), false).unwrap();
     assert_eq!(applied.committed, None);
     assert!(!applied.needs_commit);
-    assert!(f.environment().vars.get(PROFILE_VAR).is_some());
+    assert_head_runs_the_profile(&f, 2);
+    let env = f.environment();
+    let head = f.store.revision(&env.id, 2).unwrap();
+    assert_eq!(
+        &env.draft.vars,
+        head.vars(),
+        "the draft's variables are the head's again"
+    );
+    assert_eq!(
+        knob(&env.draft.manifest, MLFLOW).as_deref(),
+        Some("databricks")
+    );
+    assert_eq!(f.info().choice, profile_normalized());
+}
+
+#[test]
+fn switching_back_and_forth_in_a_clean_draft_commits_each_time() {
+    let f = on_a_profile();
+    assert_eq!(
+        f.set(&ModelsChoice::Keys, false)
+            .unwrap()
+            .committed
+            .unwrap()
+            .number,
+        3
+    );
+    assert_eq!(
+        f.set(&profile(), false).unwrap().committed.unwrap().number,
+        4
+    );
+    assert_head_runs_the_profile(&f, 4);
+    let r3 = f.store.revision(&f.env(), 3).unwrap();
+    assert_eq!(knob(r3.manifest(), MLFLOW).as_deref(), Some("keys"));
+    assert_eq!(literal(r3.vars(), PROFILE_VAR), None);
+}
+
+#[test]
+fn an_older_trestle_s_environment_literals_stay_until_the_switch_commits() {
+    // r2 runs the profile from the environment's own vars, as an older trestle wrote it.
+    let f = fixture(&["mlflow"]);
+    f.set_env_literal(PROFILE_VAR, "work");
+    f.set_env_literal(HOST_VAR, "https://dbc-1.cloud.databricks.com");
+    f.commit_with(|s| set_knob_in(s, MLFLOW, UPSTREAM_KNOB, "databricks"));
+    f.edit(|s| s.modules.push(ModuleId("jaeger".into())));
+
+    // A dirty draft: the head may still need them.
+    assert!(f.set(&ModelsChoice::Keys, false).unwrap().needs_commit);
+    assert_eq!(
+        literal(&f.environment().vars, PROFILE_VAR).as_deref(),
+        Some("work")
+    );
+    assert!(f.host.is_set(&f.dev, HOST_VAR).unwrap());
+    assert_eq!(f.head_knob(MLFLOW).as_deref(), Some("databricks"));
+    // The draft's knob decides, over the stale literals.
+    assert_eq!(f.info().choice, ModelsChoice::Keys);
+
+    // Once clean, the commit takes them: the new head carries what it needs.
+    f.edit(|s| s.modules.retain(|m| m.0 != "jaeger"));
+    let applied = f.set(&profile(), false).unwrap();
+    assert_eq!(applied.committed.map(|r| r.number), Some(3));
+    let env = f.environment();
+    assert_eq!(literal(&env.vars, PROFILE_VAR), None);
+    assert_eq!(literal(&env.vars, HOST_VAR), None);
+    assert_head_runs_the_profile(&f, 3);
+}
+
+fn profile_normalized() -> ModelsChoice {
+    ModelsChoice::DatabricksProfile {
+        profile: "work".into(),
+        host: "https://dbc-1.cloud.databricks.com".into(),
+    }
 }
 
 #[test]

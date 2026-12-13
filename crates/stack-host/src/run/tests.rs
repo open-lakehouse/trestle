@@ -75,10 +75,15 @@ impl Fixture {
 
     /// Change the draft's selection, then commit it.
     fn commit_with(&self, edit: impl FnOnce(&mut Selection)) {
+        self.edit(edit);
+        self.store.commit_draft(&self.env()).unwrap();
+    }
+
+    /// Edit the draft's selection, leaving it uncommitted.
+    fn edit(&self, edit: impl FnOnce(&mut Selection)) {
         let mut draft = self.store.environment(&self.env()).unwrap().draft;
         edit(&mut draft.manifest.selection);
         self.store.update_draft(&self.env(), &draft).unwrap();
-        self.store.commit_draft(&self.env()).unwrap();
     }
 
     fn commit(&self) {
@@ -1112,6 +1117,47 @@ mod token_endpoints {
         f.host.stop_environment(&f.dev).await.unwrap();
         assert!(!endpoints.serves(&started.id));
         assert!(!bound(&f));
+    }
+
+    #[tokio::test]
+    async fn a_switch_left_in_the_draft_keeps_the_head_s_endpoint() {
+        use crate::models::ModelsChoice;
+        let cli = FakeCli::new();
+        cli.token("work", "dapi-secret", "2026-11-18T18:00:26+01:00");
+        let (f, endpoints) = with_endpoints(fixture(), cli);
+        f.commit_with(|s| add_module(s, "mlflow"));
+        let profile = ModelsChoice::DatabricksProfile {
+            profile: "work".into(),
+            host: "https://dbc-1.cloud.databricks.com".into(),
+        };
+        assert!(
+            f.host
+                .set_models(&f.dev, &profile, None)
+                .unwrap()
+                .committed
+                .is_some()
+        );
+        // Keys, in a draft with other changes: the head still runs the profile.
+        f.edit(|s| add_module(s, "jaeger"));
+        let applied = f
+            .host
+            .set_models(&f.dev, &ModelsChoice::Keys, None)
+            .unwrap();
+        assert!(applied.needs_commit);
+        let started = f.start().await.unwrap().status;
+        assert_eq!(started.models_problem, None);
+        assert!(last_up(&f.engine).1.contains_key(METADATA_SERVICE_URL_VAR));
+        assert!(endpoints.serves(&started.id));
+        f.host.stop_environment(&f.dev).await.unwrap();
+
+        // Committed, a start of the keys revision binds no profile, even with an older
+        // trestle's literals left in the environment's own vars.
+        f.set_literal(PROFILE_VAR, "work");
+        f.set_literal(HOST_VAR, "https://dbc-1.cloud.databricks.com");
+        f.store.commit_draft(&f.env()).unwrap();
+        let started = f.start().await.unwrap().status;
+        assert!(!last_up(&f.engine).1.contains_key(METADATA_SERVICE_URL_VAR));
+        assert!(!endpoints.serves(&started.id));
     }
 
     #[tokio::test]
