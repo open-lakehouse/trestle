@@ -369,6 +369,18 @@ revision, so two revisions of one environment run side by side:
 4. Records the instance as wanted running and runs `up --wait` with the launch
    environment.
 
+`start_with(id, report)` does the same and reports each step to `report` as it
+begins and ends, with how long it took (`StartStep`: sources, resolve, render,
+ports, host endpoint, compose). While Compose runs, it also forwards the
+project's container events, from an event stream subscribed before the `up`.
+The host adds its own phases around these (`Host::start_with_progress`,
+`StartEvent`): `trestle up` prints a line per phase, and `--verbose` adds every
+container. A phase that can wait on something outside trestle is announced as
+it begins (`StartPhase::may_wait`). On macOS the keychain asks the user before a
+binary it hasn't seen (a new or updated `trestle`, or another app than the one
+that stored the secret) reads a secret, and resolving waits for that answer:
+the first read took 12 to 42 s against 10 ms once allowed.
+
 `recreate_service(id, service)` recreates one service of a running instance
 with the launch environment it resolves to now (`docker compose up -d --no-deps
 --force-recreate --wait <service>`); every other container keeps running. It
