@@ -61,6 +61,7 @@ mod logs;
 #[cfg_attr(docsrs, doc(cfg(feature = "neon")))]
 pub mod neon;
 mod ports;
+mod progress;
 mod reconcile;
 mod secrets;
 mod source;
@@ -89,6 +90,7 @@ pub use instances::{
 pub use keyring::{KEY_LEN, Keyring, KeyringError, KeyringSummary, kek_id};
 pub use logs::{LogLine, parse_log_line};
 pub use ports::{BusyPort, is_free, probe_host_ports};
+pub use progress::{StartProgress, StartReport, StartStep, no_report};
 pub use reconcile::{ProjectMatch, managed_projects, remove_mesh_if_idle};
 #[cfg(feature = "keychain")]
 #[cfg_attr(docsrs, doc(cfg(feature = "keychain")))]

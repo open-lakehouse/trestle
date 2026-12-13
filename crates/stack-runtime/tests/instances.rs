@@ -311,6 +311,91 @@ async fn sources_overlay_the_store_and_placement_keys_stay_put() {
 }
 
 #[tokio::test]
+async fn a_start_reports_its_steps_and_containers() {
+    use olai_stack_runtime::{StartProgress, StartStep};
+    let f = fixture();
+    let (r1, _) = two_revisions(&f);
+    f.engine.script(
+        "demo_dev_r1",
+        [("envoy", Health::Healthy), ("rustfs", Health::Healthy)],
+    );
+    let seen = std::sync::Mutex::new(Vec::new());
+    let report = |p: StartProgress| seen.lock().unwrap().push(p);
+    f.instances.start_with(&r1, &report).await.unwrap();
+    let seen = seen.into_inner().unwrap();
+
+    // Each step begins, then finishes, in order; without a port probe or a host source,
+    // those two are skipped.
+    let steps: Vec<_> = seen
+        .iter()
+        .filter_map(|p| match p {
+            StartProgress::Began(step) => Some((*step, false)),
+            StartProgress::Finished { step, .. } => Some((*step, true)),
+            StartProgress::Container(_) => None,
+        })
+        .collect();
+    let expected: Vec<_> = [
+        StartStep::Sources,
+        StartStep::Resolve,
+        StartStep::Render,
+        StartStep::Compose,
+    ]
+    .into_iter()
+    .flat_map(|s| [(s, false), (s, true)])
+    .collect();
+    assert_eq!(steps, expected);
+
+    // The containers' events arrive while Compose runs, before it finishes.
+    let compose_done = seen
+        .iter()
+        .position(|p| {
+            matches!(
+                p,
+                StartProgress::Finished {
+                    step: StartStep::Compose,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let containers: Vec<_> = seen[..compose_done]
+        .iter()
+        .filter_map(|p| match p {
+            StartProgress::Container(e) => Some((e.service.as_str(), e.action.clone())),
+            _ => None,
+        })
+        .collect();
+    for service in ["envoy", "rustfs"] {
+        for action in [EventAction::Create, EventAction::Start] {
+            assert!(
+                containers.contains(&(service, action.clone())),
+                "{service} {action:?} in {containers:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_step_is_not_reported_finished() {
+    use olai_stack_runtime::{StartProgress, StartStep};
+    let f = fixture();
+    let (r1, _) = two_revisions(&f);
+    f.engine.fail_up("demo_dev_r1");
+    let seen = std::sync::Mutex::new(Vec::new());
+    let report = |p: StartProgress| seen.lock().unwrap().push(p);
+    assert!(f.instances.start_with(&r1, &report).await.is_err());
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.contains(&StartProgress::Began(StartStep::Compose)));
+    assert!(!seen.iter().any(|p| matches!(
+        p,
+        StartProgress::Finished {
+            step: StartStep::Compose,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
 async fn health_and_events_follow_the_engine() {
     let f = fixture();
     let (r1, _) = two_revisions(&f);
