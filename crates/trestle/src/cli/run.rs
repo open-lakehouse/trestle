@@ -23,7 +23,7 @@ use clap::{Args, ValueEnum};
 use futures::StreamExt;
 use olai_stack_host::Error as HostError;
 use olai_stack_host::neon::{BranchChoice, NeonTarget, binding_of};
-use olai_stack_host::run::{DownOptions, StartOptions};
+use olai_stack_host::run::{ContainerState, DownOptions, StartEvent, StartOptions};
 use olai_stack_host::services::Placement;
 use olai_stack_runtime::{Health, LogOptions};
 use olai_stack_state::{Desired, Instance};
@@ -60,6 +60,12 @@ pub struct UpArgs {
     /// rounded up).
     #[clap(long, default_value = super::neon::DEFAULT_TTL, value_parser = super::neon::parse_ttl, requires = "neon_branch")]
     pub ttl: std::time::Duration,
+
+    /// Also print each phase as it begins and each container as Compose creates, starts and
+    /// checks it. (`TRESTLE_LOG=olai_stack_host=debug,olai_stack_runtime=debug` traces the
+    /// host and the runtime.)
+    #[clap(long, short)]
+    pub verbose: bool,
 }
 
 #[derive(Args, Clone)]
@@ -182,6 +188,47 @@ fn instance_for(ctx: &Ctx, target: &Target) -> Result<Instance> {
     })
 }
 
+/// The line `trestle up` prints (on stderr) for `event`, if any: a phase when it finishes,
+/// with how long it took, and one that can wait on something outside trestle (the keychain
+/// asking to allow access, Compose's health wait, [`StartPhase::may_wait`]) when it begins
+/// too. With `verbose`, every phase as it begins and every container as Compose brings it
+/// up.
+fn progress_line(event: &StartEvent, verbose: bool) -> Option<String> {
+    match event {
+        StartEvent::Began { phase } if verbose || phase.may_wait() => {
+            Some(match phase.wait_note() {
+                Some(note) => format!("  {} ({note}) …", phase.describe()),
+                None => format!("  {} …", phase.describe()),
+            })
+        }
+        StartEvent::Began { .. } => None,
+        StartEvent::Finished { phase, elapsed_ms } => {
+            Some(format!("  {} ({})", phase.describe(), elapsed(*elapsed_ms)))
+        }
+        StartEvent::Container { service, state } if verbose => {
+            let state = match state {
+                ContainerState::Created => "created".to_owned(),
+                ContainerState::Started => "started".to_owned(),
+                ContainerState::Healthy => "healthy".to_owned(),
+                ContainerState::Unhealthy => "unhealthy".to_owned(),
+                ContainerState::Exited { code: Some(code) } => format!("exited ({code})"),
+                ContainerState::Exited { code: None } => "exited".to_owned(),
+            };
+            Some(format!("    {service}: {state}"))
+        }
+        StartEvent::Container { .. } => None,
+    }
+}
+
+/// `ms` as a person reads it: `18 ms`, `4.2 s`, `2m 31s`.
+fn elapsed(ms: u64) -> String {
+    match ms {
+        0..1_000 => format!("{ms} ms"),
+        1_000..60_000 => format!("{:.1} s", ms as f64 / 1_000.0),
+        _ => format!("{}m {:02}s", ms / 60_000, ms % 60_000 / 1_000),
+    }
+}
+
 pub fn run_up(args: UpArgs) -> Result<()> {
     let ctx = Ctx::open()?;
     let (ws, env) = args.target.environment(&ctx.store)?;
@@ -240,8 +287,19 @@ pub fn run_up(args: UpArgs) -> Result<()> {
         kube,
         ..Default::default()
     };
+    let verbose = args.verbose;
+    let report = move |event: StartEvent| {
+        if let Some(line) = progress_line(&event, verbose) {
+            eprintln!("{line}");
+        }
+    };
     let started = ctx
-        .block_on(async { Ok(ctx.host().start(&env.id.0, opts).await?) })
+        .block_on(async {
+            Ok(ctx
+                .host()
+                .start_with_progress(&env.id.0, opts, &report)
+                .await?)
+        })
         .map_err(|e: Error| match &e {
             Error::Host(HostError::MissingSecrets { names })
                 if super::key::is_keyring_var(&names[0]) =>
@@ -583,4 +641,74 @@ pub fn run_services(args: ServicesArgs) -> Result<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use olai_stack_host::run::StartPhase;
+
+    use super::*;
+
+    #[test]
+    fn a_phase_prints_when_it_finishes_and_compose_when_it_begins_too() {
+        let began = |phase| StartEvent::Began { phase };
+        let finished = |phase, elapsed_ms| StartEvent::Finished { phase, elapsed_ms };
+        assert_eq!(progress_line(&began(StartPhase::Render), false), None);
+        assert_eq!(
+            progress_line(&began(StartPhase::Resolve), false).as_deref(),
+            Some("  resolving secrets and planning (the keychain may ask to allow access) …")
+        );
+        assert_eq!(
+            progress_line(&finished(StartPhase::Resolve, 13), false).as_deref(),
+            Some("  resolving secrets and planning (13 ms)")
+        );
+        assert_eq!(
+            progress_line(&finished(StartPhase::Secrets, 18), false).as_deref(),
+            Some("  minting secrets and keyrings (18 ms)")
+        );
+        assert_eq!(
+            progress_line(&began(StartPhase::Compose), false).as_deref(),
+            Some("  starting containers and waiting for health …")
+        );
+        assert_eq!(
+            progress_line(&finished(StartPhase::Compose, 151_000), false).as_deref(),
+            Some("  starting containers and waiting for health (2m 31s)")
+        );
+        let healthy = StartEvent::Container {
+            service: "mlflow".into(),
+            state: ContainerState::Healthy,
+        };
+        assert_eq!(progress_line(&healthy, false), None);
+    }
+
+    #[test]
+    fn verbose_prints_every_phase_and_container() {
+        assert_eq!(
+            progress_line(
+                &StartEvent::Began {
+                    phase: StartPhase::Render
+                },
+                true
+            )
+            .as_deref(),
+            Some("  rendering …")
+        );
+        let exited = StartEvent::Container {
+            service: "gateway-init".into(),
+            state: ContainerState::Exited { code: Some(0) },
+        };
+        assert_eq!(
+            progress_line(&exited, true).as_deref(),
+            Some("    gateway-init: exited (0)")
+        );
+    }
+
+    #[test]
+    fn durations_read_as_a_person_reads_them() {
+        assert_eq!(elapsed(0), "0 ms");
+        assert_eq!(elapsed(999), "999 ms");
+        assert_eq!(elapsed(4_200), "4.2 s");
+        assert_eq!(elapsed(60_000), "1m 00s");
+        assert_eq!(elapsed(166_000), "2m 46s");
+    }
 }
