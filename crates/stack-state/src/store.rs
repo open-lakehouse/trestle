@@ -13,9 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Attachment, AttachmentId, Desired, Draft, Environment, EnvironmentId, Instance, InstanceId,
-    RemoteLocation, Revision, SlotLease, SourceBinding, VarScope, VarSet, Workspace, WorkspaceId,
-    digest, parse_release_manifest,
+    Attachment, AttachmentId, Desired, Draft, Environment, EnvironmentEdit, EnvironmentId,
+    Instance, InstanceId, RemoteLocation, Revision, SlotLease, SourceBinding, VarScope, VarSet,
+    Workspace, WorkspaceId, digest, parse_release_manifest,
 };
 #[cfg(feature = "postgres")]
 use crate::pg::{self, PgSession};
@@ -791,55 +791,50 @@ impl Store {
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .map(str::to_owned);
+        self.shared.write(|sql| commit_in(sql, id, message))
+    }
+
+    /// Edit the environment's draft and its own vars with `f`, and commit the draft if `f` asks
+    /// to ([`EnvironmentEdit::commit`]): all in one write transaction, so an edit whose parts
+    /// belong together (a knob in the draft and the vars it needs, say) never lands half-done,
+    /// and a commit decided against the head `f` read commits exactly what `f` saw. The draft's
+    /// `env_name` is kept as the environment's name; an unchanged draft keeps its version.
+    /// Returns what `f` returned, and the revision committed, if any. When `f` fails, nothing
+    /// is written.
+    pub fn modify_environment<T, E: From<Error>>(
+        &self,
+        id: &EnvironmentId,
+        f: impl FnOnce(&mut EnvironmentEdit) -> std::result::Result<T, E>,
+    ) -> std::result::Result<(T, Option<Revision>), E> {
         self.shared.write(|sql| {
-            let row = sql
-                .query_opt(
-                    "SELECT draft, draft_modules, draft_vars, head, draft_release_manifest \
-                     FROM environment WHERE id = $1 FOR UPDATE",
-                    args![&id.0],
-                )?
-                .ok_or_else(|| not_found("environment", &id.0))?;
-            let draft = row.text(0)?;
-            let modules: BTreeMap<String, String> = from_json(&row.text(1)?)?;
-            let vars: VarSet = from_json(&row.text(2)?)?;
-            let number = row.opt_u32(3)?.unwrap_or(0) + 1;
-            let release_manifest_json = row.opt_text(4)?;
-            let release_manifest = parse_release_manifest(release_manifest_json.as_deref())?;
-            let digest = digest(&draft, &modules, &vars, release_manifest_json.as_deref())?;
-            let created_at = now();
-            sql.execute(
-                "INSERT INTO revision (environment_id, number, manifest, modules, vars, digest, \
-                 message, created_at, release_manifest) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-                args![
-                    &id.0,
-                    number,
-                    &draft,
-                    json(&modules)?,
-                    json(&vars)?,
-                    &digest,
-                    message.clone(),
-                    created_at,
-                    release_manifest_json.clone()
-                ],
-            )?;
-            sql.execute(
-                "UPDATE environment SET head = $2 WHERE id = $1",
-                args![&id.0, number],
-            )?;
-            Ok(Revision {
-                environment: id.clone(),
-                number,
-                manifest: EnvManifest::from_toml(&draft)?,
-                manifest_toml: draft,
-                modules,
-                vars,
-                release_manifest,
-                release_manifest_json,
-                digest,
-                message,
-                created_at: time_of(created_at),
-            })
+            let env = environment_in(sql, id, true)?;
+            let head = match env.head {
+                Some(n) => Some(revision_in(sql, id, n)?),
+                None => None,
+            };
+            let mut edit = EnvironmentEdit {
+                draft: env.draft.clone(),
+                vars: env.vars.clone(),
+                head,
+                commit: None,
+            };
+            let out = f(&mut edit)?;
+            edit.draft.manifest.context.env_name = env.name.clone();
+            if edit.draft != env.draft {
+                write_draft(sql, id, &edit.draft)?;
+            }
+            if edit.vars != env.vars {
+                sql.execute(
+                    "UPDATE environment SET vars = $2 WHERE id = $1",
+                    args![&id.0, json(&edit.vars)?],
+                )
+                .map_err(Error::from)?;
+            }
+            let revision = match edit.commit {
+                Some(message) => Some(commit_in(sql, id, message)?),
+                None => None,
+            };
+            Ok((out, revision))
         })
     }
 
@@ -1284,6 +1279,71 @@ fn write_draft(sql: &mut dyn Sql, id: &EnvironmentId, draft: &Draft) -> Result<(
         ],
     )?;
     Ok(())
+}
+
+/// Commit environment `id`'s draft as its next revision, with `message` (trimmed, not blank),
+/// in the caller's transaction.
+fn commit_in(sql: &mut dyn Sql, id: &EnvironmentId, message: Option<String>) -> Result<Revision> {
+    let row = sql
+        .query_opt(
+            "SELECT draft, draft_modules, draft_vars, head, draft_release_manifest \
+                 FROM environment WHERE id = $1 FOR UPDATE",
+            args![&id.0],
+        )?
+        .ok_or_else(|| not_found("environment", &id.0))?;
+    let draft = row.text(0)?;
+    let modules: BTreeMap<String, String> = from_json(&row.text(1)?)?;
+    let vars: VarSet = from_json(&row.text(2)?)?;
+    let number = row.opt_u32(3)?.unwrap_or(0) + 1;
+    let release_manifest_json = row.opt_text(4)?;
+    let release_manifest = parse_release_manifest(release_manifest_json.as_deref())?;
+    let digest = digest(&draft, &modules, &vars, release_manifest_json.as_deref())?;
+    let created_at = now();
+    sql.execute(
+        "INSERT INTO revision (environment_id, number, manifest, modules, vars, digest, \
+             message, created_at, release_manifest) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        args![
+            &id.0,
+            number,
+            &draft,
+            json(&modules)?,
+            json(&vars)?,
+            &digest,
+            message.clone(),
+            created_at,
+            release_manifest_json.clone()
+        ],
+    )?;
+    sql.execute(
+        "UPDATE environment SET head = $2 WHERE id = $1",
+        args![&id.0, number],
+    )?;
+    Ok(Revision {
+        environment: id.clone(),
+        number,
+        manifest: EnvManifest::from_toml(&draft)?,
+        manifest_toml: draft,
+        modules,
+        vars,
+        release_manifest,
+        release_manifest_json,
+        digest,
+        message,
+        created_at: time_of(created_at),
+    })
+}
+
+/// Revision `number` of environment `id`, in the caller's transaction.
+fn revision_in(sql: &mut dyn Sql, id: &EnvironmentId, number: u32) -> Result<Revision> {
+    sql.query_opt(
+        &format!("{REV_COLUMNS} WHERE environment_id = $1 AND number = $2"),
+        args![&id.0, number],
+    )?
+    .as_ref()
+    .map(revision_row)
+    .transpose()?
+    .ok_or_else(|| not_found("revision", &format!("{id}#{number}")))
 }
 
 const REV_COLUMNS: &str = "SELECT environment_id, number, manifest, modules, vars, digest, \
