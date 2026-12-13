@@ -38,6 +38,11 @@ export type BranchChoice =
  */
 { kind: "new"; ttlHours: number | null };
 
+/**  What became of a container while Compose brought it up. */
+export type ContainerState = { kind: "created" } | { kind: "started" } | { kind: "healthy" } | { kind: "unhealthy" } | 
+/**  Its process exited, with this code when Docker reported one. */
+{ kind: "exited"; code: number | null };
+
 /**  The environment a front end currently shows: a running instance. */
 export type CurrentEnvironment = { kind: "instance"; instanceId: string; workspaceId: string; workspace: string; environmentId: string; environment: string; revision: number };
 
@@ -783,6 +788,18 @@ export type ServiceUi = {
 	url: string,
 };
 
+/**  What a start reports. */
+export type StartEvent = 
+/**  `phase` began. */
+{ kind: "began"; phase: StartPhase } | 
+/**
+ *  `phase` ended, successfully, after `elapsed_ms`. A failed phase ends with the start's
+ *  error instead.
+ */
+{ kind: "finished"; phase: StartPhase; elapsedMs: number } | 
+/**  A container of the instance (its compose `service`) changed while Compose ran. */
+{ kind: "container"; service: string; state: ContainerState };
+
 /**  How [`Host::start`] starts an environment. */
 export type StartOptions = {
 	/**  The revision to run, else the head. */
@@ -797,6 +814,36 @@ export type StartOptions = {
 	 */
 	kube?: KubeBinding | null,
 };
+
+/**
+ *  A phase of a start, in the order a start takes them. One that doesn't apply to a start (a
+ *  Neon branch to bind, a kube context, a host endpoint) isn't reported.
+ */
+export type StartPhase = 
+/**  Mint the secrets the revision needs and make or import its keyrings. */
+"secrets" | 
+/**  Find or create the instance, and plan what it needs of Neon. */
+"instance" | 
+/**  Bind the instance to its Neon branch, or top up the branch's credentials. */
+"neonBranch" | 
+/**  Bind the instance to its kube context. */
+"kube" | 
+/**  Stop the workspace's other instances (`one_at_a_time`). */
+"stopOthers" | 
+/**  Bind the instance to its Databricks profile's token endpoint. */
+"profile" | 
+/**  Read the var sets and ask the overlay sources for theirs. */
+"sources" | 
+/**  Resolve every variable (secrets from the keychain, the process environment) and plan. */
+"resolve" | 
+/**  Render the instance's tree. */
+"render" | 
+/**  Check that the plan's host ports are free. */
+"ports" | 
+/**  Register the instance with the host's secret endpoint. */
+"hostEndpoint" | 
+/**  `docker compose up --wait`: create and start the containers, and wait for health. */
+"compose";
 
 /**  What [`Host::start`] started. */
 export type Started = {

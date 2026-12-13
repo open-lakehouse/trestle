@@ -364,6 +364,111 @@ async fn a_new_revision_starts_as_a_new_instance_on_its_own_slot() {
     );
 }
 
+/// The phases `events` report, each as began (`false`) or finished (`true`).
+fn phases(events: &[StartEvent]) -> Vec<(StartPhase, bool)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            StartEvent::Began { phase } => Some((*phase, false)),
+            StartEvent::Finished { phase, .. } => Some((*phase, true)),
+            StartEvent::Container { .. } => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_start_reports_each_phase_and_its_containers() {
+    let f = fixture();
+    f.commit();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let report = |e: StartEvent| seen.lock().unwrap().push(e);
+    f.host
+        .start_with_progress(&f.dev, StartOptions::default(), &report)
+        .await
+        .unwrap();
+    let seen = seen.into_inner().unwrap();
+    let mut expected = vec![StartPhase::Secrets, StartPhase::Instance];
+    if cfg!(feature = "token-endpoint") {
+        expected.push(StartPhase::Profile);
+    }
+    expected.extend([
+        StartPhase::Sources,
+        StartPhase::Resolve,
+        StartPhase::Render,
+        StartPhase::Compose,
+    ]);
+    let expected: Vec<_> = expected
+        .into_iter()
+        .flat_map(|p| [(p, false), (p, true)])
+        .collect();
+    assert_eq!(phases(&seen), expected);
+    // The containers came up between Compose's beginning and its end.
+    let began = seen
+        .iter()
+        .position(|e| {
+            *e == StartEvent::Began {
+                phase: StartPhase::Compose,
+            }
+        })
+        .unwrap();
+    let containers: Vec<_> = seen[began..]
+        .iter()
+        .filter_map(|e| match e {
+            StartEvent::Container { service, state } => Some((service.clone(), *state)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        containers
+            .iter()
+            .any(|(_, state)| *state == ContainerState::Started),
+        "{containers:?}"
+    );
+    assert!(matches!(
+        seen.last(),
+        Some(StartEvent::Finished {
+            phase: StartPhase::Compose,
+            ..
+        })
+    ));
+    // The JSON a front end gets.
+    assert_eq!(
+        serde_json::to_value(&seen[1]).unwrap(),
+        serde_json::json!({ "kind": "finished", "phase": "secrets", "elapsedMs": match &seen[1] {
+            StartEvent::Finished { elapsed_ms, .. } => *elapsed_ms,
+            _ => unreachable!(),
+        } })
+    );
+}
+
+#[tokio::test]
+async fn one_at_a_time_reports_stopping_the_others() {
+    let f = fixture();
+    f.commit();
+    let prod = f.other("prod");
+    f.start().await.unwrap();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let report = |e: StartEvent| seen.lock().unwrap().push(e);
+    let opts = StartOptions {
+        one_at_a_time: true,
+        ..StartOptions::default()
+    };
+    f.host
+        .start_with_progress(&prod, opts, &report)
+        .await
+        .unwrap();
+    let phases = phases(&seen.into_inner().unwrap());
+    assert!(
+        phases.contains(&(StartPhase::StopOthers, true)),
+        "{phases:?}"
+    );
+    assert!(
+        !phases
+            .iter()
+            .any(|(p, _)| *p == StartPhase::NeonBranch || *p == StartPhase::Kube)
+    );
+}
+
 #[tokio::test]
 async fn one_at_a_time_stops_the_workspace_s_other_instances_first() {
     let f = fixture();
