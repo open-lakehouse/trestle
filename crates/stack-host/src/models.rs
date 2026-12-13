@@ -14,9 +14,11 @@
 //!   is offered only for an environment on a branch.
 //!
 //! The choice is those variables plus one knob, `upstream`, on `mlflow` when the draft runs it,
-//! else on `omnigent`. A knob is part of a revision, and a start runs the head. So when the head
-//! doesn't have the knob yet, choosing commits the draft, if the draft is the head apart from
-//! that knob. A draft with other changes is left for the user to commit.
+//! else on `omnigent`. Both go into the draft (the variables into its var set), so a revision
+//! has the knob and the variables it needs together, and a start runs the head. So when the
+//! head doesn't have the choice yet, choosing commits the draft, if the draft is the head apart
+//! from the choice. A draft with other changes is left for the user to commit, and the head
+//! starts as it did until then.
 //!
 //! The `Host` operations read and write the store, and add what needs the rest of the host: the branch an instance is bound to, the branch's gateway
 //! ([`Host::models_neon_gateway`]), the availability of each upstream ([`Host::check_models`]),
@@ -24,7 +26,7 @@
 
 use std::collections::BTreeMap;
 
-use olai_stack_state::{Draft, EnvironmentId, InstanceId, Store, VarScope, VarSet, VarValue};
+use olai_stack_state::{Draft, EnvironmentId, InstanceId, Store, VarSet, VarValue};
 use olai_stack_topology::manifest::EnvManifest;
 use olai_stack_topology::{Catalog, ModuleId, baseline_catalog};
 use serde::{Deserialize, Serialize};
@@ -131,8 +133,8 @@ pub struct ModelsInfo {
 pub struct ModelsApplied {
     /// The revision it committed, if the knob changed and the draft was otherwise the head.
     pub committed: Option<crate::state::RevisionInfo>,
-    /// The draft has the knob, but other changes too: commit it before the next start picks
-    /// the choice up (its variables apply at once).
+    /// The draft has the choice (its knob and variables), but other changes too: commit it
+    /// before a start picks the choice up. Until then the head starts as it did.
     pub needs_commit: bool,
 }
 
@@ -215,6 +217,12 @@ pub fn target_module(manifest: &EnvManifest) -> Option<&'static str> {
     }
 }
 
+/// The `upstream` knob `manifest` sets on its target module ([`target_module`]).
+#[cfg(feature = "token-endpoint")]
+pub(crate) fn upstream_of(manifest: &EnvManifest) -> Option<String> {
+    target_module(manifest).and_then(|m| knob(manifest, m))
+}
+
 fn knob(manifest: &EnvManifest, module: &str) -> Option<String> {
     knob_named(manifest, module, UPSTREAM_KNOB)
 }
@@ -267,14 +275,21 @@ fn validate(draft: &Draft) -> Result<()> {
         .map_err(|e| Error::invalid(e.to_string()))
 }
 
-/// The environment's profile: its literal `PROFILE_VAR` and `HOST_VAR`, else the workspace's.
+/// The profile `sets` name, the first set naming each variable winning: the literal
+/// `PROFILE_VAR` and `HOST_VAR`.
+pub(crate) fn profile_in(sets: &[&VarSet]) -> Option<(String, String)> {
+    let var = |name: &str| sets.iter().find_map(|vars| literal(vars, name));
+    var(PROFILE_VAR).zip(var(HOST_VAR))
+}
+
+/// The profile environment `env`'s draft would start with: its draft's literals, else the
+/// environment's, else the workspace's.
 fn profile_of(
     store: &Store,
     env: &olai_stack_state::Environment,
 ) -> Result<Option<(String, String)>> {
     let workspace = store.workspace_by_id(&env.workspace)?;
-    let var = |name: &str| literal(&env.vars, name).or_else(|| literal(&workspace.vars, name));
-    Ok(var(PROFILE_VAR).zip(var(HOST_VAR)))
+    Ok(profile_in(&[&env.draft.vars, &env.vars, &workspace.vars]))
 }
 
 /// Environment `env_id`'s Models.
@@ -293,13 +308,13 @@ pub(crate) fn info(store: &Store, env_id: &str) -> Result<ModelsInfo> {
             value,
         })
     });
-    let neon = module
-        .and_then(|m| knob(&env.draft.manifest, m))
-        .is_some_and(|v| v == ModelsChoice::NeonAiGateway.upstream());
-    let choice = match profile {
-        Some((profile, host)) => ModelsChoice::DatabricksProfile { profile, host },
-        None if neon => ModelsChoice::NeonAiGateway,
-        None => ModelsChoice::Keys,
+    // The draft's knob says, when it is set to something but a profile: a stale profile
+    // variable (an older trestle's, in the environment) doesn't override it.
+    let drafted = module.and_then(|m| knob(&env.draft.manifest, m));
+    let choice = match (drafted.as_deref(), profile) {
+        (Some("neon"), _) => ModelsChoice::NeonAiGateway,
+        (Some("keys"), _) | (_, None) => ModelsChoice::Keys,
+        (_, Some((profile, host))) => ModelsChoice::DatabricksProfile { profile, host },
     };
     Ok(ModelsInfo {
         chosen: !matches!(choice, ModelsChoice::Keys) || applied.is_some(),
@@ -332,9 +347,36 @@ pub(crate) fn neon_seeded_models(store: &Store, env_id: &str) -> Result<Vec<Stri
     })
 }
 
+/// Write `choice`'s variables into `vars`: a profile's two literals, or, for any other choice,
+/// none (only the literals a profile choice wrote go: a secret set by hand stays).
+fn apply_profile(vars: &mut VarSet, choice: &ModelsChoice) {
+    match choice {
+        ModelsChoice::DatabricksProfile { profile, host } => {
+            vars.set(PROFILE_VAR, VarValue::Literal(profile.trim().to_owned()));
+            vars.set(
+                HOST_VAR,
+                VarValue::Literal(databricks::normalize_host(host)),
+            );
+        }
+        _ => {
+            for name in [PROFILE_VAR, HOST_VAR] {
+                if matches!(vars.get(name), Some(VarValue::Literal(_))) {
+                    vars.remove(name);
+                }
+            }
+        }
+    }
+}
+
 /// Choose environment `env_id`'s Models: write its variables (a profile's two literals, or
-/// none) and the `upstream` knob into its draft, and commit the draft when that knob is all it
-/// changes from the head.
+/// none) into its draft's vars, beside the `upstream` knob, so the two are revisioned together:
+/// a revision has both or neither, and the head keeps what it starts with until a commit
+/// replaces it. When the head plus the choice is the draft, the draft is committed too. It is
+/// all one store transaction ([`Store::modify_environment`]).
+///
+/// The environment's own literals of the two variables (older trestles wrote the choice
+/// there) go with that commit: the new head carries what it needs. Without one, they stay, as
+/// the head may still need them.
 ///
 /// The Neon AI Gateway needs `on_branch`: the environment has a Neon branch (a target, or an
 /// instance bound to one), whose binding supplies the gateway at start. It is refused, too,
@@ -346,81 +388,62 @@ pub(crate) fn set(
     on_branch: bool,
 ) -> Result<ModelsApplied> {
     let env_id = EnvironmentId(env_id.to_owned());
-    if let ModelsChoice::NeonAiGateway = choice {
-        if !on_branch {
-            return Err(Error::invalid(
-                "the Neon AI Gateway is its branch's: pick a Neon branch for the environment \
-                 first",
-            ));
-        }
-        if target_module(&store.environment(&env_id)?.draft.manifest).is_none() {
-            return Err(Error::invalid(
-                "nothing in the environment takes models: add MLflow or Omnigent first",
-            ));
-        }
-    }
-    store.modify_vars(&VarScope::Environment(env_id.clone()), |vars| {
-        match choice {
-            ModelsChoice::DatabricksProfile { profile, host } => {
-                vars.set(PROFILE_VAR, VarValue::Literal(profile.trim().to_owned()));
-                vars.set(
-                    HOST_VAR,
-                    VarValue::Literal(databricks::normalize_host(host)),
-                );
+    let (needs_commit, committed) = store.modify_environment(&env_id, |edit| {
+        let module = target_module(&edit.draft.manifest);
+        if let ModelsChoice::NeonAiGateway = choice {
+            if !on_branch {
+                return Err(Error::invalid(
+                    "the Neon AI Gateway is its branch's: pick a Neon branch for the environment \
+                     first",
+                ));
             }
-            _ => {
-                // Only the literals a profile choice wrote: a secret set by hand stays.
-                for name in [PROFILE_VAR, HOST_VAR] {
-                    if matches!(vars.get(name), Some(VarValue::Literal(_))) {
-                        vars.remove(name);
-                    }
-                }
+            if module.is_none() {
+                return Err(Error::invalid(
+                    "nothing in the environment takes models: add MLflow or Omnigent first",
+                ));
             }
         }
-        Ok::<_, Error>(())
+        let value = choice.upstream();
+        apply_profile(&mut edit.draft.vars, choice);
+        if let Some(module) = module {
+            // One knob, set on whatever the draft is now: an edit made elsewhere is kept.
+            set_knob(&mut edit.draft.manifest, module, value);
+        }
+        let Some(head) = edit.head() else {
+            // Nothing to start yet: the first commit carries it.
+            return Ok(false);
+        };
+        // The head as this choice would have it.
+        let mut manifest = head.manifest().clone();
+        if let Some(module) = module {
+            set_knob(&mut manifest, module, value);
+        }
+        let mut vars = head.vars().clone();
+        apply_profile(&mut vars, choice);
+        if &manifest == head.manifest() && &vars == head.vars() {
+            // The head has it already.
+            return Ok(false);
+        }
+        let draft = &edit.draft;
+        let clean = manifest == draft.manifest
+            && head.modules() == &draft.modules
+            && vars == draft.vars
+            && head.release_manifest_json() == draft.release_manifest.as_deref();
+        if !clean {
+            return Ok(true);
+        }
+        validate(draft)?;
+        for name in [PROFILE_VAR, HOST_VAR] {
+            if matches!(edit.vars.get(name), Some(VarValue::Literal(_))) {
+                edit.vars.remove(name);
+            }
+        }
+        edit.commit(Some(&choice.message()));
+        Ok(false)
     })?;
-    let env = store.environment(&env_id)?;
-    let unchanged = ModelsApplied {
-        committed: None,
-        needs_commit: false,
-    };
-    let Some(module) = target_module(&env.draft.manifest) else {
-        return Ok(unchanged);
-    };
-    let value = choice.upstream();
-    let mut draft = env.draft.clone();
-    set_knob(&mut draft.manifest, module, value);
-    if draft != env.draft {
-        // One knob, set on whatever the draft is now: an edit made elsewhere meanwhile is
-        // kept, so this needs no version check.
-        store.modify_draft(&env_id, |d| {
-            set_knob(&mut d.manifest, module, value);
-            Ok::<_, Error>(())
-        })?;
-    }
-    let Some(head) = env.head else {
-        // Nothing to start yet: the first commit carries it.
-        return Ok(unchanged);
-    };
-    let head = store.revision(&env_id, head)?;
-    if knob(head.manifest(), module).as_deref() == Some(value) {
-        return Ok(unchanged);
-    }
-    let mut wanted = head.manifest().clone();
-    set_knob(&mut wanted, module, value);
-    let clean =
-        wanted == draft.manifest && head.modules() == &draft.modules && head.vars() == &draft.vars;
-    if !clean {
-        return Ok(ModelsApplied {
-            committed: None,
-            needs_commit: true,
-        });
-    }
-    validate(&draft)?;
-    let revision = store.commit_draft_with(&env_id, Some(&choice.message()))?;
     Ok(ModelsApplied {
-        committed: Some(crate::state::RevisionInfo::from(&revision)),
-        needs_commit: false,
+        committed: committed.as_ref().map(crate::state::RevisionInfo::from),
+        needs_commit,
     })
 }
 
@@ -617,8 +640,10 @@ impl Host {
             .collect();
         let env = self.store.environment(&instance.environment)?;
         let workspace = self.store.workspace_by_id(&env.workspace)?;
-        let profile =
-            literal(&env.vars, PROFILE_VAR).or_else(|| literal(&workspace.vars, PROFILE_VAR));
+        let revision = self.store.revision(&env.id, instance.revision)?;
+        let profile = [revision.vars(), &env.vars, &workspace.vars]
+            .into_iter()
+            .find_map(|vars| literal(vars, PROFILE_VAR));
         Ok(Some(AgentConnect {
             gateway_url: gateway_url.trim_end_matches('/').to_owned(),
             models,

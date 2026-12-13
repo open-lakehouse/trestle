@@ -1076,7 +1076,7 @@ impl Host {
         // Binding recorded a source: read the instance again.
         let instance = self.store.instance(&instance.id)?;
         #[cfg(feature = "token-endpoint")]
-        self.bind_profile(&env, &instance)?;
+        self.bind_profile(&env, &revision, &instance)?;
         self.instances.start(&instance.id).await?;
         let status = self
             .instance_status(&self.store.instance(&instance.id)?, true)
@@ -1171,31 +1171,29 @@ impl Host {
         Ok(report)
     }
 
-    /// Bind `instance` to its environment's Databricks profile (the literal variables
-    /// [`PROFILE_VAR`](crate::databricks::PROFILE_VAR) and
-    /// [`HOST_VAR`](crate::databricks::HOST_VAR)) when the environment names one; otherwise
+    /// Bind `instance` to the Databricks profile its `revision` starts with (the literal
+    /// variables [`PROFILE_VAR`](crate::databricks::PROFILE_VAR) and
+    /// [`HOST_VAR`](crate::databricks::HOST_VAR): the revision's, else the environment's, else
+    /// the workspace's), unless the revision's Models choice is another upstream; otherwise
     /// drop such a binding. The binding holds the profile and its host; the endpoint's URL is
     /// made at launch and never stored.
     #[cfg(feature = "token-endpoint")]
-    fn bind_profile(&self, env: &olai_stack_state::Environment, instance: &Instance) -> Result<()> {
+    fn bind_profile(
+        &self,
+        env: &olai_stack_state::Environment,
+        revision: &olai_stack_state::Revision,
+        instance: &Instance,
+    ) -> Result<()> {
+        use crate::models::{self, ModelsChoice};
         use crate::token_endpoint::{ProfileBinding, SOURCE};
-        use olai_stack_state::{SourceBinding, VarValue};
+        use olai_stack_state::SourceBinding;
         let workspace = self.store.workspace_by_id(&env.workspace)?;
-        let literal = |name: &str| {
-            [&env.vars, &workspace.vars]
-                .into_iter()
-                .find_map(|vars| match vars.get(name) {
-                    Some(VarValue::Literal(v)) if !v.trim().is_empty() => Some(v.trim().to_owned()),
-                    _ => None,
-                })
-        };
-        let binding = match (
-            literal(crate::databricks::PROFILE_VAR),
-            literal(crate::databricks::HOST_VAR),
-        ) {
-            (Some(profile), Some(host)) => Some(ProfileBinding { profile, host }),
-            _ => None,
-        };
+        let other_upstream = models::upstream_of(revision.manifest()).is_some_and(|v| {
+            v == ModelsChoice::Keys.upstream() || v == ModelsChoice::NeonAiGateway.upstream()
+        });
+        let binding = models::profile_in(&[revision.vars(), &env.vars, &workspace.vars])
+            .filter(|_| !other_upstream)
+            .map(|(profile, host)| ProfileBinding { profile, host });
         let mut sources: Vec<SourceBinding> = instance
             .sources
             .iter()
