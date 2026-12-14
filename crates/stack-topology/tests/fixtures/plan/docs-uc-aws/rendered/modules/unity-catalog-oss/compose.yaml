@@ -1,5 +1,30 @@
 # Unity Catalog
 services:
+  # One-shot: set up or upgrade the metadata schema, then exit. From UC 0.8 the server never
+  # changes its schema and refuses to start on a database that isn't at its release's version.
+  # `--upgrade-schema` is a no-op on an up-to-date database, so this runs on every `up`. The
+  # database gate is planner-injected.
+  unitycatalog-schema:
+    build:
+      context: ./image
+    pull_policy: build
+    image: uc-docs-unitycatalog:0.7.0
+    init: true
+    restart: "no"
+    command: ["./bin/start-uc-server", "--upgrade-schema"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+      gateway-certs:
+        condition: service_completed_successfully
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+      - source: unitycatalog_hibernate_properties
+        target: /home/unitycatalog/etc/conf/hibernate.properties
+
   unitycatalog:
     container_name: unitycatalog
     # Built locally from the render root, tagged with the `image` knob.
@@ -16,6 +41,8 @@ services:
       rustfs-init:
         condition: service_completed_successfully
       gateway-certs:
+        condition: service_completed_successfully
+      unitycatalog-schema:
         condition: service_completed_successfully
       unitycatalog-mounts:
         condition: service_completed_successfully

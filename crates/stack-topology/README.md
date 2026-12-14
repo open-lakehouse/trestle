@@ -351,6 +351,24 @@ principal search uses mangrove's SCIM API, and calls that server directly on the
   gateway's host-side and in-network names (`envoy`, or `<env>.localhost` and `<env>.internal`
   under sign-in).
 
+## Unity Catalog OSS (`unity-catalog-oss`)
+
+The `unity-catalog-oss` module runs the open-source Java server
+(`unitycatalog/unitycatalog`) and needs **Unity Catalog 0.8 or later**. An `image` override
+must be a 0.8 or later build too.
+
+- **Schema.** From 0.8 the server never changes its own database schema, and it refuses to
+  start on a database that isn't at its release's schema version. With a `relational_db` (any
+  setup except `embedded_metadata = true`), a one-shot `unitycatalog-schema` runs
+  `bin/start-uc-server --upgrade-schema` against the same `server.properties` and
+  `hibernate.properties` once the database is healthy, and the server waits for it to exit 0.
+  The step sets up an empty database, upgrades an older one and does nothing on a current one,
+  so it runs on every `up`.
+- **Hosted Postgres.** Point `hosted-postgres` at a direct host, not a PgBouncer pooler in
+  transaction mode: the upgrade holds a session lock the pooler can't keep.
+- **Embedded metadata.** With `embedded_metadata = true` the server keeps its own H2 file, and
+  there is no schema step.
+
 ## Unity Catalog in Rust (`unity-catalog-rs`)
 
 The `unity-catalog-rs` module runs mangrove's Unity Catalog server, another implementation of the

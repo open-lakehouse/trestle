@@ -278,3 +278,72 @@ fn writable_mounts_need_mounts_and_absolute_paths() {
         assert_eq!(rejected_key(err), "writable_mounts", "{value:?}");
     }
 }
+
+#[test]
+fn the_schema_step_runs_only_with_a_relational_db() {
+    // UC 0.8 starts only on a database at its schema version: the one-shot upgrades it first.
+    let rendered = compose(&plan_with(&[]).unwrap());
+    let schema = &rendered["services"]["unitycatalog-schema"];
+    assert_eq!(
+        schema["command"],
+        serde_yaml::to_value(["./bin/start-uc-server", "--upgrade-schema"]).unwrap()
+    );
+    assert_eq!(
+        rendered["services"]["unitycatalog"]["depends_on"]["unitycatalog-schema"]["condition"],
+        "service_completed_successfully"
+    );
+
+    // The embedded H2 file is the image's own; there is no schema step to wait for.
+    let embedded = compose(&plan_with(&[("embedded_metadata", "true")]).unwrap());
+    assert!(embedded["services"].get("unitycatalog-schema").is_none());
+    assert!(
+        embedded["services"]["unitycatalog"]
+            .get("depends_on")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_build_context_builds_the_schema_step_image_too() {
+    let rendered = compose(&plan_with(&[("build", "uc"), ("image", "uc-local:dev")]).unwrap());
+    let schema = &rendered["services"]["unitycatalog-schema"];
+    assert_eq!(schema["image"], "uc-local:dev");
+    assert_eq!(schema["build"]["context"], "./uc");
+}
+
+#[test]
+fn the_helper_inventory_matches_the_rendered_services() {
+    let mount = "./data:/data";
+    for knobs in [
+        vec![],
+        vec![("embedded_metadata", "true")],
+        vec![("storage_bootstrap", "none")],
+        vec![("extra_mounts", mount), ("writable_mounts", "/data")],
+        vec![
+            ("embedded_metadata", "true"),
+            ("extra_mounts", mount),
+            ("writable_mounts", "/data"),
+        ],
+    ] {
+        let plan = plan_with(&knobs).unwrap();
+        let id = ModuleId::from("unity-catalog-oss");
+        let module = plan.graph.module(&id).unwrap();
+        let mut helpers: Vec<String> = module
+            .helpers_in(&plan.bindings[&id].knobs)
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
+        helpers.sort();
+        let rendered = compose(&plan);
+        let mut services: Vec<String> = rendered["services"]
+            .as_mapping()
+            .unwrap()
+            .keys()
+            .filter_map(|k| k.as_str())
+            .filter(|name| *name != "unitycatalog")
+            .map(String::from)
+            .collect();
+        services.sort();
+        assert_eq!(helpers, services, "{knobs:?}");
+    }
+}

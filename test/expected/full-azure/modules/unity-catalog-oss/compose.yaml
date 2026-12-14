@@ -1,7 +1,27 @@
 # Unity Catalog
 services:
+  # One-shot: set up or upgrade the metadata schema, then exit. From UC 0.8 the server never
+  # changes its schema and refuses to start on a database that isn't at its release's version.
+  # `--upgrade-schema` is a no-op on an up-to-date database, so this runs on every `up`. The
+  # database gate is planner-injected.
+  unitycatalog-schema:
+    image: unitycatalog/unitycatalog:v0.8.0
+    init: true
+    restart: "no"
+    command: ["./bin/start-uc-server", "--upgrade-schema"]
+    depends_on:
+      db:
+        condition: service_healthy
+      azurite-init:
+        condition: service_completed_successfully
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+      - source: unitycatalog_hibernate_properties
+        target: /home/unitycatalog/etc/conf/hibernate.properties
+
   unitycatalog:
-    image: unitycatalog/unitycatalog:v0.7.0
+    image: unitycatalog/unitycatalog:v0.8.0
     # The server ignores SIGTERM as PID 1.
     init: true
     restart: unless-stopped
@@ -9,6 +29,8 @@ services:
       db:
         condition: service_healthy
       azurite-init:
+        condition: service_completed_successfully
+      unitycatalog-schema:
         condition: service_completed_successfully
     secrets:
       - source: unitycatalog_server_properties

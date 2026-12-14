@@ -73,12 +73,16 @@ function inspect(
 }
 
 describe("Implementation", () => {
-  test("the fixtures carry both Unity Catalog servers, serving one API", () => {
+  test("the fixtures carry every Unity Catalog server, serving one API", () => {
     expect(
       implementationsOf(FIXTURE_CATALOG, module("unity-catalog-oss")).map(
         (m) => m.id,
       ),
-    ).toEqual(["unity-catalog-oss", "unity-catalog-rs"]);
+    ).toEqual([
+      "unity-catalog-oss",
+      "unity-catalog-rs",
+      "databricks-unity-catalog",
+    ]);
     expect(implementationsOf(FIXTURE_CATALOG, module("mlflow"))).toEqual([]);
     expect(implementationLabel(module("unity-catalog-rs"))).toBe("Rust");
     expect(implementationLabel(module("unity-catalog-oss"))).toBe("OSS");

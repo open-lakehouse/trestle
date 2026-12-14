@@ -86,6 +86,7 @@ describe("Add module…", () => {
     expect(capability?.capability).toBe("experiment_tracking");
     expect(modules.flatMap(([, r]) => r.map((x) => x.module.id))).toEqual([
       "mlflow",
+      "databricks-mlflow",
     ]);
     expect(
       rows("role:object_st azur").modules.flatMap(([, r]) =>
