@@ -40,8 +40,9 @@ pub const AZURITE_INIT: &str = "mcr.microsoft.com/azure-cli:2.93.0";
 /// MLflow tracking server with its built-in AI Gateway (the `-full` image carries the gateway
 /// provider dependencies).
 pub const MLFLOW: &str = "ghcr.io/mlflow/mlflow:v3.18.0-full";
-/// Unity Catalog server.
-pub const UNITY_CATALOG: &str = "unitycatalog/unitycatalog:v0.7.0";
+/// Unity Catalog server. The `unity-catalog-oss` module targets 0.8 and later: it runs the
+/// `--upgrade-schema` step 0.8 requires before the server starts.
+pub const UNITY_CATALOG: &str = "unitycatalog/unitycatalog:v0.8.0";
 /// mangrove's Rust Unity Catalog server (migrate + serve + healthcheck), and its `uc` CLI (MCP server).
 /// 0.0.24 seals through the secret server's key service (`encryption.provider.key_service`) and
 /// serves the encryption admin API (`kek-usage`, `rewrap`).

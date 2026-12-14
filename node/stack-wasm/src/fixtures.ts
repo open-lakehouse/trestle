@@ -63,7 +63,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
       integrations: [
         {
           feature: "identity",
-          protocols: ["forward-auth"],
+          protocols: ["forward-auth", "oidc-jwt"],
         },
         {
           feature: "policy",
@@ -106,7 +106,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
           kind: {
             kind: "string",
           },
-          default: "ghcr.io/open-lakehouse/trestle-secret-server:0.0.0",
+          default: "ghcr.io/open-lakehouse/trestle-secret-server:0.0.4",
           required: false,
           help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           advanced: true,
@@ -146,6 +146,28 @@ export const FIXTURE_CATALOG: CatalogDto = {
         {
           protocol: "forward-auth",
           endpoint: "http",
+        },
+      ],
+    },
+    {
+      id: "neon-auth",
+      model: "neonAuth",
+      display_name: "Neon Auth",
+      summary:
+        "Sign-in with a Neon branch's Neon Auth, the identity its functions check; the gateway verifies and forwards its tokens.",
+      category: "gateway",
+      provider_of: "auth",
+      requires: [],
+      conflicts_with: [],
+      resource_kinds: [],
+      resource_nouns: [],
+      knobs: [],
+      helpers: [],
+      hosted: null,
+      protocols: [
+        {
+          protocol: "oidc-jwt",
+          endpoint: "",
         },
       ],
     },
@@ -466,6 +488,42 @@ export const FIXTURE_CATALOG: CatalogDto = {
       },
     },
     {
+      id: "lakebase",
+      model: "lakebase",
+      display_name: "Lakebase",
+      summary:
+        "The Lakebase Postgres of a Databricks workspace; README.md sets up its project.",
+      category: "metadata_db",
+      provider_of: "relational_db",
+      requires: [],
+      conflicts_with: [],
+      resource_kinds: ["relational_db"],
+      resource_nouns: [
+        {
+          kind: "relational_db",
+          singular: "database",
+          plural: "databases",
+        },
+      ],
+      knobs: [],
+      helpers: [],
+      hosted: {
+        kind: "postgres",
+        default: {
+          cloud: "databricks",
+          vendor: "databricks-lakebase",
+          connection: {
+            kind: "postgres",
+            host: "${LAKEBASE_HOST}",
+            port: 5432,
+            database: "{name}",
+            username: "${LAKEBASE_USER}",
+            password: "${LAKEBASE_PASSWORD}",
+          },
+        },
+      },
+    },
+    {
       id: "mlflow",
       model: "mlflow",
       display_name: "MLflow",
@@ -531,10 +589,36 @@ export const FIXTURE_CATALOG: CatalogDto = {
       hosted: null,
     },
     {
+      id: "databricks-mlflow",
+      model: "databricksMlflow",
+      display_name: "MLflow (Databricks)",
+      summary: "The MLflow tracking server of a Databricks workspace.",
+      category: "ml",
+      provider_of: "experiment_tracking",
+      requires: [],
+      conflicts_with: [],
+      resource_kinds: [],
+      resource_nouns: [],
+      knobs: [],
+      helpers: [],
+      hosted: {
+        kind: "service",
+        default: {
+          cloud: "databricks",
+          vendor: "databricks-workspace",
+          connection: {
+            kind: "service",
+            url: "${DATABRICKS_HOST}",
+          },
+        },
+      },
+    },
+    {
       id: "unity-catalog-oss",
       model: "unityCatalogServer",
       display_name: "Unity Catalog (OSS)",
-      summary: "Open-source Unity Catalog server; Databricks-shaped REST API.",
+      summary:
+        "Open-source Unity Catalog server (0.8 or later); Databricks-shaped REST API.",
       category: "catalog",
       provider_of: "data_catalog",
       requires: ["envoy"],
@@ -548,7 +632,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
           kind: {
             kind: "string",
           },
-          default: "unitycatalog/unitycatalog:v0.7.0",
+          default: "unitycatalog/unitycatalog:v0.8.0",
           required: false,
           help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           aliases: ["UC_IMAGE"],
@@ -663,6 +747,10 @@ export const FIXTURE_CATALOG: CatalogDto = {
       ],
       helpers: [
         {
+          name: "unitycatalog-schema",
+          kind: "init",
+        },
+        {
           name: "unitycatalog-storage",
           kind: "sidecar",
         },
@@ -693,7 +781,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
           kind: {
             kind: "string",
           },
-          default: "ghcr.io/open-lakehouse/mangrove:0.0.23",
+          default: "ghcr.io/open-lakehouse/mangrove:0.0.24",
           required: false,
           help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           advanced: true,
@@ -712,9 +800,37 @@ export const FIXTURE_CATALOG: CatalogDto = {
         {
           feature: "policy",
           protocols: ["olai-authorize"],
-          note: "its authorizer also needs callers to present olai-auth tokens, which the gateway's sign-in doesn't issue",
+          note: "`olai-pdp` serves it; its authorizer also needs callers to present olai-auth tokens, which the gateway's sign-in doesn't issue",
+          function_env: "AUTHZ_URL",
+          function_secrets: ["AUTHZ_TOKEN_UNITYCATALOG"],
         },
       ],
+    },
+    {
+      id: "databricks-unity-catalog",
+      model: "databricksUnityCatalog",
+      display_name: "Unity Catalog (Databricks)",
+      summary: "The Unity Catalog of a Databricks workspace.",
+      category: "lakehouse",
+      provider_of: "data_catalog",
+      requires: [],
+      conflicts_with: [],
+      resource_kinds: [],
+      resource_nouns: [],
+      knobs: [],
+      helpers: [],
+      hosted: {
+        kind: "service",
+        default: {
+          cloud: "databricks",
+          vendor: "databricks-workspace",
+          connection: {
+            kind: "service",
+            url: "${DATABRICKS_HOST}",
+          },
+        },
+      },
+      api: "unity-catalog",
     },
     {
       id: "jaeger",
@@ -920,7 +1036,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
           kind: {
             kind: "string",
           },
-          default: "ghcr.io/open-lakehouse/mangrove:0.0.23",
+          default: "ghcr.io/open-lakehouse/mangrove:0.0.24",
           required: false,
           help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           advanced: true,
@@ -1149,6 +1265,46 @@ export const FIXTURE_CATALOG: CatalogDto = {
         },
       ],
     },
+    {
+      id: "olai-pdp",
+      model: "olaiPdp",
+      display_name: "olai policy decision point",
+      summary:
+        "breakwater's Cedar decision point for services that authorize their own callers (olai-auth's /v1/authorize); in a container or as a Neon Function.",
+      category: "gateway",
+      provider_of: "policy",
+      requires: [],
+      conflicts_with: [],
+      resource_kinds: [],
+      resource_nouns: [],
+      knobs: [
+        {
+          key: "image",
+          title: "Policy decision point image",
+          kind: {
+            kind: "string",
+          },
+          default: "ghcr.io/open-lakehouse/pdp:0.0.2",
+          required: false,
+          help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+          advanced: true,
+        },
+      ],
+      helpers: [
+        {
+          name: "olai-pdp-migrate",
+          kind: "init",
+        },
+      ],
+      hosted: null,
+      function: "authz",
+      protocols: [
+        {
+          protocol: "olai-authorize",
+          endpoint: "http",
+        },
+      ],
+    },
   ],
   default_selection: {
     modules: ["postgres", "rustfs", "unity-catalog-oss"],
@@ -1160,6 +1316,10 @@ export const FIXTURE_CATALOG: CatalogDto = {
     {
       id: "compose",
       display_name: "Docker Compose",
+    },
+    {
+      id: "kubernetes",
+      display_name: "Kubernetes (Helm)",
     },
   ],
   local_credentials: [
@@ -1450,7 +1610,7 @@ export const FIXTURE_PLAN: PlanResult = {
         kind: "component",
         display_name: "Unity Catalog (OSS)",
         summary:
-          "Open-source Unity Catalog server; Databricks-shaped REST API.",
+          "Open-source Unity Catalog server (0.8 or later); Databricks-shaped REST API.",
         category: "catalog",
         role: "data_catalog",
         placement: "container:unitycatalog",

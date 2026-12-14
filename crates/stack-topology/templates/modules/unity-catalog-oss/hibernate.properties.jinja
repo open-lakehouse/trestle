@@ -7,9 +7,8 @@ hibernate.connection.driver_class=org.postgresql.Driver
 hibernate.connection.url=jdbc:postgresql://{{ db.host }}:{{ db.port }}/{{ db.database }}{% if db.ssl_mode %}?sslmode={{ db.ssl_mode }}{% endif %}
 hibernate.connection.username={{ db.username }}
 hibernate.connection.password={{ db.password }}
-# The server has no separate migration tool: `update` creates missing tables and columns at
-# startup.
-hibernate.hbm2ddl.auto=update
+# No `hibernate.hbm2ddl.auto`: from UC 0.8 the server refuses any value but `none`. The
+# `unitycatalog-schema` one-shot sets up and upgrades the schema before the server starts.
 hibernate.archive.autodetection=class
 hibernate.show_sql=false
 {%- endif %}

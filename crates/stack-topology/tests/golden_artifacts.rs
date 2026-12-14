@@ -374,7 +374,6 @@ fn unity_catalog_keeps_its_metadata_in_the_relational_db_provider() {
         "hibernate.connection.url=jdbc:postgresql://db:5432/unitycatalog",
         "hibernate.connection.username=postgres",
         "hibernate.connection.password=postgres",
-        "hibernate.hbm2ddl.auto=update",
     ] {
         assert!(
             hibernate.contents.lines().any(|l| l == line),
@@ -382,16 +381,57 @@ fn unity_catalog_keeps_its_metadata_in_the_relational_db_provider() {
             hibernate.contents
         );
     }
-    let yaml: Value = serde_yaml::from_str(&out.fragment).expect("valid YAML");
-    let targets: Vec<&str> = yaml["services"]["unitycatalog"]["secrets"]
-        .as_sequence()
-        .expect("UC mounts secrets")
-        .iter()
-        .filter_map(|s| s["target"].as_str())
-        .collect();
+    // UC 0.8 refuses any `hbm2ddl.auto` but `none`: the schema step owns the schema.
     assert!(
-        targets.contains(&"/home/unitycatalog/etc/conf/hibernate.properties"),
-        "{targets:?}"
+        !hibernate
+            .contents
+            .lines()
+            .any(|l| l.starts_with("hibernate.hbm2ddl")),
+        "{}",
+        hibernate.contents
+    );
+    let yaml: Value = serde_yaml::from_str(&out.fragment).expect("valid YAML");
+    let secret_targets = |service: &str| -> Vec<String> {
+        yaml["services"][service]["secrets"]
+            .as_sequence()
+            .unwrap_or_else(|| panic!("{service} mounts secrets"))
+            .iter()
+            .filter_map(|s| s["target"].as_str().map(String::from))
+            .collect()
+    };
+    let conf = [
+        "/home/unitycatalog/etc/conf/server.properties",
+        "/home/unitycatalog/etc/conf/hibernate.properties",
+    ];
+    for service in ["unitycatalog", "unitycatalog-schema"] {
+        let targets = secret_targets(service);
+        for target in conf {
+            assert!(
+                targets.iter().any(|t| t == target),
+                "{service}: {targets:?}"
+            );
+        }
+    }
+    // The schema step upgrades the database with the server's own image and config, once the
+    // database is healthy, and the server starts only after it exits 0.
+    let schema = &yaml["services"]["unitycatalog-schema"];
+    assert_eq!(schema["image"], yaml["services"]["unitycatalog"]["image"]);
+    assert_eq!(
+        schema["command"],
+        serde_yaml::from_str::<Value>(r#"["./bin/start-uc-server", "--upgrade-schema"]"#).unwrap()
+    );
+    assert_eq!(schema["restart"].as_str(), Some("no"));
+    assert_eq!(
+        schema["depends_on"]["db"]["condition"].as_str(),
+        Some("service_healthy"),
+        "{}",
+        out.fragment
+    );
+    assert_eq!(
+        yaml["services"]["unitycatalog"]["depends_on"]["unitycatalog-schema"]["condition"].as_str(),
+        Some("service_completed_successfully"),
+        "{}",
+        out.fragment
     );
     // The database UC points at is the one the provider creates on first boot.
     assert!(
@@ -463,7 +503,7 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
         Some("/home/unitycatalog/etc/conf/server.properties")
     );
     assert!(
-        s3.contains("image: unitycatalog/unitycatalog:v0.7.0"),
+        s3.contains("image: unitycatalog/unitycatalog:v0.8.0"),
         "official image pinned inline, not via ${{UC_IMAGE}}: {s3}"
     );
     assert!(

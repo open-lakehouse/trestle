@@ -1243,7 +1243,7 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
         host: host.into(),
         service: "rustfs".into(),
         port: 9000,
-        // UC 0.7 reads a bucket's region from this header before it vends Iceberg table
+        // UC (0.7 and later) reads an AWS bucket's region from this header before it vends table
         // credentials; real S3 sends it on every response, RustFS doesn't.
         response_headers: [("x-amz-bucket-region".into(), "us-east-1".into())].into(),
     };
@@ -1985,6 +1985,9 @@ const UNITY_CATALOG_SERVICE: &str = "unitycatalog";
 /// stays up (healthy) so `up --wait` covers it.
 const UNITY_CATALOG_STORAGE: &str = "unitycatalog-storage";
 const UNITY_CATALOG_MOUNTS: &str = "unitycatalog-mounts";
+/// The one-shot that sets up or upgrades Unity Catalog's metadata schema before the server
+/// starts (`bin/start-uc-server --upgrade-schema`; UC 0.8 never changes it at startup).
+const UNITY_CATALOG_SCHEMA: &str = "unitycatalog-schema";
 const UNITY_CATALOG_PORT: u16 = 8080;
 
 /// `unity-catalog-oss` — the open-source (Java) Unity Catalog server, one implementation of
@@ -1994,6 +1997,7 @@ const UNITY_CATALOG_PORT: u16 = 8080;
 fn unity_catalog() -> Arc<dyn Module> {
     let mut provides = Provides {
         helpers: vec![
+            HelperService::init(UNITY_CATALOG_SCHEMA),
             HelperService::sidecar(UNITY_CATALOG_STORAGE),
             HelperService::init(UNITY_CATALOG_MOUNTS),
         ],
@@ -2008,7 +2012,9 @@ fn unity_catalog() -> Arc<dyn Module> {
     );
     // UC reads its master AWS identity from a rendered `server.properties` and its
     // metadata-store config from a rendered `hibernate.properties` (both mounted as secrets:
-    // they carry keys and a password). Storage is registered in UC's database instead: with
+    // they carry keys and a password). The server (0.8 and later) starts only on a database at
+    // its schema version, so with a relational_db the `unitycatalog-schema` one-shot runs
+    // `--upgrade-schema` against the same files first. Storage is registered in UC's database instead: with
     // `storage_bootstrap = api`, the `unitycatalog-storage` helper creates a storage credential and
     // an external location per S3 bucket. The templates read the typed connections directly,
     // so this module injects no env vars of its own. There is no endpoint override, which UC
@@ -2019,7 +2025,9 @@ fn unity_catalog() -> Arc<dyn Module> {
         id: ModuleId::from("unity-catalog-oss"),
         model: Some("unityCatalogServer".into()),
         display_name: Some("Unity Catalog (OSS)".into()),
-        summary: Some("Open-source Unity Catalog server; Databricks-shaped REST API.".into()),
+        summary: Some(
+            "Open-source Unity Catalog server (0.8 or later); Databricks-shaped REST API.".into(),
+        ),
         category: Some("catalog".into()),
         provider_of: Some(Role::DATA_CATALOG.into()),
         // Only the gateway is a hard module dependency; Postgres + S3 arrive as demands.
@@ -2391,11 +2399,21 @@ impl Module for UnityCatalog {
         self.0.provides()
     }
     fn helpers_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [HelperService]> {
-        if Self::registers_storage(knobs) {
-            Cow::Borrowed(&self.0.provides().helpers)
-        } else {
-            Cow::Borrowed(&[])
-        }
+        // Each helper under the condition its fragment renders it with.
+        let writable =
+            knobs.get("writable_mounts").is_some() && knobs.get("extra_mounts").is_some();
+        let helpers =
+            self.0
+                .provides()
+                .helpers
+                .iter()
+                .filter(|helper| match helper.name.as_str() {
+                    UNITY_CATALOG_SCHEMA => !Self::embedded(knobs),
+                    UNITY_CATALOG_STORAGE => Self::registers_storage(knobs),
+                    UNITY_CATALOG_MOUNTS => writable,
+                    _ => true,
+                });
+        Cow::Owned(helpers.cloned().collect())
     }
     fn render_for(&self, target: &TargetId) -> Option<&RenderSpec> {
         self.0.render_for(target)

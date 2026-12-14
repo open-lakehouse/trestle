@@ -1,5 +1,33 @@
 # Unity Catalog
 services:
+{%- if connections.relational_db %}
+  # One-shot: set up or upgrade the metadata schema, then exit. From UC 0.8 the server never
+  # changes its schema and refuses to start on a database that isn't at its release's version.
+  # `--upgrade-schema` is a no-op on an up-to-date database, so this runs on every `up`. The
+  # database gate is planner-injected.
+  unitycatalog-schema:
+{%- if knobs.build %}
+    build:
+      context: ./{{ knobs.build }}
+    pull_policy: build
+{%- endif %}
+    image: {{ knobs.image }}
+    init: true
+    restart: "no"
+    command: ["./bin/start-uc-server", "--upgrade-schema"]
+{%- if dependencies %}
+    depends_on:
+{%- for dep in dependencies %}
+      {{ dep.service }}:
+        condition: service_{{ dep.readiness }}
+{%- endfor %}
+{%- endif %}
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+      - source: unitycatalog_hibernate_properties
+        target: /home/unitycatalog/etc/conf/hibernate.properties
+{% endif %}
   unitycatalog:
 {%- if knobs.container_name %}
     container_name: {{ knobs.container_name }}
@@ -15,12 +43,16 @@ services:
     init: true
     restart: unless-stopped
 {%- set writable = knobs.writable_mounts and knobs.extra_mounts %}
-{%- if dependencies or writable %}
+{%- if dependencies or writable or connections.relational_db %}
     depends_on:
 {%- for dep in dependencies %}
       {{ dep.service }}:
         condition: service_{{ dep.readiness }}
 {%- endfor %}
+{%- if connections.relational_db %}
+      unitycatalog-schema:
+        condition: service_completed_successfully
+{%- endif %}
 {%- if writable %}
       unitycatalog-mounts:
         condition: service_completed_successfully

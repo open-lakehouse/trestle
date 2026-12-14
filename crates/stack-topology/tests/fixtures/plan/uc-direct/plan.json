@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:ca6fd01ce90d03b5996bc7c6cb4909f9ee77d3106131948c05c0b22ef88824aa"
+    "digest": "sha256:a0df23b4a858b03342894d908d560d824bd189846d9c2f7d3c927c331289d442"
   },
   "recipe": {
     "digest": "sha256:2318cbe705c532844bb726432adfe28efd1db46252f14612785eec09b4308ec3"
@@ -110,7 +110,7 @@
         "model": "unityCatalogServer",
         "kind": "component",
         "display_name": "Unity Catalog (OSS)",
-        "summary": "Open-source Unity Catalog server; Databricks-shaped REST API.",
+        "summary": "Open-source Unity Catalog server (0.8 or later); Databricks-shaped REST API.",
         "category": "catalog",
         "role": "data_catalog",
         "placement": "container:unitycatalog",
@@ -198,14 +198,14 @@
       "kind": "service"
     },
     {
+      "name": "unitycatalog-schema",
+      "component": "unity-catalog-oss",
+      "kind": "init"
+    },
+    {
       "name": "unitycatalog-storage",
       "component": "unity-catalog-oss",
       "kind": "sidecar"
-    },
-    {
-      "name": "unitycatalog-mounts",
-      "component": "unity-catalog-oss",
-      "kind": "init"
     }
   ],
   "services": {
