@@ -907,6 +907,31 @@ async fn an_mlflow_that_ran_under_the_legacy_passphrase_keeps_it_until_rotated()
 }
 
 #[tokio::test]
+async fn without_a_keychain_a_set_minted_secret_still_starts() {
+    // The OSS server's credential key, set by hand: there is nothing to mint.
+    let f = fixture();
+    f.commit();
+    f.store
+        .modify_vars(&VarScope::Environment(f.env()), |vars| {
+            vars.set(
+                UC_CREDENTIAL_KEY_VAR,
+                VarValue::Literal("set-by-hand".into()),
+            );
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    let host = host_on(&f.store, &f.engine);
+    host.start(&f.dev, StartOptions::default()).await.unwrap();
+    assert_eq!(
+        last_up(&f.engine)
+            .1
+            .get(UC_CREDENTIAL_KEY_VAR)
+            .map(String::as_str),
+        Some("set-by-hand")
+    );
+}
+
+#[tokio::test]
 async fn without_a_keychain_a_minted_secret_does_not_start() {
     let f = fixture();
     f.commit_with(|s| add_module(s, "mlflow"));
