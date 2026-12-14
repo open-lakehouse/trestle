@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.34](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.33...olai-stack-topology-v0.0.34) - 2026-12-14
+
+### Added
+
+- [**breaking**] S3-compatible UC storage without the STS shim (#582)
+- [**breaking**] target Unity Catalog 0.8 with a schema-upgrade step (#581)
+
 ## [0.0.33](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.32...olai-stack-topology-v0.0.33) - 2026-12-07
 
 ### Added

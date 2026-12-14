@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.4](https://github.com/open-lakehouse/trestle/compare/olai-stack-host-v0.0.3...olai-stack-host-v0.0.4) - 2026-12-14
+
+### Added
+
+- [**breaking**] S3-compatible UC storage without the STS shim (#582)
+- start progress events (#576)
+
+### Fixed
+
+- need a keychain only for secrets nothing sets (#583)
+- models choice moves its vars with the knob (#574)
+
 ## [0.0.3](https://github.com/open-lakehouse/trestle/compare/olai-stack-host-v0.0.2...olai-stack-host-v0.0.3) - 2026-12-07
 
 ### Added

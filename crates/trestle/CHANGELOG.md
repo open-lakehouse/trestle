@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.48](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.47...olai-trestle-v0.0.48) - 2026-12-14
+
+### Added
+
+- [**breaking**] S3-compatible UC storage without the STS shim (#582)
+- trestle up prints its progress; --verbose (#577)
+
 ## [0.0.47](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.46...olai-trestle-v0.0.47) - 2026-12-07
 
 ### Added
