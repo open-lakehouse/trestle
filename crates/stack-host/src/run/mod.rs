@@ -736,7 +736,8 @@ impl Host {
         before: &[Instance],
     ) -> Result<Vec<String>> {
         let (plan, _) = self.revision_plan(&env.0, revision)?;
-        let wanted = secrets::minted(&plan);
+        // A secret something already sets needs no keychain to be minted into.
+        let wanted = secrets::unset(&self.store, env, &secrets::minted(&plan))?;
         let keys = secrets::sealing_keys(&plan);
         if wanted.is_empty() && keys.is_empty() {
             return Ok(Vec::new());

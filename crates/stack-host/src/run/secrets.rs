@@ -89,6 +89,30 @@ pub enum Seed {
     Legacy(&'static str),
 }
 
+/// The `secrets` nothing sets for `env`: no variable in the environment, its workspace or
+/// this machine's local vars (set by hand, or by an earlier start), and nothing in this
+/// process's environment (as `trestle up` lets one pass a value). Only these need minting.
+pub fn unset(
+    store: &Store,
+    env: &EnvironmentId,
+    secrets: &[DeclaredSecret],
+) -> Result<Vec<DeclaredSecret>, Error> {
+    let environment = store.environment(env)?;
+    let workspace = store.workspace_by_id(&environment.workspace)?;
+    let local = store.local_vars(env)?;
+    Ok(secrets
+        .iter()
+        .filter(|secret| {
+            let name = secret.name.as_str();
+            ![&environment.vars, &workspace.vars, &local]
+                .iter()
+                .any(|vars| vars.get(name).is_some())
+                && !std::env::var_os(name).is_some_and(|v| !v.is_empty())
+        })
+        .cloned()
+        .collect())
+}
+
 /// Give `env` each of `secrets` it has no variable for (set by hand, in the environment, the
 /// workspace or this machine's local vars, or by an earlier start) and this process's
 /// environment doesn't set: mint the value `seed`
@@ -101,20 +125,9 @@ pub fn ensure_minted(
     secrets: &[DeclaredSecret],
     seed: impl Fn(&str) -> Seed,
 ) -> Result<Vec<String>, Error> {
-    let environment = store.environment(env)?;
-    let workspace = store.workspace_by_id(&environment.workspace)?;
-    let local = store.local_vars(env)?;
     let mut minted = Vec::new();
-    for secret in secrets {
+    for secret in unset(store, env, secrets)? {
         let name = secret.name.as_str();
-        // Set by hand, or exported for this process (as `trestle up` lets one pass it).
-        if [&environment.vars, &workspace.vars, &local]
-            .iter()
-            .any(|vars| vars.get(name).is_some())
-            || std::env::var_os(name).is_some_and(|v| !v.is_empty())
-        {
-            continue;
-        }
         let value = match seed(name) {
             Seed::Random => random_value(name)?,
             Seed::Legacy(value) => value.to_owned(),
