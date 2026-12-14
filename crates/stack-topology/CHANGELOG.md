@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.35](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.34...olai-stack-topology-v0.0.35) - 2026-12-14
+
+### Fixed
+
+- [**breaking**] UC 0.8 follow-ups for S3-compatible RustFS (#585)
+
 ## [0.0.34](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.33...olai-stack-topology-v0.0.34) - 2026-12-14
 
 ### Added
