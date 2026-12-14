@@ -57,8 +57,9 @@ pub struct ModuleBinding {
     /// The cross-environment network the gateway joins (gateway module only, when
     /// [`PlanCtx::mesh_network`] is set).
     pub mesh: Option<MeshNetwork>,
-    /// Every in-network name the gateway answers by (gateway module only): its TLS hostnames
-    /// and [`GatewayConfig::aliases`], sorted.
+    /// Every in-network name the module answers by, sorted: for the gateway, its TLS hostnames
+    /// and [`GatewayConfig::aliases`]; without a gateway, its endpoints'
+    /// [`shared_host`](crate::Endpoint::shared_host)s, which it holds itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     /// The variables the gateway's upstreams still read (gateway module only): a function
@@ -182,17 +183,14 @@ pub(super) fn bind(
             },
         );
         module_env.set(CLIENT_ENV_KEYS_VAR, &client_env_keys);
-        // The gateway answers an S3-compatible store's shared name (see `STORE_HOST_VAR`).
-        if module.s3_compatible_in(&knobs[module.id()]) {
-            let shared = services_of[module.id()]
-                .iter()
-                .flat_map(|s| &s.endpoints)
-                .filter(|e| e.intent == RouteIntent::Gatewayed)
-                .map(|e| super::impersonation::shared_store_host(ctx, &e.id))
-                .find(|host| gateway.aliases.contains(host));
-            if let Some(host) = shared {
-                module_env.set(STORE_HOST_VAR, &host);
-            }
+        // An S3-compatible store's shared name, held by the gateway or, without one, by the
+        // store itself (see `STORE_HOST_VAR`).
+        if let Some(host) = services_of[module.id()]
+            .iter()
+            .flat_map(|s| &s.endpoints)
+            .find_map(|e| e.shared_host.as_deref())
+        {
+            module_env.set(STORE_HOST_VAR, host);
         }
         for service in &services_of[module.id()] {
             for endpoint in &service.endpoints {
@@ -371,12 +369,22 @@ pub(super) fn bind(
             )
         } else {
             let direct = routed.direct.as_ref().and_then(|d| d.get(module.id()));
+            // Without a gateway, a module holds its endpoints' shared names itself.
+            let aliases: BTreeSet<String> = if direct.is_some() {
+                services_of[module.id()]
+                    .iter()
+                    .flat_map(|s| &s.endpoints)
+                    .filter_map(|e| e.shared_host.clone())
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
             (
                 direct.cloned().unwrap_or_default(),
                 None,
                 None,
                 None,
-                Vec::new(),
+                aliases.into_iter().collect(),
             )
         };
         let egress_routes = egress

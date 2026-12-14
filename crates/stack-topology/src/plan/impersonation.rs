@@ -11,7 +11,7 @@ use super::gateway::{
 };
 use super::resolve::ResolvedGraph;
 use super::{PlanCtx, PlanError};
-use crate::catalog::module::{ModuleId, ResolvedKnobs};
+use crate::catalog::module::{ModuleId, PortMapping, ResolvedKnobs};
 use crate::model::connection::Connection;
 use crate::model::endpoint::RouteIntent;
 use crate::model::role::ServiceSpec;
@@ -105,7 +105,7 @@ pub(super) fn plan_impersonation(
 /// names resolve in-network.
 pub(super) fn rewrite_gatewayed_object_store_endpoints(
     chosen: &mut ChosenProviders,
-    services_of: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
+    services_of: &mut BTreeMap<ModuleId, Vec<ServiceSpec>>,
     graph: &ResolvedGraph,
     knobs: &BTreeMap<ModuleId, ResolvedKnobs>,
     ctx: &PlanCtx,
@@ -118,8 +118,11 @@ pub(super) fn rewrite_gatewayed_object_store_endpoints(
         // A Kubernetes cluster has no `*.localhost` names; the store keeps the gateway's.
         let shared = module.s3_compatible_in(&knobs[module.id()])
             && ctx.target == crate::target::TargetId::compose();
-        for service in &services_of[module.id()] {
-            for endpoint in &service.endpoints {
+        let Some(services) = services_of.get_mut(module.id()) else {
+            continue;
+        };
+        for service in services {
+            for endpoint in &mut service.endpoints {
                 if endpoint.intent == RouteIntent::Gatewayed
                     && let Some(port) =
                         dedicated_ports.get(&(service.name.clone(), endpoint.id.clone()))
@@ -129,6 +132,7 @@ pub(super) fn rewrite_gatewayed_object_store_endpoints(
                         if !aliases.contains(&host) {
                             aliases.push(host.clone());
                         }
+                        endpoint.shared_host = Some(host.clone());
                         host
                     } else {
                         ctx.gateway_service.clone()
@@ -148,6 +152,63 @@ pub(super) fn rewrite_gatewayed_object_store_endpoints(
         }
     }
     aliases
+}
+
+/// Give every [S3-compatible](crate::Module::s3_compatible_in) store of a gateway-less compose
+/// environment the endpoint it has behind a gateway, `http://<endpoint>.<label>.localhost:<port>`,
+/// with the store itself holding the name ([`shared_store_host`]).
+///
+/// The store's endpoint is published as `P:P`, on the host port the direct routing picked, and
+/// the store listens on `P`. The host resolves `*.localhost` to loopback, and the store's
+/// fragment declares the name as its network alias, so the one endpoint a catalog vends works
+/// for the server, other containers and host clients alike. Each such endpoint gets the name as
+/// its [`shared_host`](crate::Endpoint::shared_host), and the store's connections are rewritten
+/// to it. `published` holds each module's port mappings.
+pub(super) fn share_direct_store_endpoints(
+    chosen: &mut ChosenProviders,
+    services_of: &mut BTreeMap<ModuleId, Vec<ServiceSpec>>,
+    graph: &ResolvedGraph,
+    knobs: &BTreeMap<ModuleId, ResolvedKnobs>,
+    ctx: &PlanCtx,
+    published: &mut BTreeMap<ModuleId, Vec<PortMapping>>,
+) {
+    if ctx.target != crate::target::TargetId::compose() {
+        return;
+    }
+    let mut provider_origin: BTreeMap<ModuleId, String> = BTreeMap::new();
+    for module in &graph.nodes {
+        if !module.s3_compatible_in(&knobs[module.id()]) {
+            continue;
+        }
+        let (Some(services), Some(mappings)) = (
+            services_of.get_mut(module.id()),
+            published.get_mut(module.id()),
+        ) else {
+            continue;
+        };
+        for endpoint in services.iter_mut().flat_map(|s| &mut s.endpoints) {
+            let Some(port) = endpoint.host_port else {
+                continue;
+            };
+            if endpoint.intent != RouteIntent::Gatewayed {
+                continue;
+            }
+            for mapping in mappings.iter_mut() {
+                if mapping.host == port && mapping.container == endpoint.internal_port {
+                    mapping.container = port;
+                }
+            }
+            endpoint.internal_port = port;
+            let host = shared_store_host(ctx, &endpoint.id);
+            provider_origin.insert(module.id().clone(), format!("http://{host}:{port}"));
+            endpoint.shared_host = Some(host);
+        }
+    }
+    for resolved in chosen.values_mut() {
+        if let Some(new_origin) = provider_origin.get(&resolved.provider) {
+            rewrite_object_store_origin(&mut resolved.connection, new_origin);
+        }
+    }
 }
 
 /// The one hostname an [S3-compatible](crate::Module::s3_compatible_in) store's gatewayed

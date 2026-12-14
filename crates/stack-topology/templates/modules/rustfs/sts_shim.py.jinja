@@ -1,3 +1,4 @@
+{%- if knobs.emulate_aws == "true" -%}
 """STS front for RustFS: rewrites session policies RustFS can't parse, then re-signs.
 
 Unity Catalog's AssumeRole session policy uses mid-word action wildcards
@@ -171,3 +172,4 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+{%- endif %}

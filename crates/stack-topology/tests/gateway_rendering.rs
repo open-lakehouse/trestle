@@ -366,6 +366,7 @@ fn probe_module() -> std::sync::Arc<dyn olai_stack_topology::Module> {
         mount_prefix: Some(prefix.into()),
         rewrite: Rewrite::Inherit,
         route,
+        shared_host: None,
     };
     let mut provides = Provides::default();
     provides.client_env.insert(

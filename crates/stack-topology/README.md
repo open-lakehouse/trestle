@@ -379,8 +379,11 @@ must be a 0.8 or later build too.
 - **Credential encryption key.** UC seals the stored storage secrets under
   `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` (32 random bytes, base64), read from the environment of
   the process that starts the stack. `trestle up` generates one the first time and keeps it.
-  With plain `docker compose`, export it yourself (README.md says how). When the server
-  registers an S3-compatible store, it refuses to start without the key.
+  With plain `docker compose`, export it yourself (README.md says how). If the stack
+  registers an S3-compatible store and the key isn't set, the server refuses to store the
+  store's keys, and `unitycatalog-storage` exits with that error and a pointer to README.md.
+  Trestle doesn't wrap the server's entrypoint, so the server runs as the image sets it up
+  (its `ENTRYPOINT` and user).
 
 ### One endpoint for an S3-compatible store
 
@@ -390,15 +393,21 @@ tools. So RustFS is reached at a name all of them resolve,
 and `<port>` is the store's dedicated gateway listener, which is the same on the host and in the
 network.
 
-- **In the network,** the gateway holds the name as a network alias.
+- **In the network,** the gateway holds the name as a network alias. Without a gateway, RustFS
+  holds it itself and is published and listens on the same port inside and out (its direct host
+  port, `9000` plus any `port_offset`).
 - **On the host,** every `*.localhost` name resolves to loopback. macOS, systemd-resolved,
   browsers and curl do this with no setup, so host clients need nothing. On a resolver that
   doesn't, add `127.0.0.1 s3.<label>.localhost` to `/etc/hosts`.
 - **Clients** must use the vended endpoint and path style
   (`external_location_settings.s3_compatible`), not the AWS defaults.
 - **Limits.** curl inside a container skips DNS for `*.localhost`, but S3 SDKs (boto3, the AWS
-  CLI, Java, `object_store`, DuckDB) don't. On Kubernetes, or without a gateway, the store keeps
-  its in-network address, which host clients can't reach.
+  CLI, Java, `object_store`, DuckDB) don't. On Kubernetes the store keeps its in-network address,
+  which host clients can't reach.
+- **Bucket region.** S3 clients that look a bucket's region up with HeadBucket (MLflow, before
+  it uploads a model) read it from `x-amz-bucket-region`, which RustFS doesn't send. The
+  gateway adds it on the store's listener. Without a gateway nothing adds it, so MLflow can't
+  upload to a gateway-less S3-compatible store. Enable the gateway, or set `emulate_aws = true`.
 - **PuppyGraph** reads storage only at the AWS hostnames, so with `puppygraph` RustFS emulates
   AWS by default, and `emulate_aws = false` is rejected.
 

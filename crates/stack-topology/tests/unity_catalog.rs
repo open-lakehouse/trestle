@@ -202,7 +202,7 @@ fn storage_is_registered_as_s3_compatible_by_default() {
     let script = &files["modules/unity-catalog-oss/bootstrap_storage.py"];
     assert!(script.contains("\"path_style_access\": True"), "{script}");
     // No AWS identity: the store's keys are sealed under the credential encryption key,
-    // which the server reads from the environment and won't start without.
+    // which the server reads from the environment.
     let props = &files["modules/unity-catalog-oss/secrets/server.properties"];
     assert!(!props.contains("aws."), "{props}");
     let uc = &rendered["services"]["unitycatalog"];
@@ -213,17 +213,16 @@ fn storage_is_registered_as_s3_compatible_by_default() {
             .unwrap()
             .contains_key("UC_SERVER_CREDENTIAL_ENCRYPTION_KEY")
     );
+    // The image's own entrypoint and command run (one that drops to its user, say): the
+    // server refuses to store the keys without the key, and the registration names it.
+    assert!(uc.get("entrypoint").is_none(), "{uc:?}");
+    assert!(uc.get("command").is_none(), "{uc:?}");
     assert!(
-        uc["entrypoint"][2]
-            .as_str()
-            .unwrap()
-            .contains("UC_SERVER_CREDENTIAL_ENCRYPTION_KEY is not set"),
-        "{uc:?}"
+        script.contains("Set it before starting the stack (see README.md)"),
+        "{script}"
     );
-    assert_eq!(
-        uc["command"],
-        serde_yaml::to_value(["./bin/start-uc-server"]).unwrap()
-    );
+    // Registration never sees the key.
+    assert!(init.get("environment").is_none(), "{init:?}");
     let secret = plan
         .declared_secrets()
         .into_iter()

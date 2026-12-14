@@ -38,14 +38,6 @@ services:
       # Points the metadata store at the relational_db provider instead of the built-in H2.
       - source: unitycatalog_hibernate_properties
         target: /home/unitycatalog/etc/conf/hibernate.properties
-    # Storing an S3-compatible store's keys needs the credential encryption key, so without it
-    # storage registration would fail: refuse to start instead.
-    entrypoint:
-      - "sh"
-      - "-c"
-      - 'if [ -z "$$UC_SERVER_CREDENTIAL_ENCRYPTION_KEY" ]; then echo "unitycatalog: UC_SERVER_CREDENTIAL_ENCRYPTION_KEY is not set; set it before starting the stack (see README.md)" >&2; exit 64; fi; exec "$$@"'
-      - "unitycatalog"
-    command: ["./bin/start-uc-server"]
     environment:
       # Seals the storage credentials' secrets UC stores (32 random bytes, base64). Passed
       # through from the process that starts the stack, never written here.

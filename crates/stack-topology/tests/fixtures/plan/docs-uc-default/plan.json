@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
+    "digest": "sha256:d6b644f7fb3a9bb3669185f1b2256cb97e1e38db96d2255de63b3eadda8ed2ef"
   },
   "recipe": {
     "digest": "sha256:1e79796615f60301619b665d6f0113264cbac660872c08a41ac9953d5ab42988"

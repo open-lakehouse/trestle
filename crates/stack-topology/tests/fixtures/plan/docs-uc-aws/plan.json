@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
+    "digest": "sha256:d6b644f7fb3a9bb3669185f1b2256cb97e1e38db96d2255de63b3eadda8ed2ef"
   },
   "recipe": {
     "digest": "sha256:dd9b191ec6f7119443906ed8d57a3fd33ccafe71d6630742a102cef4a6926902"
@@ -343,7 +343,12 @@
             "intent": {
               "kind": "gatewayed"
             },
-            "rewrite": "inherit"
+            "rewrite": "inherit",
+            "route": {
+              "response_headers": {
+                "x-amz-bucket-region": "us-east-1"
+              }
+            }
           }
         ],
         "depends_on": []

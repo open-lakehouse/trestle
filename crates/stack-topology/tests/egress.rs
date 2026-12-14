@@ -729,6 +729,7 @@ fn a_module_declaring_an_injected_credential_gets_a_route() {
                         mount_prefix: None,
                         rewrite: Rewrite::Inherit,
                         route: RouteOptions::default(),
+                        shared_host: None,
                     }
                     .inject_credential(InjectedCredential::Bearer {
                         secret: "MODELS_API_KEY".into(),

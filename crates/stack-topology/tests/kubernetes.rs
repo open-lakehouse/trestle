@@ -212,6 +212,7 @@ fn host_app() -> Arc<DataModule> {
                 mount_prefix: None,
                 rewrite: Rewrite::Inherit,
                 route: Default::default(),
+                shared_host: None,
             }],
             depends_on: vec![],
             base_path: String::new(),
