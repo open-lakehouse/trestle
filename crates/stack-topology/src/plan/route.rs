@@ -16,6 +16,7 @@ use super::gateway::{
 };
 use super::impersonation::{
     mark_s3_compatible_stores, plan_impersonation, rewrite_gatewayed_object_store_endpoints,
+    share_direct_store_endpoints,
 };
 use super::resolve::ResolvedGraph;
 use super::routing::{AssignedRoute, Listener, RoutePlan};
@@ -388,7 +389,6 @@ fn route_direct(settled: &mut Settled, ctx: &PlanCtx) -> Result<Routed, PlanErro
         provisioned,
         ..
     } = settled;
-    // No gateway, so no shared name: an S3-compatible store keeps its in-network address.
     mark_s3_compatible_stores(chosen, graph, knobs);
     let mut gateway = GatewayConfig {
         admin_port: ctx.gateway_admin_port,
@@ -434,6 +434,8 @@ fn route_direct(settled: &mut Settled, ctx: &PlanCtx) -> Result<Routed, PlanErro
             published.insert(module.id().clone(), mappings);
         }
     }
+    // No gateway to hold an S3-compatible store's shared name, so the store holds it itself.
+    share_direct_store_endpoints(chosen, services_of, graph, knobs, ctx, &mut published);
 
     Ok(Routed {
         routes: RoutePlan::new(),

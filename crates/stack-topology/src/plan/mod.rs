@@ -1755,6 +1755,7 @@ mod tests {
             mount_prefix,
             rewrite: Rewrite::Inherit,
             route: Default::default(),
+            shared_host: None,
         }
     }
 
@@ -2794,9 +2795,9 @@ mod tests {
     }
 
     #[test]
-    fn a_direct_environment_keeps_an_s3_compatible_store_at_its_own_address() {
-        // No gateway, so no shared `*.localhost` name and no emulated hostnames: consumers
-        // reach RustFS at its in-network address, as an S3-compatible store.
+    fn a_direct_environment_gives_an_s3_compatible_store_its_shared_name() {
+        // No gateway, so the store holds `s3.<label>.localhost` itself, on its host port inside
+        // and out: the endpoint UC vends works from the server, containers and the host.
         let p = plan_env(
             &direct(&["unity-catalog-oss", "rustfs"]),
             &baseline_catalog(),
@@ -2815,8 +2816,64 @@ mod tests {
         else {
             panic!("{uc_store:?}");
         };
-        assert_eq!(endpoint, "http://rustfs:9000");
+        assert_eq!(endpoint, "http://s3.lakehouse.localhost:9000");
         assert!(tls_trust.is_none() && *s3_compatible);
+        let rustfs = &p.bindings[&ModuleId::from("rustfs")];
+        assert_eq!(rustfs.aliases, ["s3.lakehouse.localhost"]);
+        assert_eq!(
+            rustfs.published_ports,
+            [crate::catalog::module::PortMapping {
+                host: 9000,
+                container: 9000
+            }]
+        );
+        // Every vantage names the store the way its connections do.
+        for from in [Vantage::Host, Vantage::Container, Vantage::InProcess] {
+            assert_eq!(
+                host_url(&p, "rustfs", "rustfs", "s3", from.clone()).trim_end_matches('/'),
+                endpoint,
+                "{from:?}"
+            );
+        }
+        assert_eq!(
+            p.client_env(Vantage::Host).get("AWS_ENDPOINT_URL_S3"),
+            Some(endpoint.as_str())
+        );
+
+        // Shifted ports move both sides of the mapping, and the listen port with them.
+        let shifted = plan_env(
+            &direct(&["unity-catalog-oss", "rustfs"]),
+            &baseline_catalog(),
+            &PlanCtx {
+                port_offset: 100,
+                ..PlanCtx::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            shifted.bindings[&ModuleId::from("rustfs")].published_ports,
+            [crate::catalog::module::PortMapping {
+                host: 9100,
+                container: 9100
+            }]
+        );
+
+        // A Kubernetes cluster has no `*.localhost` names: the store keeps its own address.
+        let k8s = plan_env(
+            &direct(&["rustfs"]),
+            &baseline_catalog(),
+            &PlanCtx {
+                target: TargetId::kubernetes(),
+                ..PlanCtx::default()
+            },
+        )
+        .unwrap();
+        let rustfs = ModuleId::from("rustfs");
+        assert!(k8s.bindings[&rustfs].aliases.is_empty());
+        assert_eq!(k8s.injected[&rustfs].get("STORE_HOST"), None);
+        assert!(
+            !host_url(&k8s, "rustfs", "rustfs", "s3", Vantage::Container).contains("localhost")
+        );
     }
 
     #[test]

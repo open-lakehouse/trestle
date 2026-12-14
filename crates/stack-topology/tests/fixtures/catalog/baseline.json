@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
+    "digest": "sha256:d6b644f7fb3a9bb3669185f1b2256cb97e1e38db96d2255de63b3eadda8ed2ef"
   },
   "modules": [
     {
@@ -313,7 +313,7 @@
             "kind": "bool"
           },
           "required": false,
-          "help": "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an STS shim), for clients that only call AWS, like Unity Catalog with an IAM role credential. Off by default: the store is reached at one `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from RustFS's own STS. On by default with `puppygraph`, which reads storage only at the AWS hostnames.",
+          "help": "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an STS shim), for clients that only call AWS, like Unity Catalog with an IAM role credential. Off by default: the store is reached at one `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from RustFS's own STS. Without a gateway, MLflow can't upload models to the store when this is off (nothing adds the `x-amz-bucket-region` header it needs). On by default with `puppygraph`, which reads storage only at the AWS hostnames.",
           "advanced": true
         },
         {

@@ -42,7 +42,6 @@ global:
       "mlflow/uc-registry/entry_points.txt": trestle-mlflow-uc-registry-entry-points-txt
       "mlflow/uc-registry/trestle_mlflow_uc_registry.py": trestle-mlflow-uc-registry-trestle-mlflow-uc-registry-py
       "postgres/init-databases.sh": trestle-postgres-init-databases-sh
-      "rustfs/sts_shim.py": trestle-rustfs-sts-shim-py
       "unity-catalog-rs/config.yaml": trestle-unity-catalog-rs-config-yaml
     secretFiles:
       "postgres/secrets/postgres_password": TRESTLE_FILE_MODULES_POSTGRES_SECRETS_POSTGRES_PASSWORD

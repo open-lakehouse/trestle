@@ -35,6 +35,8 @@
 //!   so the planner must give it its own listener / external port rather than
 //!   path-multiplex it on the shared one.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The wire scheme an endpoint speaks.
@@ -147,6 +149,10 @@ pub struct RouteOptions {
     /// service [placed](crate::Placement::External) at an outside origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inject_credential: Option<InjectedCredential>,
+    /// Headers the gateway adds to every response on the route, e.g. the
+    /// `x-amz-bucket-region` an S3-compatible store doesn't send but S3 clients read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub response_headers: BTreeMap<String, String>,
 }
 
 /// A credential the egress gateway adds to each request it forwards to an upstream outside the
@@ -265,6 +271,12 @@ pub struct Endpoint {
     /// credentials). Defaults to plain request/response routing.
     #[serde(default, skip_serializing_if = "RouteOptions::is_default")]
     pub route: RouteOptions,
+    /// The one hostname the endpoint is reached at from the host and from the stack's
+    /// containers alike, on the same port from both (e.g. an S3-compatible store's
+    /// `s3.<label>.localhost`, whose endpoint a catalog vends to every client). Planner-set;
+    /// `None` for an endpoint addressed per vantage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_host: Option<String>,
 }
 
 impl Endpoint {
@@ -286,6 +298,7 @@ impl Endpoint {
             mount_prefix: None,
             rewrite: Rewrite::Inherit,
             route: RouteOptions::default(),
+            shared_host: None,
         }
     }
 
@@ -307,6 +320,7 @@ impl Endpoint {
             mount_prefix: Some(mount_prefix.into()),
             rewrite,
             route: RouteOptions::default(),
+            shared_host: None,
         }
     }
 
@@ -323,6 +337,7 @@ impl Endpoint {
             mount_prefix: None,
             rewrite: Rewrite::Inherit,
             route: RouteOptions::default(),
+            shared_host: None,
         }
     }
 
@@ -339,6 +354,7 @@ impl Endpoint {
             mount_prefix: None,
             rewrite: Rewrite::Inherit,
             route: RouteOptions::default(),
+            shared_host: None,
         }
     }
 
@@ -355,6 +371,7 @@ impl Endpoint {
             mount_prefix: None,
             rewrite: Rewrite::Inherit,
             route: RouteOptions::default(),
+            shared_host: None,
         }
     }
 
@@ -368,6 +385,15 @@ impl Endpoint {
     /// caller credentials on its route.
     pub(crate) fn strip_client_credentials(mut self) -> Endpoint {
         self.route.strip_client_credentials = true;
+        self
+    }
+
+    /// This endpoint with `name: value` added to [`RouteOptions::response_headers`]: the
+    /// gateway sets it on every response it forwards from the endpoint.
+    pub(crate) fn response_header(mut self, name: &str, value: &str) -> Endpoint {
+        self.route
+            .response_headers
+            .insert(name.to_string(), value.to_string());
         self
     }
 

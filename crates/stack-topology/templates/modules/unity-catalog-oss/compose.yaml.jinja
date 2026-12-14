@@ -68,18 +68,6 @@ services:
 {%- endif %}
 {%- set obj = connections.object_store[0] if connections.object_store else none %}
 {%- set trust = obj.tls_trust if obj else none %}
-{%- set registers = knobs.storage_bootstrap == "api" and connections.object_store %}
-{%- set compatible = registers and connections.object_store | selectattr("s3_compatible") | list %}
-{%- if compatible %}
-    # Storing an S3-compatible store's keys needs the credential encryption key, so without it
-    # storage registration would fail: refuse to start instead.
-    entrypoint:
-      - "sh"
-      - "-c"
-      - 'if [ -z "$$UC_SERVER_CREDENTIAL_ENCRYPTION_KEY" ]; then echo "unitycatalog: UC_SERVER_CREDENTIAL_ENCRYPTION_KEY is not set; set it before starting the stack (see README.md)" >&2; exit 64; fi; exec "$$@"'
-      - "unitycatalog"
-    command: ["./bin/start-uc-server"]
-{%- endif %}
 {%- if connections.object_store or trust %}
     environment:
       # Seals the storage credentials' secrets UC stores (32 random bytes, base64). Passed

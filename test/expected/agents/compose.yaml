@@ -19,8 +19,6 @@ configs:
     file: ./modules/omnigent/databricks/databricks_token.py
   postgres_init:
     file: ./modules/postgres/init-databases.sh
-  rustfs_sts_shim:
-    file: ./modules/rustfs/sts_shim.py
   unitycatalog_bootstrap_storage:
     file: ./modules/unity-catalog-oss/bootstrap_storage.py
 

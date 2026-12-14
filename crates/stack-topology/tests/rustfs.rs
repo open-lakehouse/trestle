@@ -2,10 +2,24 @@
 
 use std::collections::BTreeMap;
 
-use olai_stack_topology::{Plan, PlanCtx, Selection, Vantage, baseline_catalog};
+use olai_stack_topology::{
+    GatewaySettings, Plan, PlanCtx, Selection, Vantage, baseline_catalog, render_all,
+};
 
 fn plan(knobs: &[(&str, &str)], ctx: &PlanCtx) -> Plan {
-    let mut selection = Selection::modules(["rustfs"]);
+    plan_in(Selection::modules(["rustfs"]), knobs, ctx)
+}
+
+/// [`plan`] without a gateway.
+fn plan_direct(knobs: &[(&str, &str)], ctx: &PlanCtx) -> Plan {
+    let selection = Selection {
+        gateway: GatewaySettings::DIRECT,
+        ..Selection::modules(["rustfs"])
+    };
+    plan_in(selection, knobs, ctx)
+}
+
+fn plan_in(mut selection: Selection, knobs: &[(&str, &str)], ctx: &PlanCtx) -> Plan {
     selection.knob_overrides.insert(
         "rustfs".into(),
         knobs
@@ -152,4 +166,129 @@ fn emulated_s3_hosts_name_the_bucket_region() {
         vhost["response_headers_to_add"][0]["header"]["key"],
         "x-amz-bucket-region"
     );
+}
+
+/// Every rendered file of `plan`, by path.
+fn files(plan: &Plan) -> BTreeMap<String, String> {
+    plan.materialize()
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|f| (f.path, f.contents))
+        .collect()
+}
+
+fn yaml(text: &str) -> serde_yaml::Value {
+    serde_yaml::from_str(text).unwrap()
+}
+
+#[test]
+fn the_sts_shim_renders_only_when_emulating() {
+    for (knobs, emulating) in [(&[][..], false), (&[EMULATE][..], true)] {
+        let files = files(&plan(knobs, &PlanCtx::default()));
+        assert_eq!(
+            files.contains_key("modules/rustfs/sts_shim.py"),
+            emulating,
+            "{knobs:?}"
+        );
+        let head = yaml(&files["compose.yaml"]);
+        let declared = head
+            .get("configs")
+            .and_then(|c| c.get("rustfs_sts_shim"))
+            .is_some();
+        assert_eq!(declared, emulating, "{knobs:?}");
+        let rustfs = yaml(&files["modules/rustfs/compose.yaml"]);
+        assert_eq!(rustfs["services"].get("sts-shim").is_some(), emulating);
+    }
+}
+
+#[test]
+fn a_gatewayless_store_holds_its_shared_name_on_one_port() {
+    let ctx = PlanCtx {
+        env_name: "Demo Env".into(),
+        ..PlanCtx::default()
+    };
+    let plan = plan_direct(&[], &ctx);
+    let rendered = files(&plan);
+    let rustfs = yaml(&rendered["modules/rustfs/compose.yaml"]);
+    let service = &rustfs["services"]["rustfs"];
+    // Published on the same port inside and out, and listening there.
+    assert_eq!(service["ports"], yaml(r#"["9000:9000"]"#));
+    assert_eq!(service["environment"]["RUSTFS_ADDRESS"], ":9000");
+    assert_eq!(
+        service["networks"]["default"]["aliases"],
+        yaml(r#"["s3.demo-env.localhost"]"#)
+    );
+    assert_eq!(server_domains(&plan), "s3.demo-env.localhost:9000");
+    assert!(
+        service["healthcheck"]["test"][1]
+            .as_str()
+            .unwrap()
+            .contains("http://localhost:9000/")
+    );
+    let init = rustfs["services"]["rustfs-init"]["entrypoint"][2]
+        .as_str()
+        .unwrap();
+    assert!(
+        init.contains("--endpoint-url http://rustfs:9000 "),
+        "{init}"
+    );
+    // The client env names the store as the store does, from the host and the network.
+    for from in [Vantage::Host, Vantage::Container] {
+        assert_eq!(
+            plan.client_env(from.clone()).get("AWS_ENDPOINT_URL_S3"),
+            Some("http://s3.demo-env.localhost:9000"),
+            "{from:?}"
+        );
+    }
+    assert!(
+        rendered["client/host.env"]
+            .contains("AWS_ENDPOINT_URL_S3=http://s3.demo-env.localhost:9000"),
+        "{}",
+        rendered["client/host.env"]
+    );
+
+    // A shifted port moves the listener with it.
+    let shifted = plan_direct(
+        &[],
+        &PlanCtx {
+            port_offset: 7,
+            ..ctx
+        },
+    );
+    let rustfs = yaml(&files(&shifted)["modules/rustfs/compose.yaml"]);
+    let service = &rustfs["services"]["rustfs"];
+    assert_eq!(service["ports"], yaml(r#"["9007:9007"]"#));
+    assert_eq!(service["environment"]["RUSTFS_ADDRESS"], ":9007");
+    assert_eq!(service["expose"], yaml(r#"["9007"]"#));
+}
+
+#[test]
+fn a_gatewayless_emulated_store_keeps_its_own_address() {
+    let plan = plan_direct(&[EMULATE], &PlanCtx::default());
+    let rustfs = yaml(&files(&plan)["modules/rustfs/compose.yaml"]);
+    let service = &rustfs["services"]["rustfs"];
+    assert!(service.get("networks").is_none(), "{service:?}");
+    assert_eq!(service["environment"]["RUSTFS_ADDRESS"], ":9000");
+}
+
+#[test]
+fn the_store_listener_names_the_bucket_region_without_emulation() {
+    // S3 clients (MLflow's artifact store) read the bucket's region off a HeadBucket 403.
+    for knobs in [&[][..], &[EMULATE][..]] {
+        let plan = plan(knobs, &PlanCtx::default());
+        let envoy = yaml(&render_all(&plan).unwrap().envoy);
+        let listener = envoy["static_resources"]["listeners"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|l| l["name"] == "dedicated_9100")
+            .unwrap_or_else(|| panic!("{envoy:?}"));
+        let route = &listener["filter_chains"][0]["filters"][0]["typed_config"]["route_config"]["virtual_hosts"]
+            [0]["routes"][0];
+        let headers = route["response_headers_to_add"].as_sequence().unwrap();
+        assert_eq!(headers.len(), 1, "{knobs:?}: {route:?}");
+        assert_eq!(headers[0]["header"]["key"], "x-amz-bucket-region");
+        assert_eq!(headers[0]["header"]["value"], "us-east-1");
+    }
 }

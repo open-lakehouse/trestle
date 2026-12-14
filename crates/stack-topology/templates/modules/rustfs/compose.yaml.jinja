@@ -2,6 +2,8 @@
 {%- set emulate = knobs.emulate_aws == "true" %}
 {#- The one endpoint an S3-compatible store is reached at, `s3.<label>.localhost:<port>`. #}
 {%- set shared = env.STORE_HOST ~ ":" ~ env.HOST_PORT_S3 if env.STORE_HOST and env.HOST_PORT_S3 else none %}
+{#- Without a gateway the store holds that name itself (`aliases`), on the same port inside and out. #}
+{%- set port = env.HOST_PORT_S3 if aliases else 9000 %}
 services:
   rustfs:
     image: {{ knobs.image }}
@@ -11,7 +13,7 @@ services:
         format: raw
     environment:
       RUSTFS_VOLUMES: /data
-      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_ADDRESS: ":{{ port }}"
       # Lets RustFS parse virtual-hosted requests (<bucket>.<domain>); any other host is
       # path-style. Emulating AWS: the AWS hostnames the gateway answers, and
       # <bucket>.localhost:<port> from host-side clients on the store's dedicated listener. As
@@ -23,7 +25,16 @@ services:
       RUSTFS_SERVER_DOMAINS: {{ ((["s3.us-east-1.amazonaws.com", "s3.amazonaws.com"] if emulate else []) + (["localhost:" ~ env.HOST_PORT_S3] if env.HOST_PORT_S3 else [])) | join(",") }}
 {%- endif %}
     expose:
-      - "9000"
+      - "{{ port }}"
+{%- if aliases %}
+    networks:
+      default:
+        # The store's one endpoint, which the host resolves too (`*.localhost` is loopback).
+        aliases:
+{%- for h in aliases %}
+          - {{ h }}
+{%- endfor %}
+{%- endif %}
 {%- if published_ports %}
     ports:
 {%- for p in published_ports %}
@@ -35,7 +46,7 @@ services:
       # which can't write a root-owned host directory on Linux.
       - rustfs-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:9000/ || exit 1"]
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:{{ port }}/ || exit 1"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -56,7 +67,7 @@ services:
       - path: ./modules/rustfs/.env/rustfs.env
         format: raw
     environment:
-      STS_UPSTREAM: http://rustfs:9000
+      STS_UPSTREAM: http://rustfs:{{ port }}
       AWS_REGION: us-east-1
     configs:
       - source: rustfs_sts_shim
@@ -86,7 +97,7 @@ services:
       - "-c"
       - |
 {%- for name in objects %}
-        aws --endpoint-url http://rustfs:9000 s3 mb s3://{{ name }} 2>&1 || aws --endpoint-url http://rustfs:9000 s3 ls s3://{{ name }};
+        aws --endpoint-url http://rustfs:{{ port }} s3 mb s3://{{ name }} 2>&1 || aws --endpoint-url http://rustfs:{{ port }} s3 ls s3://{{ name }};
 {%- endfor %}
         echo "Buckets ready.";
 {%- endif %}

@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
+    "digest": "sha256:d6b644f7fb3a9bb3669185f1b2256cb97e1e38db96d2255de63b3eadda8ed2ef"
   },
   "recipe": {
     "digest": "sha256:2318cbe705c532844bb726432adfe28efd1db46252f14612785eec09b4308ec3"
@@ -234,7 +234,13 @@
             "intent": {
               "kind": "gatewayed"
             },
-            "rewrite": "inherit"
+            "rewrite": "inherit",
+            "route": {
+              "response_headers": {
+                "x-amz-bucket-region": "us-east-1"
+              }
+            },
+            "shared_host": "s3.uc-direct.localhost"
           }
         ],
         "depends_on": []
@@ -288,12 +294,12 @@
   },
   "client": {
     "host": {
-      "AWS_ENDPOINT_URL_S3": "http://localhost:9000",
+      "AWS_ENDPOINT_URL_S3": "http://s3.uc-direct.localhost:9000",
       "AWS_REGION": "us-east-1",
       "UNITY_CATALOG_URL": "http://localhost:8080/api/2.1/unity-catalog"
     },
     "container": {
-      "AWS_ENDPOINT_URL_S3": "http://rustfs:9000",
+      "AWS_ENDPOINT_URL_S3": "http://s3.uc-direct.localhost:9000",
       "AWS_REGION": "us-east-1",
       "UNITY_CATALOG_URL": "http://unitycatalog:8080/api/2.1/unity-catalog"
     }
@@ -358,10 +364,6 @@
     {
       "path": "modules/rustfs/.env/rustfs.env",
       "sensitive": true
-    },
-    {
-      "path": "modules/rustfs/sts_shim.py",
-      "sensitive": false
     },
     {
       "path": "modules/unity-catalog-oss/compose.yaml",

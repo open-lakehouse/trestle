@@ -147,9 +147,11 @@ struct RouteCtx<'a> {
     streaming: bool,
     /// Drop caller credentials before forwarding (the upstream holds its own).
     strip_client_credentials: bool,
-    /// The headers the cluster's emulated hostnames add, so a backend reached on its own port
-    /// answers like the public service it stands in for there too.
-    response_headers: Option<&'a BTreeMap<String, String>>,
+    /// The headers the route adds to every response: its endpoint's own
+    /// ([`RouteOptions::response_headers`](crate::RouteOptions::response_headers)), plus those
+    /// the cluster's emulated hostnames add, so a backend reached on its own port answers like
+    /// the public service it stands in for there too.
+    response_headers: BTreeMap<&'a str, &'a str>,
     /// Send the upstream's own host as `Host` (an external upstream over TLS, which routes on
     /// it), not the client's `localhost`.
     host_rewrite: bool,
@@ -233,7 +235,12 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
                     strip: r.rewrite.as_deref() == Some(""),
                     streaming: r.options.streaming,
                     strip_client_credentials: r.options.strip_client_credentials,
-                    response_headers: impersonated_headers(&r.cluster),
+                    response_headers: impersonated_headers(&r.cluster)
+                        .into_iter()
+                        .flatten()
+                        .chain(&r.options.response_headers)
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect(),
                     host_rewrite: tls_clusters.contains(&r.cluster.as_str()),
                 })
                 .collect(),

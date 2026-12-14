@@ -34,6 +34,9 @@
 //! `envoy:10000` from a container and at `localhost:<host_port>` from the host / in-process
 //! (or the dedicated listener's port for a [`Listener::Dedicated`] route).
 //!
+//! An endpoint with a [`shared_host`](crate::Endpoint::shared_host) keeps the port either rule
+//! gives it, but is named by that host from every vantage.
+//!
 //! Resolution is pure. The runtime facts it needs — the gateway's service name and ports —
 //! are the ones the [`Plan`](crate::Plan) captured at plan time.
 
@@ -136,13 +139,14 @@ impl<'a> ServiceRef<'a> {
         }
         // Not even through the gateway: it is on the stack's network too.
         reject_remote(&from, self.spec)?;
-        match self.routes.get(&self.spec.name, endpoint_id) {
-            Some(route) => {
-                let (scheme, target) = gateway_target(&from, route, endpoint, self.facts);
-                finish(scheme, target)
-            }
-            None => finish(endpoint.scheme, direct_target(&from, self.spec, endpoint)?),
-        }
+        let (scheme, (host, port, path)) = match self.routes.get(&self.spec.name, endpoint_id) {
+            Some(route) => gateway_target(&from, route, endpoint, self.facts),
+            None => (endpoint.scheme, direct_target(&from, self.spec, endpoint)?),
+        };
+        // A shared host names the endpoint from every vantage, and the planner gave it the
+        // same port on both sides of the boundary, so only the host changes.
+        let host = endpoint.shared_host.clone().unwrap_or(host);
+        finish(scheme, (host, port, path))
     }
 
     /// Resolve the **direct** URL a caller at `from` should use to reach `endpoint_id`,
@@ -602,6 +606,7 @@ mod tests {
                 mount_prefix: None,
                 rewrite: crate::model::endpoint::Rewrite::Inherit,
                 route: Default::default(),
+                shared_host: None,
             }],
             depends_on: vec![],
             base_path: String::new(),

@@ -116,9 +116,11 @@ pub const GATEWAY_INTERNAL_HOST_VAR: &str = "GATEWAY_INTERNAL_HOST";
 pub const GATEWAY_AUTH_VAR: &str = "GATEWAY_AUTH";
 
 /// The render-only variable carrying the hostname an
-/// [S3-compatible](crate::Module::s3_compatible_in) store is reached at through the gateway
-/// (`<endpoint>.<label>.localhost`), set only for such a store's own module when the gateway addresses it
-/// that way. The store pairs it with its `HOST_PORT_<ENDPOINT>` to recognise its one endpoint.
+/// [S3-compatible](crate::Module::s3_compatible_in) store is reached at
+/// (`<endpoint>.<label>.localhost`, its endpoint's [`shared_host`](crate::Endpoint::shared_host)),
+/// set only for such a store's own module, on the compose target. The gateway holds the name
+/// when there is one, and the store itself otherwise. The store pairs it with its
+/// `HOST_PORT_<ENDPOINT>` to recognise its one endpoint.
 pub const STORE_HOST_VAR: &str = "STORE_HOST";
 
 /// The render-only variable listing every client-environment key the stack defines (the
@@ -1214,8 +1216,10 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
             uri: "s3://{name}".into(),
             bucket: "{name}".into(),
             // The in-network direct address. Because the `s3` endpoint is `Gatewayed`, the
-            // planner rewrites this to the gateway origin (`http://<gateway>:<port>`) after
-            // it allocates the store's dedicated listener, so consumers reach it via Envoy.
+            // planner rewrites this to the store's dedicated gateway listener once it allocates
+            // it, so consumers reach it via Envoy. On compose, an S3-compatible store is then
+            // named `s3.<label>.localhost`, with or without a gateway (see
+            // `Endpoint::shared_host`).
             endpoint: "http://rustfs:9000".into(),
             credential: ObjectStoreCredential::S3 {
                 access_key_id: access_key.into(),
@@ -1286,8 +1290,12 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
             role: Role::object_store(),
             placement: container("rustfs"),
             // No raw host port: the store is reached through the gateway on its own dedicated
-            // listener (Gatewayed), not a direct compose `ports:` publish.
-            endpoints: vec![Endpoint::gatewayed("s3", 9000)],
+            // listener (Gatewayed), not a direct compose `ports:` publish. S3 clients (MLflow's
+            // artifact store, before an upload) look a bucket's region up with HeadBucket and
+            // read it from this header, which real S3 sends even on a 403 and RustFS never does.
+            endpoints: vec![
+                Endpoint::gatewayed("s3", 9000).response_header("x-amz-bucket-region", "us-east-1"),
+            ],
             depends_on: vec![],
             base_path: String::new(),
         }],
@@ -1326,8 +1334,10 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
                      STS shim), for clients that only call AWS, like Unity Catalog with an IAM \
                      role credential. Off by default: the store is reached at one \
                      `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from \
-                     RustFS's own STS. On by default with `puppygraph`, which reads storage \
-                     only at the AWS hostnames."
+                     RustFS's own STS. Without a gateway, MLflow can't upload models to the \
+                     store when this is off (nothing adds the `x-amz-bucket-region` header it \
+                     needs). On by default with `puppygraph`, which reads storage only at the \
+                     AWS hostnames."
                         .into(),
                 ),
                 aliases: vec![],
@@ -1357,7 +1367,7 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
                     config_file(
                         "sts_shim.py",
                         "rustfs_sts_shim",
-                        include_str!("../../templates/modules/rustfs/sts_shim.py"),
+                        include_str!("../../templates/modules/rustfs/sts_shim.py.jinja"),
                     ),
                 ],
             ),

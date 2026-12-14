@@ -35,6 +35,9 @@ def call(method: str, path: str, body: dict | None = None) -> int:
         if method == "GET" and err.code == 404:
             return 404
         detail = err.read().decode(errors="replace")
+        # Storing an S3-compatible store's keys needs the server's credential encryption key.
+        if "UC_SERVER_CREDENTIAL_ENCRYPTION_KEY" in detail:
+            detail += " Set it before starting the stack (see README.md)."
         sys.exit(f"{method} {path}: HTTP {err.code} {detail}")
 
 

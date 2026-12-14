@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
+    "digest": "sha256:d6b644f7fb3a9bb3669185f1b2256cb97e1e38db96d2255de63b3eadda8ed2ef"
   },
   "recipe": {
     "digest": "sha256:4c6eac7dd507ec78fc5f529540292c54f5fc2711ec2a9f426b46fb6dffc6eac2"
@@ -841,7 +841,13 @@
             "intent": {
               "kind": "gatewayed"
             },
-            "rewrite": "inherit"
+            "rewrite": "inherit",
+            "route": {
+              "response_headers": {
+                "x-amz-bucket-region": "us-east-1"
+              }
+            },
+            "shared_host": "s3.platform.localhost"
           }
         ],
         "depends_on": []
@@ -1001,7 +1007,7 @@
   },
   "client": {
     "host": {
-      "AWS_ENDPOINT_URL_S3": "http://localhost:9100",
+      "AWS_ENDPOINT_URL_S3": "http://s3.platform.localhost:9100",
       "AWS_REGION": "us-east-1",
       "MLFLOW_AI_GATEWAY_URL": "https://platform.localhost:9080/ai-gateway",
       "MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD": "false",
@@ -1014,7 +1020,7 @@
       "UNITY_CATALOG_URL": "https://platform.localhost:9080/api/2.1/unity-catalog"
     },
     "container": {
-      "AWS_ENDPOINT_URL_S3": "http://envoy:9100",
+      "AWS_ENDPOINT_URL_S3": "http://s3.platform.localhost:9100",
       "AWS_REGION": "us-east-1",
       "MLFLOW_AI_GATEWAY_URL": "http://platform.internal:10000/ai-gateway",
       "MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD": "false",
@@ -1274,10 +1280,6 @@
     {
       "path": "modules/rustfs/.env/rustfs.env",
       "sensitive": true
-    },
-    {
-      "path": "modules/rustfs/sts_shim.py",
-      "sensitive": false
     },
     {
       "path": "modules/mlflow/compose.yaml",

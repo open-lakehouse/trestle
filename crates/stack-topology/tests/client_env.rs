@@ -56,11 +56,11 @@ fn host_addresses_follow_the_gateway_port_and_routes() {
         get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
         "http://localhost:9090/v1/traces"
     );
-    // The object store is reached through its dedicated gateway listener.
-    assert!(
-        get("AWS_ENDPOINT_URL_S3").starts_with("http://localhost:"),
-        "{}",
-        get("AWS_ENDPOINT_URL_S3")
+    // The object store is reached through its dedicated gateway listener, at the one name
+    // the store and Unity Catalog use.
+    assert_eq!(
+        get("AWS_ENDPOINT_URL_S3"),
+        "http://s3.lakehouse.localhost:9100"
     );
 }
 
@@ -86,7 +86,7 @@ fn auth_moves_gateway_addresses_to_the_secure_origin() {
         "https://demo.localhost:9080/ai-gateway"
     );
     // Object stores keep their own, ungated listeners.
-    assert!(get("AWS_ENDPOINT_URL_S3").starts_with("http://localhost:"));
+    assert!(get("AWS_ENDPOINT_URL_S3").starts_with("http://s3.demo.localhost:"));
 
     let container = p.client_env(Vantage::Container);
     let get = |k: &str| container.get(k).unwrap_or_else(|| panic!("missing {k}"));
@@ -95,7 +95,7 @@ fn auth_moves_gateway_addresses_to_the_secure_origin() {
         get("MLFLOW_AI_GATEWAY_URL"),
         "http://demo.internal:10000/ai-gateway"
     );
-    assert!(get("AWS_ENDPOINT_URL_S3").starts_with("http://envoy:"));
+    assert!(get("AWS_ENDPOINT_URL_S3").starts_with("http://s3.demo.localhost:"));
 }
 
 #[test]
@@ -114,7 +114,11 @@ fn container_addresses_stay_in_network() {
         get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
         "http://envoy:10000/v1/traces"
     );
-    assert!(get("AWS_ENDPOINT_URL_S3").starts_with("http://envoy:"));
+    // The same name in-network as on the host: the gateway holds it as an alias.
+    assert_eq!(
+        get("AWS_ENDPOINT_URL_S3"),
+        "http://s3.lakehouse.localhost:9100"
+    );
 }
 
 #[test]

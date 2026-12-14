@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
+    "digest": "sha256:d6b644f7fb3a9bb3669185f1b2256cb97e1e38db96d2255de63b3eadda8ed2ef"
   },
   "recipe": {
     "digest": "sha256:4257c8437f28083c54dbf3a72ef82a1b587108fd6726afd3fff4df4d327c23dc"
@@ -335,7 +335,13 @@
             "intent": {
               "kind": "gatewayed"
             },
-            "rewrite": "inherit"
+            "rewrite": "inherit",
+            "route": {
+              "response_headers": {
+                "x-amz-bucket-region": "us-east-1"
+              }
+            },
+            "shared_host": "s3.lakehouse.localhost"
           }
         ],
         "depends_on": []
@@ -422,12 +428,12 @@
   },
   "client": {
     "host": {
-      "AWS_ENDPOINT_URL_S3": "http://localhost:9100",
+      "AWS_ENDPOINT_URL_S3": "http://s3.lakehouse.localhost:9100",
       "AWS_REGION": "us-east-1",
       "UNITY_CATALOG_URL": "http://localhost:9080/api/2.1/unity-catalog"
     },
     "container": {
-      "AWS_ENDPOINT_URL_S3": "http://envoy:9100",
+      "AWS_ENDPOINT_URL_S3": "http://s3.lakehouse.localhost:9100",
       "AWS_REGION": "us-east-1",
       "UNITY_CATALOG_URL": "http://envoy:10000/api/2.1/unity-catalog"
     }
@@ -500,10 +506,6 @@
     {
       "path": "modules/rustfs/.env/rustfs.env",
       "sensitive": true
-    },
-    {
-      "path": "modules/rustfs/sts_shim.py",
-      "sensitive": false
     },
     {
       "path": "modules/unity-catalog-oss/compose.yaml",
