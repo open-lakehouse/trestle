@@ -222,7 +222,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
       model: "rustfs",
       display_name: "RustFS",
       summary:
-        "Self-hosted S3-compatible object store with STS; answers the AWS S3/STS hostnames in-network.",
+        "Self-hosted S3-compatible object store with STS; can also answer the AWS S3/STS hostnames in-network.",
       category: "storage",
       provider_of: "object_store",
       requires: [],
@@ -270,6 +270,16 @@ export const FIXTURE_CATALOG: CatalogDto = {
           required: false,
           help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           aliases: ["STS_SHIM_IMAGE"],
+          advanced: true,
+        },
+        {
+          key: "emulate_aws",
+          title: "Emulate AWS",
+          kind: {
+            kind: "bool",
+          },
+          required: false,
+          help: "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an STS shim), for clients that only call AWS, like Unity Catalog with an IAM role credential. Off by default: the store is reached at one `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from RustFS's own STS. On by default with `puppygraph`, which reads storage only at the AWS hostnames.",
           advanced: true,
         },
         {
@@ -1577,7 +1587,7 @@ export const FIXTURE_PLAN: PlanResult = {
         kind: "component",
         display_name: "RustFS",
         summary:
-          "Self-hosted S3-compatible object store with STS; answers the AWS S3/STS hostnames in-network.",
+          "Self-hosted S3-compatible object store with STS; can also answer the AWS S3/STS hostnames in-network.",
         category: "storage",
         role: "object_store",
         placement: "container:rustfs",
@@ -2142,11 +2152,6 @@ export const FIXTURE_PLAN: PlanResult = {
         port: 9000,
       },
       {
-        name: "sts-shim",
-        host: "sts-shim",
-        port: 8080,
-      },
-      {
         name: "unitycatalog",
         host: "unitycatalog",
         port: 8080,
@@ -2157,36 +2162,7 @@ export const FIXTURE_PLAN: PlanResult = {
       cluster: "authelia",
       portal_prefix: "/authelia",
     },
-    tls: {
-      port: 443,
-      hosts: [
-        "mlflow.s3.amazonaws.com",
-        "mlflow.s3.us-east-1.amazonaws.com",
-        "s3.amazonaws.com",
-        "s3.us-east-1.amazonaws.com",
-        "sts.amazonaws.com",
-        "sts.us-east-1.amazonaws.com",
-        "unity.s3.amazonaws.com",
-        "unity.s3.us-east-1.amazonaws.com",
-      ],
-      virtual_hosts: [
-        {
-          cluster: "sts-shim",
-          hosts: ["sts.amazonaws.com", "sts.us-east-1.amazonaws.com"],
-        },
-        {
-          cluster: "rustfs",
-          hosts: [
-            "s3.amazonaws.com",
-            "s3.us-east-1.amazonaws.com",
-            "unity.s3.amazonaws.com",
-            "mlflow.s3.amazonaws.com",
-            "unity.s3.us-east-1.amazonaws.com",
-            "mlflow.s3.us-east-1.amazonaws.com",
-          ],
-        },
-      ],
-    },
+    tls: null,
     policy: {
       cluster: "opa",
     },
@@ -2208,6 +2184,15 @@ export const FIXTURE_PLAN: PlanResult = {
     {
       order: 2,
       phase: "configure",
+      module: "unity-catalog-oss",
+      id: "credential-key",
+      title: "Set Unity Catalog's credential encryption key",
+      instructions:
+        "Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's\nkeys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the\nprocess that starts the stack. Compose passes it through to the server, and it is never written\ninto this directory. When the server registers an S3-compatible store, the stack doesn't start\nwithout it. The key is 32 random bytes, base64. Generate one once and keep it: secrets sealed\nunder one can't be read with another.\n\n```sh\nexport UC_SERVER_CREDENTIAL_ENCRYPTION_KEY=\"$(openssl rand -base64 32)\"\n```\n\n`trestle up` generates one the first time and keeps it in this machine's keychain. To set your\nown (`<target>` is the workspace or environment, as for any `trestle var set`):\n`openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.",
+    },
+    {
+      order: 3,
+      phase: "configure",
       module: "mlflow",
       id: "kek",
       title: "Set the AI Gateway's key passphrase",
@@ -2215,7 +2200,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from\n`MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose\npasses it through to the server; it is never written into this directory, and without it the\nstack doesn't start. Generate one once and keep it: keys sealed under it can't be read with\nanother.\n\n```sh\nexport MLFLOW_CRYPTO_KEK_PASSPHRASE=\"$(openssl rand -base64 32)\"\n```\n\nWith trestle's state store, keep it in the keychain instead (`<target>` is the workspace or\nenvironment, as for any `trestle var set`):\n`openssl rand -base64 32 | trestle var set <target> --secret MLFLOW_CRYPTO_KEK_PASSPHRASE`.\n\nAn environment made before the passphrase was required sealed its keys under\n`lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow\nUI and let the next start store them again.",
     },
     {
-      order: 3,
+      order: 4,
       phase: "configure",
       id: "local-credentials",
       title: "Set the services' own credentials",
@@ -2223,7 +2208,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.\n\n| Credential | Name in `secrets.env` |\n| --- | --- |\n| Postgres superuser password | `LOCAL_POSTGRES_PASSWORD` |\n| RustFS root access key | `LOCAL_RUSTFS_ACCESS_KEY` |\n| RustFS root secret key | `LOCAL_RUSTFS_SECRET_KEY` |\n| Authelia session secret | `LOCAL_AUTHELIA_SESSION_SECRET` |\n| Authelia storage encryption key | `LOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY` |\n| Authelia identity-verification JWT secret | `LOCAL_AUTHELIA_JWT_SECRET` |\n\nTo replace them with random ones, add them to `secrets.env` and render again. Rendering writes each value into every file that uses it (`.env`, `modules/*/.env/`, `modules/*/secrets/`, all git-ignored):\n\n```bash\ncat >> secrets.env <<EOF\nLOCAL_POSTGRES_PASSWORD=$(openssl rand -hex 32)\nLOCAL_RUSTFS_ACCESS_KEY=$(openssl rand -hex 10)\nLOCAL_RUSTFS_SECRET_KEY=$(openssl rand -hex 20)\nLOCAL_AUTHELIA_SESSION_SECRET=$(openssl rand -hex 32)\nLOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY=$(openssl rand -hex 32)\nLOCAL_AUTHELIA_JWT_SECRET=$(openssl rand -hex 32)\nEOF\ntrestle env render .\n```\n\nDo this before the first start. Services keep the credentials they first started with in their persisted data (under the data root, `.data/` by default), so a later change also needs that data removed, or the credential changed inside the service.",
     },
     {
-      order: 4,
+      order: 5,
       phase: "start",
       id: "up",
       title: "Start the stack",
@@ -2231,7 +2216,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Start every service and wait until each one is healthy:\n\n```bash\ndocker compose up -d --wait\n```\n\nThe gateway then serves the stack at <https://lakehouse.localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.",
     },
     {
-      order: 5,
+      order: 6,
       phase: "verify",
       module: "mlflow",
       id: "traces",
@@ -2240,7 +2225,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is\nrecorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named\n`gateway/<endpoint>` (e.g. `gateway/claude-opus-5-5`), not to `Default`: open it under\n**Experiments**, then **Traces**. The `mlflow-gateway-init` job creates every endpoint with\ntracing on, and turns it back on at each start if it was switched off.\n\nThe server logs `Failed to send trace to MLflow backend: When an mlflow-artifacts URI was\nsupplied, …` for each call. That warning is harmless: MLflow has already stored the trace's\nspans in its database and only fails to write an extra copy to artifact storage.",
     },
     {
-      order: 6,
+      order: 7,
       phase: "verify",
       id: "trust",
       title: "Trust the gateway's local certificate authority",

@@ -185,6 +185,7 @@ fn the_docs_aws_environment_keeps_the_docs_contract() {
         ]
     );
     assert!(!files.contains_key("modules/unity-catalog-oss/storage.txt"));
+    assert!(!files.contains_key("modules/unity-catalog-oss/secrets/storage.txt"));
 
     let plan = manifest("docs-uc-aws").plan(&baseline_catalog()).unwrap();
     let host = &plan.client_env_host;

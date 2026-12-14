@@ -30,6 +30,12 @@ fn selections() -> Vec<Selection> {
         "mlflow",
     ]);
     let bare_store = Selection::modules(["envoy", "rustfs"]);
+    // RustFS emulating AWS, with its STS shim.
+    let mut emulated_store = Selection::modules(["envoy", "rustfs"]);
+    emulated_store.knob_overrides.insert(
+        "rustfs".into(),
+        [("emulate_aws".to_string(), "true".to_string())].into(),
+    );
     // The other Unity Catalog implementation (one per environment).
     let uc_rs = Selection::modules(["envoy", "postgres", "unity-catalog-rs", "mlflow", "uc-mcp"]);
     let mut mounts = Selection::modules(["unity-catalog-oss"]);
@@ -70,7 +76,16 @@ fn selections() -> Vec<Selection> {
             "olai-pdp".into(),
         )),
     );
-    vec![everything, azure, bare_store, uc_rs, mounts, egress, pdp]
+    vec![
+        everything,
+        azure,
+        bare_store,
+        emulated_store,
+        uc_rs,
+        mounts,
+        egress,
+        pdp,
+    ]
 }
 
 fn rendered_services(fragment: &str) -> BTreeSet<String> {

@@ -68,10 +68,27 @@ services:
 {%- endif %}
 {%- set obj = connections.object_store[0] if connections.object_store else none %}
 {%- set trust = obj.tls_trust if obj else none %}
-{%- if trust %}
+{%- set registers = knobs.storage_bootstrap == "api" and connections.object_store %}
+{%- set compatible = registers and connections.object_store | selectattr("s3_compatible") | list %}
+{%- if compatible %}
+    # Storing an S3-compatible store's keys needs the credential encryption key, so without it
+    # storage registration would fail: refuse to start instead.
+    entrypoint:
+      - "sh"
+      - "-c"
+      - 'if [ -z "$$UC_SERVER_CREDENTIAL_ENCRYPTION_KEY" ]; then echo "unitycatalog: UC_SERVER_CREDENTIAL_ENCRYPTION_KEY is not set; set it before starting the stack (see README.md)" >&2; exit 64; fi; exec "$$@"'
+      - "unitycatalog"
+    command: ["./bin/start-uc-server"]
+{%- endif %}
+{%- if connections.object_store or trust %}
     environment:
+      # Seals the storage credentials' secrets UC stores (32 random bytes, base64). Passed
+      # through from the process that starts the stack, never written here.
+      UC_SERVER_CREDENTIAL_ENCRYPTION_KEY:
+{%- if trust %}
       # Trust the gateway's local CA, which answers the AWS STS/S3 hostnames UC calls.
       JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore={{ trust.jvm_truststore }} -Djavax.net.ssl.trustStorePassword={{ trust.jvm_truststore_password }}
+{%- endif %}
 {%- endif %}
 {%- if trust or knobs.extra_mounts %}
     volumes:
@@ -121,7 +138,8 @@ services:
 {%- if knobs.storage_bootstrap == "api" and connections.object_store %}
 
   # Registers the object store in UC's database (a storage credential and an external location
-  # per bucket, plus `default_catalog`), so server.properties carries only the master identity.
+  # per bucket, plus `default_catalog`), so server.properties carries at most the master
+  # identity.
   # It stays up and turns healthy once done, so `up --wait` waits for registration too.
   unitycatalog-storage:
     image: {{ knobs.storage_image }}
@@ -131,8 +149,10 @@ services:
     configs:
       - source: unitycatalog_bootstrap_storage
         target: /bootstrap_storage.py
+    secrets:
+      # What to register: it holds an S3-compatible store's keys.
       - source: unitycatalog_storage
-        target: /storage.txt
+        target: storage.txt
     depends_on:
       unitycatalog:
         condition: service_healthy

@@ -59,16 +59,17 @@ services:
     volumes:
       - {{ tls.trust.volume }}:{{ tls.trust.mount_path }}:ro
 {%- endif %}
-{%- if tls or mesh %}
+{%- if aliases or mesh %}
     networks:
-{%- if tls %}
+{%- if aliases %}
       default:
         # In-network clients resolve these hostnames to the gateway: emulated public hosts,
-        # whose TLS it terminates with a local CA, and under forward-auth the dotted alias
-        # in-network callers address the shared listener by. Compose DNS has no wildcards:
-        # each host is listed.
+        # whose TLS it terminates with a local CA; under forward-auth, the dotted alias
+        # in-network callers address the shared listener by; and an S3-compatible store's
+        # `<endpoint>.<label>.localhost`, its one endpoint, which the host resolves too.
+        # Compose DNS has no wildcards: each host is listed.
         aliases:
-{%- for h in tls.hosts %}
+{%- for h in aliases %}
           - {{ h }}
 {%- endfor %}
 {%- else %}

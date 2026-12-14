@@ -1496,7 +1496,7 @@ fn plan_env(selection: &Selection, catalog: &Catalog, ctx: &PlanCtx) -> Result<P
             .graph
             .nodes
             .iter()
-            .any(|m| !m.provides().impersonated_hosts.is_empty());
+            .any(|m| !m.impersonated_hosts_in(&settled.knobs[m.id()]).is_empty());
     // A module reading secrets over SDS, or sealing under keys, needs the secret server, which
     // the egress module runs.
     let reads_sds = settled.graph.nodes.iter().any(|m| {
@@ -2760,12 +2760,12 @@ mod tests {
     #[test]
     fn a_direct_environment_keeps_the_gateway_only_for_emulated_hostnames() {
         // RustFS answers the AWS hostnames UC vends credentials against, in-network.
-        let p = plan_env(
-            &direct(&["unity-catalog-oss", "rustfs"]),
-            &baseline_catalog(),
-            &PlanCtx::default(),
-        )
-        .unwrap();
+        let mut selection = direct(&["unity-catalog-oss", "rustfs"]);
+        selection.knob_overrides.insert(
+            "rustfs".into(),
+            [("emulate_aws".to_string(), "true".to_string())].into(),
+        );
+        let p = plan_env(&selection, &baseline_catalog(), &PlanCtx::default()).unwrap();
         assert!(graph_ids(&p).contains(&"envoy".to_string()));
         assert!(!p.has_gateway() && p.gateway.listeners.is_empty());
         assert!(p.gateway.tls.is_some());
@@ -2791,6 +2791,32 @@ mod tests {
         };
         assert_eq!(endpoint, "http://rustfs:9000");
         assert!(tls_trust.is_some());
+    }
+
+    #[test]
+    fn a_direct_environment_keeps_an_s3_compatible_store_at_its_own_address() {
+        // No gateway, so no shared `*.localhost` name and no emulated hostnames: consumers
+        // reach RustFS at its in-network address, as an S3-compatible store.
+        let p = plan_env(
+            &direct(&["unity-catalog-oss", "rustfs"]),
+            &baseline_catalog(),
+            &PlanCtx::default(),
+        )
+        .unwrap();
+        assert!(p.gateway.tls.is_none() && p.gateway.aliases.is_empty());
+        let uc_store =
+            &p.bindings[&ModuleId::from("unity-catalog-oss")].connections["object_store"][0];
+        let Connection::ObjectStore {
+            endpoint,
+            tls_trust,
+            s3_compatible,
+            ..
+        } = uc_store
+        else {
+            panic!("{uc_store:?}");
+        };
+        assert_eq!(endpoint, "http://rustfs:9000");
+        assert!(tls_trust.is_none() && *s3_compatible);
     }
 
     #[test]

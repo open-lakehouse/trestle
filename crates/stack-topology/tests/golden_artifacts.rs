@@ -455,8 +455,14 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
             .find(|file| file.path.ends_with(suffix))
             .map(|file| file.contents.clone())
     };
-    let uc_render = |ctx: PlanCtx| -> (String, String, Option<String>) {
-        let sel = Selection::modules(["unity-catalog-oss"]);
+    let uc_render = |ctx: PlanCtx, emulate_aws: bool| -> (String, String, Option<String>) {
+        let mut sel = Selection::modules(["unity-catalog-oss"]);
+        if emulate_aws {
+            sel.knob_overrides.insert(
+                "rustfs".into(),
+                [("emulate_aws".to_string(), "true".to_string())].into(),
+            );
+        }
         let p = baseline_catalog().plan(&sel, &ctx).expect("plan succeeds");
         let (_, out) = olai_stack_topology::render_all(&p)
             .unwrap()
@@ -472,10 +478,10 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
         (out.fragment.clone(), props, storage)
     };
 
-    // Default → RustFS (S3): the master identity with the store's role (no endpoint override,
+    // RustFS emulating AWS (S3): the master identity with the store's role (no endpoint override,
     // which UC lacks), the bucket registered through the API, a `rustfs-init` dependency, and
     // the gateway's CA trusted.
-    let (s3, s3_props, s3_storage) = uc_render(PlanCtx::default());
+    let (s3, s3_props, s3_storage) = uc_render(PlanCtx::default(), true);
     let s3_yaml: Value = serde_yaml::from_str(&s3).expect("valid YAML");
     let uc = &s3_yaml["services"]["unitycatalog"];
     assert!(
@@ -525,7 +531,7 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
     let s3_storage = s3_storage.expect("storage.txt under S3");
     assert!(
         s3_storage.lines().any(|l| l
-            == "location unity s3://unity unity_storage arn:aws:iam::000000000000:role/local-storage"),
+            == "location unity s3://unity unity_storage aws_iam_role arn:aws:iam::000000000000:role/local-storage"),
         "the bucket is registered: {s3_storage}"
     );
     assert_eq!(
@@ -541,6 +547,31 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
         "no endpoint override: {s3_props}"
     );
 
+    // Default → RustFS as itself: its keys and role, at its one endpoint, and no CA to trust.
+    let (compatible, compatible_props, compatible_storage) = uc_render(PlanCtx::default(), false);
+    let compatible_yaml: Value = serde_yaml::from_str(&compatible).expect("valid YAML");
+    let uc = &compatible_yaml["services"]["unitycatalog"];
+    assert!(!uc["depends_on"]["rustfs-init"].is_null(), "{compatible}");
+    assert!(uc["depends_on"]["gateway-certs"].is_null(), "{compatible}");
+    assert!(
+        uc["environment"]["JAVA_TOOL_OPTIONS"].is_null(),
+        "{compatible}"
+    );
+    assert!(uc["volumes"].is_null(), "{compatible}");
+    assert!(
+        !compatible.contains("rustfs-root"),
+        "keys stay out of the fragment: {compatible}"
+    );
+    assert!(!compatible_props.contains("aws."), "{compatible_props}");
+    let compatible_storage = compatible_storage.expect("storage.txt for RustFS");
+    assert!(
+        compatible_storage.lines().any(|l| l
+            == "location unity s3://unity unity_storage s3_compatible \
+                http://s3.lakehouse.localhost:9100 arn:aws:iam::000000000000:role/local-storage \
+                rustfs-root rustfs-root-secret"),
+        "the bucket is registered at its endpoint: {compatible_storage}"
+    );
+
     // Azurite-preferred → no S3 entries (UC's adls.* config needs a service principal), an
     // `azurite-init` dependency, and no CA trust (nothing is emulated over TLS).
     let mut preference = BTreeMap::new();
@@ -548,10 +579,13 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
         "object_store".to_string(),
         vec![ModuleId::from("azurite"), ModuleId::from("rustfs")],
     );
-    let (azure, azure_props, azure_storage) = uc_render(PlanCtx {
-        provider_preference: preference,
-        ..Default::default()
-    });
+    let (azure, azure_props, azure_storage) = uc_render(
+        PlanCtx {
+            provider_preference: preference,
+            ..Default::default()
+        },
+        false,
+    );
     let azure_yaml: Value = serde_yaml::from_str(&azure).expect("valid YAML");
     let uc = &azure_yaml["services"]["unitycatalog"];
     assert!(
@@ -563,7 +597,7 @@ fn unity_catalog_template_branches_on_the_object_store_credential() {
         "no S3 init or CA under Azure: {azure}"
     );
     assert!(
-        uc["environment"].is_null(),
+        uc["environment"]["JAVA_TOOL_OPTIONS"].is_null(),
         "no JVM truststore under Azure: {azure}"
     );
     assert!(azure_props.contains("server.authorization=disable"));
@@ -1828,29 +1862,72 @@ mod auth {
             "{}",
             envoy_frag.fragment
         );
-        // The same certificate and aliases also cover rustfs's emulated S3 hostnames.
-        let aliases: Vec<&str> = envoy["networks"]["default"]["aliases"]
-            .as_sequence()
-            .unwrap()
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-        assert!(aliases.contains(&"lakehouse.internal"), "{aliases:?}");
-        assert!(aliases.contains(&"s3.amazonaws.com"), "{aliases:?}");
-        assert!(!aliases.contains(&"lakehouse.localhost"), "{aliases:?}");
-        let cert_hosts: Vec<&str> =
+        // In-network, the dotted alias names the shared listener, and RustFS (as itself) has
+        // its one plain-HTTP endpoint name; the sign-in host never resolves to the gateway.
+        let aliases_of = |envoy: &Value| -> Vec<String> {
+            envoy["networks"]["default"]["aliases"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .filter_map(|a| a.as_str().map(String::from))
+                .collect()
+        };
+        let cert_hosts_of = |envoy_doc: &Value| -> Vec<String> {
             envoy_doc["services"]["gateway-certs"]["environment"]["CERT_HOSTS"]
                 .as_str()
                 .unwrap()
                 .split(' ')
-                .collect();
+                .map(String::from)
+                .collect()
+        };
+        assert_eq!(
+            aliases_of(envoy),
+            ["lakehouse.internal", "s3.lakehouse.localhost"]
+        );
+        // The certificate covers the host-side sign-in name only.
+        assert_eq!(cert_hosts_of(&envoy_doc), ["lakehouse.localhost"]);
+
+        // With RustFS emulating AWS, the same certificate and aliases also cover its S3
+        // hostnames.
+        let mut emulated = auth_on_selection();
+        emulated.knob_overrides.insert(
+            "rustfs".into(),
+            [("emulate_aws".to_string(), "true".to_string())].into(),
+        );
+        let p = baseline_catalog()
+            .plan(&emulated, &PlanCtx::default())
+            .unwrap();
+        let (_, gw) = olai_stack_topology::render_all(&p)
+            .unwrap()
+            .modules
+            .into_iter()
+            .find(|(id, _)| id == &ModuleId::from("envoy"))
+            .unwrap();
+        let doc: Value = serde_yaml::from_str(&gw.fragment).unwrap();
+        let aliases = aliases_of(&doc["services"]["envoy"]);
         assert!(
-            cert_hosts.contains(&"lakehouse.localhost"),
+            aliases.iter().any(|a| a == "lakehouse.internal"),
+            "{aliases:?}"
+        );
+        assert!(
+            aliases.iter().any(|a| a == "s3.amazonaws.com"),
+            "{aliases:?}"
+        );
+        assert!(
+            !aliases.iter().any(|a| a == "lakehouse.localhost"),
+            "{aliases:?}"
+        );
+        let cert_hosts = cert_hosts_of(&doc);
+        assert!(
+            cert_hosts.iter().any(|h| h == "lakehouse.localhost"),
             "{cert_hosts:?}"
         );
-        assert!(cert_hosts.contains(&"s3.amazonaws.com"), "{cert_hosts:?}");
         assert!(
-            !cert_hosts.contains(&"lakehouse.internal"),
+            cert_hosts.iter().any(|h| h == "s3.amazonaws.com"),
+            "{cert_hosts:?}"
+        );
+        assert!(
+            !cert_hosts.iter().any(|h| h == "lakehouse.internal"),
             "{cert_hosts:?}"
         );
         assert!(
@@ -1936,8 +2013,13 @@ mod auth {
 fn rustfs_answers_the_aws_hostnames_through_the_gateway_tls_listener() {
     use olai_stack_topology::ModuleId;
 
+    let mut selection = default_selection();
+    selection.knob_overrides.insert(
+        "rustfs".into(),
+        [("emulate_aws".to_string(), "true".to_string())].into(),
+    );
     let p = baseline_catalog()
-        .plan(&default_selection(), &PlanCtx::default())
+        .plan(&selection, &PlanCtx::default())
         .unwrap();
     let tls = p
         .gateway

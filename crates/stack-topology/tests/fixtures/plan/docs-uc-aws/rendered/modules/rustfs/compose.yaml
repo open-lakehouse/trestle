@@ -1,4 +1,4 @@
-# RustFS (S3 + STS) + one-shot bucket init + STS policy shim
+# RustFS (S3 + STS) + one-shot bucket init (+ STS policy shim when emulating AWS)
 services:
   rustfs:
     image: rustfs/rustfs:1.0.6
@@ -9,9 +9,11 @@ services:
     environment:
       RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: ":9000"
-      # Lets RustFS parse virtual-hosted requests (<bucket>.s3.<region>.amazonaws.com) that
-      # reach it through the gateway's emulated AWS hostnames, and <bucket>.localhost:<port>
-      # from host-side clients on the store's dedicated listener.
+      # Lets RustFS parse virtual-hosted requests (<bucket>.<domain>); any other host is
+      # path-style. Emulating AWS: the AWS hostnames the gateway answers, and
+      # <bucket>.localhost:<port> from host-side clients on the store's dedicated listener. As
+      # itself: its one endpoint, `s3.<label>.localhost:<port>` (RustFS refuses overlapping
+      # domains, so not `localhost:<port>` too).
       RUSTFS_SERVER_DOMAINS: s3.us-east-1.amazonaws.com,s3.amazonaws.com,localhost:9000
     expose:
       - "9000"

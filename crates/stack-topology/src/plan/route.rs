@@ -14,7 +14,9 @@ use super::gateway::{
     allocate_dedicated_ports, api_rewrite, claim, ensure_cluster, join_path, require_prefix,
     wire_app_upstream, wire_auth, wire_policy, wire_tracing,
 };
-use super::impersonation::{plan_impersonation, rewrite_gatewayed_object_store_endpoints};
+use super::impersonation::{
+    mark_s3_compatible_stores, plan_impersonation, rewrite_gatewayed_object_store_endpoints,
+};
 use super::resolve::ResolvedGraph;
 use super::routing::{AssignedRoute, Listener, RoutePlan};
 use super::settle::Settled;
@@ -79,6 +81,7 @@ pub(super) fn route(
     let Settled {
         graph,
         chosen,
+        knobs,
         services: services_of,
         provisioned,
         stack_facts,
@@ -95,14 +98,23 @@ pub(super) fn route(
     // Envoy on its dedicated listener rather than the provider's in-network address. The
     // provider's own self-connection (used to render its fragment) is rewritten in the same
     // pass via `chosen`.
-    rewrite_gatewayed_object_store_endpoints(chosen, services_of, graph, ctx, &dedicated_ports);
+    let aliases = rewrite_gatewayed_object_store_endpoints(
+        chosen,
+        services_of,
+        graph,
+        knobs,
+        ctx,
+        &dedicated_ports,
+    );
+    mark_s3_compatible_stores(chosen, graph, knobs);
 
     let mut routes = RoutePlan::new();
     let mut gateway = GatewayConfig {
         admin_port: ctx.gateway_admin_port,
+        aliases,
         ..GatewayConfig::default()
     };
-    emulate_public_hosts(graph, provisioned, chosen, &mut gateway)?;
+    emulate_public_hosts(graph, knobs, provisioned, chosen, &mut gateway)?;
     // Forward-auth needs a secure, dotted origin (see `SecureOrigin`).
     if stack_facts.gateway_auth {
         gateway.secure = Some(SecureOrigin::for_label(ctx.host_label()));
@@ -329,16 +341,17 @@ pub(super) fn route(
 /// connection those providers vend with the trust a consumer needs for the local CA.
 fn emulate_public_hosts(
     graph: &ResolvedGraph,
+    knobs: &BTreeMap<ModuleId, crate::catalog::module::ResolvedKnobs>,
     provisioned: &BTreeMap<ModuleId, Vec<String>>,
     chosen: &mut ChosenProviders,
     gateway: &mut GatewayConfig,
 ) -> Result<(), PlanError> {
-    gateway.tls = plan_impersonation(graph, provisioned, gateway)?;
+    gateway.tls = plan_impersonation(graph, knobs, provisioned, gateway)?;
     if let Some(tls) = &gateway.tls {
         let emulating: BTreeSet<&ModuleId> = graph
             .nodes
             .iter()
-            .filter(|m| !m.provides().impersonated_hosts.is_empty())
+            .filter(|m| !m.impersonated_hosts_in(&knobs[m.id()]).is_empty())
             .map(|m| m.id())
             .collect();
         for resolved in chosen.values_mut() {
@@ -370,15 +383,18 @@ fn route_direct(settled: &mut Settled, ctx: &PlanCtx) -> Result<Routed, PlanErro
     let Settled {
         graph,
         chosen,
+        knobs,
         services: services_of,
         provisioned,
         ..
     } = settled;
+    // No gateway, so no shared name: an S3-compatible store keeps its in-network address.
+    mark_s3_compatible_stores(chosen, graph, knobs);
     let mut gateway = GatewayConfig {
         admin_port: ctx.gateway_admin_port,
         ..GatewayConfig::default()
     };
-    emulate_public_hosts(graph, provisioned, chosen, &mut gateway)?;
+    emulate_public_hosts(graph, knobs, provisioned, chosen, &mut gateway)?;
 
     // Host ports already declared on endpoints the gateway never fronts stay theirs.
     let mut taken: BTreeSet<u16> = services_of

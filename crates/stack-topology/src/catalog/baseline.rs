@@ -115,6 +115,12 @@ pub const GATEWAY_INTERNAL_HOST_VAR: &str = "GATEWAY_INTERNAL_HOST";
 /// the module's [`services_in`](crate::Module::services_in) sees, so both agree.
 pub const GATEWAY_AUTH_VAR: &str = "GATEWAY_AUTH";
 
+/// The render-only variable carrying the hostname an
+/// [S3-compatible](crate::Module::s3_compatible_in) store is reached at through the gateway
+/// (`<endpoint>.<label>.localhost`), set only for such a store's own module when the gateway addresses it
+/// that way. The store pairs it with its `HOST_PORT_<ENDPOINT>` to recognise its one endpoint.
+pub const STORE_HOST_VAR: &str = "STORE_HOST";
+
 /// The render-only variable listing every client-environment key the stack defines (the
 /// selected modules' [`Provides::client_env`](crate::Provides::client_env) keys, sorted and
 /// comma-joined), so a module that launches client processes (an agent runner) can forward
@@ -1175,12 +1181,17 @@ fn postgres(credentials: &LocalCredentials) -> Arc<dyn Module> {
 /// gateway's dedicated listener, like any gatewayed store. Its fragment iterates the buckets
 /// it provisions (`objects`) to build the one-shot init.
 ///
-/// RustFS also answers the real AWS S3/STS hostnames inside the compose network, through the
-/// gateway's TLS listener ([`Provides::impersonated_hosts`]). That is for clients with no
-/// endpoint override, like the Unity Catalog server: it always calls
-/// `https://sts.<region>.amazonaws.com` to vend credentials, so the store must look like AWS
-/// to it. An STS shim sits in front of RustFS because RustFS rejects the session policies such
-/// clients send (see `templates/modules/rustfs/compose.yaml.jinja`).
+/// By default the store is reached as itself ([`Module::s3_compatible_in`]): one endpoint,
+/// `http://s3.<label>.localhost:<port>`, that containers and the host both resolve, path-style,
+/// with RustFS's own STS behind it. Unity Catalog 0.8 vends path-scoped credentials from it
+/// directly.
+///
+/// With `emulate_aws = true`, RustFS instead answers the real AWS S3/STS hostnames inside the
+/// compose network, through the gateway's TLS listener ([`Provides::impersonated_hosts`]).
+/// That is for clients that only call AWS, like Unity Catalog with an `aws_iam_role`
+/// credential: it calls `https://sts.<region>.amazonaws.com` to vend credentials, so the
+/// store must look like AWS to it. An STS shim sits in front of RustFS because RustFS rejects
+/// the session policies such clients send (see `templates/modules/rustfs/compose.yaml.jinja`).
 fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
     // The root credentials, used by the bucket init, the STS shim, and every consumer of the
     // store.
@@ -1214,6 +1225,7 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
                 role_arn: Some("arn:aws:iam::000000000000:role/local-storage".into()),
             },
             tls_trust: None,
+            s3_compatible: false,
         }),
     );
     // A consumer that demands `object_store` should wait for the one-shot bucket init to
@@ -1260,7 +1272,7 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
         model: Some("rustfs".into()),
         display_name: Some("RustFS".into()),
         summary: Some(
-            "Self-hosted S3-compatible object store with STS; answers the AWS S3/STS \
+            "Self-hosted S3-compatible object store with STS; can also answer the AWS S3/STS \
              hostnames in-network."
                 .into(),
         ),
@@ -1303,6 +1315,25 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
                 Some("STS_SHIM_IMAGE"),
             ),
             Knob {
+                key: "emulate_aws".into(),
+                title: Some("Emulate AWS".into()),
+                kind: KnobKind::Bool,
+                // Follows the stack (see `Rustfs::complete_knobs_in`).
+                default: None,
+                required: false,
+                help: Some(
+                    "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an \
+                     STS shim), for clients that only call AWS, like Unity Catalog with an IAM \
+                     role credential. Off by default: the store is reached at one \
+                     `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from \
+                     RustFS's own STS. On by default with `puppygraph`, which reads storage \
+                     only at the AWS hostnames."
+                        .into(),
+                ),
+                aliases: vec![],
+                advanced: true,
+            },
+            Knob {
                 key: "generic_endpoint_env".into(),
                 title: Some("Generic endpoint variables".into()),
                 kind: KnobKind::Bool,
@@ -1336,8 +1367,22 @@ fn rustfs(credentials: &LocalCredentials) -> Arc<dyn Module> {
 }
 
 /// RustFS, whose `generic_endpoint_env` knob adds the generic AWS endpoint variables to the
-/// client environment.
+/// client environment, and whose `emulate_aws` knob chooses between the AWS hostnames (with
+/// the STS shim) and its own endpoint.
 struct Rustfs(DataModule);
+
+impl Rustfs {
+    fn emulates_aws(knobs: &ResolvedKnobs) -> bool {
+        knobs.get("emulate_aws") == Some("true")
+    }
+
+    /// Whether a module in the stack reads storage only at the AWS hostnames: PuppyGraph reads
+    /// Delta files with the credentials Unity Catalog vends, and takes no vended S3-compatible
+    /// endpoint.
+    fn needs_aws(stack: &StackFacts) -> bool {
+        stack.has("puppygraph")
+    }
+}
 
 impl Module for Rustfs {
     fn id(&self) -> &ModuleId {
@@ -1378,6 +1423,44 @@ impl Module for Rustfs {
     }
     fn services(&self, knobs: &ResolvedKnobs) -> Vec<ServiceSpec> {
         self.0.services(knobs)
+    }
+    fn helpers_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [HelperService]> {
+        let helpers = &self.0.provides().helpers;
+        if Self::emulates_aws(knobs) {
+            return Cow::Borrowed(helpers);
+        }
+        Cow::Owned(
+            helpers
+                .iter()
+                .filter(|h| h.name != "sts-shim")
+                .cloned()
+                .collect(),
+        )
+    }
+    fn impersonated_hosts_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [ImpersonatedHost]> {
+        if Self::emulates_aws(knobs) {
+            Cow::Borrowed(&self.0.provides().impersonated_hosts)
+        } else {
+            Cow::Borrowed(&[])
+        }
+    }
+    fn s3_compatible_in(&self, knobs: &ResolvedKnobs) -> bool {
+        !Self::emulates_aws(knobs)
+    }
+    fn complete_knobs_in(&self, knobs: &mut ResolvedKnobs, stack: &StackFacts) {
+        if knobs.get("emulate_aws").is_none() {
+            let emulate = Self::needs_aws(stack);
+            knobs.set("emulate_aws", if emulate { "true" } else { "false" });
+        }
+    }
+    fn check_stack(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Result<(), KnobRejection> {
+        if !Self::emulates_aws(knobs) && Self::needs_aws(stack) {
+            return Err(KnobRejection::new(
+                "emulate_aws",
+                "must be `true` with `puppygraph`, which reads storage at the AWS S3 hostnames",
+            ));
+        }
+        Ok(())
     }
     fn client_env_in(
         &self,
@@ -1442,6 +1525,7 @@ fn azurite() -> Arc<dyn Module> {
                 connection_string: CONN.into(),
             },
             tls_trust: None,
+            s3_compatible: false,
         }),
     );
     // A consumer that demands `object_store` waits for the one-shot container init to finish.
@@ -1989,6 +2073,9 @@ const UNITY_CATALOG_MOUNTS: &str = "unitycatalog-mounts";
 /// starts (`bin/start-uc-server --upgrade-schema`; UC 0.8 never changes it at startup).
 const UNITY_CATALOG_SCHEMA: &str = "unitycatalog-schema";
 const UNITY_CATALOG_PORT: u16 = 8080;
+/// The key Unity Catalog (0.8 and later) seals the storage credentials' secrets under: 32
+/// random bytes, base64. Without it, registering an S3-compatible store's keys fails.
+pub const UNITY_CATALOG_CREDENTIAL_KEY: &str = "UC_SERVER_CREDENTIAL_ENCRYPTION_KEY";
 
 /// `unity-catalog-oss` — the open-source (Java) Unity Catalog server, one implementation of
 /// [`UNITY_CATALOG_API`] (`unity-catalog-rs` is the other).
@@ -2004,6 +2091,25 @@ fn unity_catalog() -> Arc<dyn Module> {
         // Not a function: the Unity Catalog Neon Function is mangrove's server
         // (`unity-catalog-rs`).
         api: Some(UNITY_CATALOG_API.into()),
+        // Without an object store (`embedded_metadata`) there is nothing to seal;
+        // `UnityCatalog::secrets_in` drops it.
+        secrets: vec![
+            DeclaredSecret::required(
+                UNITY_CATALOG_CREDENTIAL_KEY,
+                "Seals the storage credentials' secrets Unity Catalog stores, in its database. \
+                 32 random bytes, base64, generated once and kept: secrets sealed under one \
+                 can't be read with another.",
+            )
+            .minted(),
+        ],
+        deploy: vec![DeployStepSpec::new(
+            "credential-key",
+            DeployPhase::Configure,
+            "Set Unity Catalog's credential encryption key",
+            include_str!(
+                "../../templates/modules/unity-catalog-oss/credential-key.deploy.md.jinja"
+            ),
+        )],
         ..Provides::default()
     };
     provides.client_env.insert(
@@ -2216,12 +2322,16 @@ fn unity_catalog() -> Arc<dyn Module> {
                         ),
                     )
                 },
-                // What `unitycatalog-storage` registers (no secrets: names, URLs, role ARNs).
-                config_file(
-                    "storage.txt",
-                    "unitycatalog_storage",
-                    include_str!("../../templates/modules/unity-catalog-oss/storage.txt.jinja"),
-                ),
+                // What `unitycatalog-storage` registers (a secret: an S3-compatible store's
+                // credential carries its keys). A config file before UC 0.8.
+                RenderFile {
+                    moved_from: Some("modules/unity-catalog-oss/storage.txt".into()),
+                    ..secret_file(
+                        "secrets/storage.txt",
+                        "unitycatalog_storage",
+                        include_str!("../../templates/modules/unity-catalog-oss/storage.txt.jinja"),
+                    )
+                },
                 config_file(
                     "bootstrap_storage.py",
                     "unitycatalog_bootstrap_storage",
@@ -2397,6 +2507,13 @@ impl Module for UnityCatalog {
     }
     fn provides(&self) -> &Provides {
         self.0.provides()
+    }
+    fn secrets_in(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Cow<'_, [DeclaredSecret]> {
+        if Self::embedded(knobs) {
+            Cow::Borrowed(&[])
+        } else {
+            self.0.secrets_in(knobs, stack)
+        }
     }
     fn helpers_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [HelperService]> {
         // Each helper under the condition its fragment renders it with.

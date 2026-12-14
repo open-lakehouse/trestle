@@ -1,4 +1,5 @@
 {%- set image = knobs.image | split(":") | list %}
+{%- set emulate = knobs.emulate_aws == "true" %}
 # RustFS, on its own chart: one standalone pod, its root credentials from the launch Secret.
 rustfs:
   fullnameOverride: rustfs
@@ -18,8 +19,10 @@ rustfs:
       valueFrom: { secretKeyRef: { name: trestle-launch-env, key: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_SECRET_KEY } }
   config:
     rustfs:
+{%- if emulate %}
       # Virtual-hosted requests for the AWS hostnames the gateway emulates.
       domains: "s3.us-east-1.amazonaws.com,s3.amazonaws.com"
+{%- endif %}
       # Logs go to stdout, not to a volume of their own.
       obs_log_directory: ""
   ingress: { enabled: false }
@@ -31,8 +34,8 @@ rustfs:
     app.kubernetes.io/part-of: trestle
     trestle.dev/module: rustfs
 
-# What RustFS's chart doesn't run: the STS shim, the bucket init, and the Service by the
-# compose name (`rustfs`) the plan addresses it at.
+# What RustFS's chart doesn't run: the STS shim (when emulating AWS), the bucket init, and the
+# Service by the compose name (`rustfs`) the plan addresses it at.
 rustfs-workload:
   module: rustfs
   serviceAliases:
@@ -40,6 +43,7 @@ rustfs-workload:
       selector: { app.kubernetes.io/name: rustfs }
       ports:
         - { name: s3, port: 9000 }
+{%- if emulate %}
   services:
     # Unity Catalog's AssumeRole session policy uses action wildcards RustFS can't parse; this
     # shim expands them, drops the KMS statements, and re-signs.
@@ -59,6 +63,7 @@ rustfs-workload:
         failureThreshold: 30
       files:
         - { path: rustfs/sts_shim.py, mountPath: /sts_shim.py }
+{%- endif %}
 {%- if objects %}
   jobs:
     rustfs-init:

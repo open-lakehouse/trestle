@@ -235,6 +235,11 @@ pub struct GatewayConfig {
     /// Where the gateway exports a trace of each request, present only when its
     /// observability integration is on.
     pub tracing: Option<TracingConfig>,
+    /// Extra in-network names the gateway answers by, sorted: `<endpoint>.<label>.localhost`
+    /// when an
+    /// [S3-compatible](crate::Module::s3_compatible_in) store is reached through it, so the
+    /// store's one endpoint resolves in the network as it does on the host.
+    pub aliases: Vec<String>,
 }
 
 /// The gateway's trace export (see [`GatewayConfig::tracing`]).

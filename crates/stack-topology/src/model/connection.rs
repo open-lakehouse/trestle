@@ -61,6 +61,15 @@ pub enum Connection {
         /// rarely-set trust doesn't inflate every [`Connection`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tls_trust: Option<Box<TlsTrust>>,
+        /// Whether the store is reached as itself at its
+        /// [`endpoint`](Connection::ObjectStore::endpoint), path-style, with its own STS there,
+        /// rather than at AWS hostnames. A consumer that vends credentials (Unity Catalog)
+        /// registers it as an S3-compatible store. The endpoint is one name the host and the
+        /// network both resolve (see
+        /// [`Module::s3_compatible_in`](crate::Module::s3_compatible_in)). The planner fills
+        /// this in; a provider's template leaves it `false`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        s3_compatible: bool,
     },
     /// A relational database, as one URL (with the credential embedded, as libpq-style clients
     /// take it) and as typed parts for clients that take them separately (a JDBC URL plus a
@@ -96,6 +105,7 @@ impl std::fmt::Debug for Connection {
                 endpoint,
                 credential,
                 tls_trust,
+                s3_compatible,
             } => f
                 .debug_struct("ObjectStore")
                 .field("uri", uri)
@@ -103,6 +113,7 @@ impl std::fmt::Debug for Connection {
                 .field("endpoint", endpoint)
                 .field("credential", credential)
                 .field("tls_trust", tls_trust)
+                .field("s3_compatible", s3_compatible)
                 .finish(),
             Connection::RelationalDb {
                 host,
@@ -224,12 +235,14 @@ impl ConnectionTemplate {
                 endpoint,
                 credential,
                 tls_trust,
+                s3_compatible,
             } => Connection::ObjectStore {
                 uri: sub(uri),
                 bucket: sub(bucket),
                 endpoint: sub(endpoint),
                 credential: credential.resolve(name),
                 tls_trust: tls_trust.clone(),
+                s3_compatible: *s3_compatible,
             },
             Connection::RelationalDb {
                 url,
@@ -485,6 +498,7 @@ mod tests {
                 role_arn: Some("arn:aws:iam::000000000000:role/{name}".into()),
             },
             tls_trust: None,
+            s3_compatible: false,
         });
         let c = t.resolve("artifacts");
         assert_eq!(c.field(ConnectionField::Uri), Some("s3://artifacts"));
@@ -518,6 +532,7 @@ mod tests {
                 connection_string: "Conn=string".into(),
             },
             tls_trust: None,
+            s3_compatible: false,
         };
         assert_eq!(
             c.field(ConnectionField::ConnectionString),
@@ -540,6 +555,7 @@ mod tests {
                 role_arn: None,
             },
             tls_trust: None,
+            s3_compatible: false,
         };
         assert_eq!(
             s3.standard_env(),
@@ -558,6 +574,7 @@ mod tests {
                 connection_string: "Conn=x".into(),
             },
             tls_trust: None,
+            s3_compatible: false,
         };
         assert_eq!(
             azure.standard_env(),
@@ -619,6 +636,7 @@ mod tests {
             endpoint: "http://s:1".into(),
             credential: s3,
             tls_trust: None,
+            s3_compatible: false,
         };
         assert!(!format!("{conn:?}").contains("topsecret"));
     }

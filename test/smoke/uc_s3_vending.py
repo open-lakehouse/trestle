@@ -5,16 +5,20 @@
 """Check that Unity Catalog vends working, path-scoped S3 credentials from RustFS.
 
 Runs against a rendered stack with unity-catalog + rustfs (e.g. the `lakehouse`
-scenario): UC reaches the emulated AWS STS/S3 hostnames through the gateway's TLS
-listener, and this host-side client reaches RustFS on the gateway's dedicated
-object-store listener.
+scenario). By default RustFS is an S3-compatible store: UC vends sessions from its
+own STS along with the store's one endpoint (`s3.<env>.localhost:<port>`), which
+this host-side client uses as vended. With `emulate_aws = true`, UC reaches the
+emulated AWS STS/S3 hostnames through the gateway's TLS listener, and this client
+reaches RustFS at `AWS_ENDPOINT_URL` on the gateway's dedicated listener.
 
     just env-render lakehouse && just env-up lakehouse
     just env-smoke-s3
 """
 
 import asyncio
+import json
 import os
+import urllib.request
 
 import obstore
 from obstore.exceptions import PermissionDeniedError
@@ -40,32 +44,51 @@ BUCKET = "s3://unity"
 LOCATION = f"{BUCKET}/smoke/policies"
 
 
+def base_url() -> str:
+    return os.environ.get("UC_BASE_URL", "http://localhost:9080/api/2.1/unity-catalog")
+
+
 async def vend(
     api: ApiClient, volume_id: str, op: VolumeOperation
 ) -> tuple[S3Store, S3Store]:
     """Stores for the vended URL and, with the same credentials, the bucket root."""
-    creds = await TemporaryCredentialsApi(api).generate_temporary_volume_credentials(
-        GenerateTemporaryVolumeCredential(volume_id=volume_id, operation=op)
+    # Raw, not through the client: it predates UC 0.8's `external_location_settings`.
+    del api
+    request = urllib.request.Request(
+        base_url() + "/temporary-volume-credentials",
+        method="POST",
+        data=json.dumps({"volume_id": volume_id, "operation": op.value}).encode(),
+        headers={"Content-Type": "application/json"},
     )
-    aws = creds.aws_temp_credentials
-    assert aws is not None and aws.session_token, creds
+    with urllib.request.urlopen(request) as response:
+        creds = json.load(response)
+    aws = creds.get("aws_temp_credentials")
+    assert aws and aws.get("session_token"), creds
     keys = {
-        "access_key_id": aws.access_key_id,
-        "secret_access_key": aws.secret_access_key,
-        "session_token": aws.session_token,
+        "access_key_id": aws["access_key_id"],
+        "secret_access_key": aws["secret_access_key"],
+        "session_token": aws["session_token"],
         "region": "us-east-1",
     }
-    store, root = from_url(creds.url, **keys), from_url(BUCKET, **keys)
+    # An S3-compatible store: use the endpoint UC vends, path-style, as any client must.
+    # Otherwise the store answers the AWS hostnames, and the endpoint comes from
+    # `AWS_ENDPOINT_URL` / `AWS_ALLOW_HTTP`.
+    compatible = (creds.get("external_location_settings") or {}).get("s3_compatible")
+    extra: dict = {}
+    if compatible:
+        keys |= {
+            "endpoint": compatible["endpoint"],
+            "virtual_hosted_style_request": not compatible.get("path_style_access", False),
+        }
+        extra["client_options"] = {"allow_http": compatible["endpoint"].startswith("http://")}
+    store = from_url(creds["url"], **keys, **extra)
+    root = from_url(BUCKET, **keys, **extra)
     assert isinstance(store, S3Store) and isinstance(root, S3Store)
     return store, root
 
 
 async def main() -> None:
-    config = Configuration(
-        host=os.environ.get(
-            "UC_BASE_URL", "http://localhost:9080/api/2.1/unity-catalog"
-        )
-    )
+    config = Configuration(host=base_url())
     async with ApiClient(config) as api:
         try:
             await CatalogsApi(api).delete_catalog(name="smoke", force=True)

@@ -22,39 +22,16 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
-    depends_on:
-      gateway-certs:
-        condition: service_completed_successfully
     ports:
       - "9080:10000"
       - "9100:9100"
       - "9901:9901"
-    volumes:
-      - gateway-certs:/certs:ro
     networks:
       default:
         # In-network clients resolve these hostnames to the gateway: emulated public hosts,
-        # whose TLS it terminates with a local CA, and under forward-auth the dotted alias
-        # in-network callers address the shared listener by. Compose DNS has no wildcards:
-        # each host is listed.
+        # whose TLS it terminates with a local CA; under forward-auth, the dotted alias
+        # in-network callers address the shared listener by; and an S3-compatible store's
+        # `<endpoint>.<label>.localhost`, its one endpoint, which the host resolves too.
+        # Compose DNS has no wildcards: each host is listed.
         aliases:
-          - s3.amazonaws.com
-          - s3.us-east-1.amazonaws.com
-          - sts.amazonaws.com
-          - sts.us-east-1.amazonaws.com
-
-  # One-shot: mints the local CA and the gateway's certificate for its TLS hostnames.
-  gateway-certs:
-    image: eclipse-temurin:25-jdk-noble
-    entrypoint: ["bash", "/certs.sh"]
-    environment:
-      CERT_DIR: /certs
-      CERT_HOSTS: "s3.amazonaws.com s3.us-east-1.amazonaws.com sts.amazonaws.com sts.us-east-1.amazonaws.com"
-    configs:
-      - source: gateway_certs_script
-        target: /certs.sh
-    volumes:
-      - gateway-certs:/certs
-
-volumes:
-  gateway-certs:
+          - s3.minimal.localhost

@@ -36,19 +36,13 @@ services:
     networks:
       default:
         # In-network clients resolve these hostnames to the gateway: emulated public hosts,
-        # whose TLS it terminates with a local CA, and under forward-auth the dotted alias
-        # in-network callers address the shared listener by. Compose DNS has no wildcards:
-        # each host is listed.
+        # whose TLS it terminates with a local CA; under forward-auth, the dotted alias
+        # in-network callers address the shared listener by; and an S3-compatible store's
+        # `<endpoint>.<label>.localhost`, its one endpoint, which the host resolves too.
+        # Compose DNS has no wildcards: each host is listed.
         aliases:
           - authenticated.internal
-          - mlflow.s3.amazonaws.com
-          - mlflow.s3.us-east-1.amazonaws.com
-          - s3.amazonaws.com
-          - s3.us-east-1.amazonaws.com
-          - sts.amazonaws.com
-          - sts.us-east-1.amazonaws.com
-          - unity.s3.amazonaws.com
-          - unity.s3.us-east-1.amazonaws.com
+          - s3.authenticated.localhost
 
   # One-shot: mints the local CA and the gateway's certificate for its TLS hostnames.
   gateway-certs:
@@ -56,7 +50,7 @@ services:
     entrypoint: ["bash", "/certs.sh"]
     environment:
       CERT_DIR: /certs
-      CERT_HOSTS: "authenticated.localhost mlflow.s3.amazonaws.com mlflow.s3.us-east-1.amazonaws.com s3.amazonaws.com s3.us-east-1.amazonaws.com sts.amazonaws.com sts.us-east-1.amazonaws.com unity.s3.amazonaws.com unity.s3.us-east-1.amazonaws.com"
+      CERT_HOSTS: "authenticated.localhost"
     configs:
       - source: gateway_certs_script
         target: /certs.sh

@@ -3,7 +3,12 @@
 server.env=dev
 server.authorization=disable
 {%- set obj = connections.object_store[0] if connections.object_store else none %}
-{%- if obj and obj.credential.flavour == "s3" %}
+{%- if obj and obj.credential.flavour == "s3" and obj.s3_compatible %}
+
+# {{ obj.uri }}: an S3-compatible store, registered with its own keys and endpoint (see
+# storage.txt), so the server needs no AWS identity. The credential encryption key that seals
+# those keys comes from UC_SERVER_CREDENTIAL_ENCRYPTION_KEY in the environment.
+{%- elif obj and obj.credential.flavour == "s3" %}
 
 # The master identity UC signs AWS calls with: it assumes a storage credential's role to vend
 # temporary credentials. The storage itself (credentials, external locations) is registered in

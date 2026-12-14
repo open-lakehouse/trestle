@@ -100,7 +100,9 @@ fn steps_run_in_phase_then_dependency_order_with_the_targets_last() {
             "aws-s3/buckets",
             "hosted-postgres/server",
             "hosted-postgres/databases",
-            // The AI Gateway's key passphrase, a module's own Configure step.
+            // Unity Catalog's credential encryption key and the AI Gateway's key passphrase,
+            // modules' own Configure steps, in dependency order.
+            "unity-catalog-oss/credential-key",
             "mlflow/kek",
             "compose/secrets",
             "compose/up",
@@ -112,7 +114,7 @@ fn steps_run_in_phase_then_dependency_order_with_the_targets_last() {
     assert!(order.windows(2).all(|w| w[0].0 <= w[1].0));
     assert_eq!(
         out.deploy.iter().map(|s| s.order).collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7]
+        [1, 2, 3, 4, 5, 6, 7, 8]
     );
 
     let readme = file(&out, "README.md");
@@ -126,8 +128,12 @@ fn steps_run_in_phase_then_dependency_order_with_the_targets_last() {
         at("### 2. Create the Neon project (`hosted-postgres`)")
             < at("### 3. Create the databases")
     );
-    assert!(at("## Configure") < at("### 4. Set the AI Gateway's key passphrase (`mlflow`)"));
-    assert!(at("### 4. Set the AI Gateway") < at("### 5. Supply the hosted resources' secrets"));
+    assert!(
+        at("## Configure")
+            < at("### 4. Set Unity Catalog's credential encryption key (`unity-catalog-oss`)")
+    );
+    assert!(at("### 4. Set Unity Catalog") < at("### 5. Set the AI Gateway's key passphrase"));
+    assert!(at("### 5. Set the AI Gateway") < at("### 6. Supply the hosted resources' secrets"));
     assert!(at("## Start") < at("docker compose up -d --wait"));
     assert!(
         readme.contains("bash deploy/hosted-postgres-server.sh"),

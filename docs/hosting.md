@@ -361,7 +361,7 @@ and the server and MCP over them), and which repository each part lives in, is
   chart, `workload`, rendered into each environment beside the umbrella (so
   nothing depends on a chart trestle publishes), for modules with no fitting
   upstream chart and for what an upstream chart's values can't express (RustFS's
-  STS shim, its bucket init, and a Service by the compose name). Postgres, Envoy
+  STS shim when it emulates AWS, its bucket init, and a Service by the compose name). Postgres, Envoy
   and Unity Catalog have no upstream chart. MLflow's community chart builds its
   own `mlflow server` arguments and probes `/health` without the static prefix
   the gateway serves MLflow under, so MLflow runs on `workload` too.

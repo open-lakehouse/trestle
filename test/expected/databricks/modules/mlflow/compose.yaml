@@ -6,8 +6,6 @@ services:
     depends_on:
       rustfs-init:
         condition: service_completed_successfully
-      gateway-certs:
-        condition: service_completed_successfully
     entrypoint:
       - "sh"
       - "-c"

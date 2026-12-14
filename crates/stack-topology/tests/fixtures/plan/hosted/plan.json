@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a0df23b4a858b03342894d908d560d824bd189846d9c2f7d3c927c331289d442"
+    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
   },
   "recipe": {
     "digest": "sha256:182d95080096556ecaf004fd0873b688ca486096b397d45e5b6646b632123f73"
@@ -381,6 +381,14 @@
       "UNITY_CATALOG_URL": "http://envoy:10000/api/2.1/unity-catalog"
     }
   },
+  "secrets": [
+    {
+      "name": "UC_SERVER_CREDENTIAL_ENCRYPTION_KEY",
+      "required": true,
+      "minted": true,
+      "help": "Seals the storage credentials' secrets Unity Catalog stores, in its database. 32 random bytes, base64, generated once and kept: secrets sealed under one can't be read with another."
+    }
+  ],
   "files": [
     {
       "path": "compose.yaml",
@@ -447,8 +455,8 @@
       "sensitive": true
     },
     {
-      "path": "modules/unity-catalog-oss/storage.txt",
-      "sensitive": false
+      "path": "modules/unity-catalog-oss/secrets/storage.txt",
+      "sensitive": true
     },
     {
       "path": "modules/unity-catalog-oss/bootstrap_storage.py",
@@ -473,19 +481,27 @@
     {
       "order": 2,
       "phase": "configure",
+      "module": "unity-catalog-oss",
+      "id": "credential-key",
+      "title": "Set Unity Catalog's credential encryption key",
+      "instructions": "Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's\nkeys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the\nprocess that starts the stack. Compose passes it through to the server, and it is never written\ninto this directory. When the server registers an S3-compatible store, the stack doesn't start\nwithout it. The key is 32 random bytes, base64. Generate one once and keep it: secrets sealed\nunder one can't be read with another.\n\n```sh\nexport UC_SERVER_CREDENTIAL_ENCRYPTION_KEY=\"$(openssl rand -base64 32)\"\n```\n\n`trestle up` generates one the first time and keeps it in this machine's keychain. To set your\nown (`<target>` is the workspace or environment, as for any `trestle var set`):\n`openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`."
+    },
+    {
+      "order": 3,
+      "phase": "configure",
       "id": "secrets",
       "title": "Supply the hosted resources' secrets",
       "instructions": "The hosted resources read `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:\n\n```bash\ntrestle env render .\n```"
     },
     {
-      "order": 3,
+      "order": 4,
       "phase": "configure",
       "id": "local-credentials",
       "title": "Set the services' own credentials",
       "instructions": "The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.\n\n| Credential | Name in `secrets.env` |\n| --- | --- |\n| Postgres superuser password | `LOCAL_POSTGRES_PASSWORD` |\n\nTo replace them with random ones, add them to `secrets.env` and render again. Rendering writes each value into every file that uses it (`.env`, `modules/*/.env/`, `modules/*/secrets/`, all git-ignored):\n\n```bash\ncat >> secrets.env <<EOF\nLOCAL_POSTGRES_PASSWORD=$(openssl rand -hex 32)\nEOF\ntrestle env render .\n```\n\nDo this before the first start. Services keep the credentials they first started with in their persisted data (under the data root, `.data/` by default), so a later change also needs that data removed, or the credential changed inside the service."
     },
     {
-      "order": 4,
+      "order": 5,
       "phase": "start",
       "id": "up",
       "title": "Start the stack",

@@ -170,11 +170,13 @@ fn mlflow_accepts_an_instance_host_label_without_auth() {
 
 #[test]
 fn an_object_store_on_its_own_port_answers_like_the_service_it_emulates() {
+    let mut selection = Selection::modules(["envoy", "unity-catalog-oss", "rustfs", "postgres"]);
+    selection.knob_overrides.insert(
+        "rustfs".into(),
+        [("emulate_aws".to_string(), "true".to_string())].into(),
+    );
     let p = baseline_catalog()
-        .plan(
-            &Selection::modules(["envoy", "unity-catalog-oss", "rustfs", "postgres"]),
-            &PlanCtx::default(),
-        )
+        .plan(&selection, &PlanCtx::default())
         .expect("plan should succeed");
     let doc: serde_yaml::Value = serde_yaml::from_str(&render_all(&p).unwrap().envoy).unwrap();
     let route_to = |cluster: &str| {

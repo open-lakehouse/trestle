@@ -915,6 +915,11 @@ pub struct RenderCtx<'a> {
     /// and only when [`PlanCtx::mesh_network`](crate::PlanCtx::mesh_network) is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshNetwork>,
+    /// Every in-network name the gateway answers by (gateway module only), sorted: the
+    /// [`tls`](Self::tls) hostnames, plus `<endpoint>.<label>.localhost` when an
+    /// [S3-compatible](Module::s3_compatible_in) store is reached through it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     /// The variables the gateway's upstreams still read, populated only for the gateway
     /// module and only when the plan was made without them (a function's URL): its
     /// `envoy.yaml` names them, so the fragment refuses to start until a render resolves them.
@@ -990,6 +995,7 @@ impl<'a> RenderCtx<'a> {
             admin_port: None,
             tls: None,
             mesh: None,
+            aliases: Vec::new(),
             unresolved_upstreams: Vec::new(),
             egress: None,
             egress_routes: Vec::new(),
@@ -1372,6 +1378,14 @@ pub trait Module: Send + Sync {
     fn complete_knobs(&self, knobs: &mut ResolvedKnobs) {
         let _ = knobs;
     }
+    /// Fills in knobs whose default follows the rest of the stack (a mode a partner module
+    /// needs, say): such a knob declares no [`default`](Knob::default), and this sets it when
+    /// the selection left it unset. The planner runs it once the stack's [`StackFacts`] are
+    /// settled, before [`check_stack`](Module::check_stack) and before anything reads the
+    /// module's services, helpers or hostnames. No stack fact may follow such a knob.
+    fn complete_knobs_in(&self, knobs: &mut ResolvedKnobs, stack: &StackFacts) {
+        let _ = (knobs, stack);
+    }
     /// Checks the resolved `knobs` against the rest of the stack (a mode that needs a partner
     /// module, say). The planner runs it once the stack's [`StackFacts`] are settled.
     fn check_stack(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Result<(), KnobRejection> {
@@ -1477,6 +1491,26 @@ pub trait Module: Send + Sync {
     fn helpers_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [HelperService]> {
         let _ = knobs;
         Cow::Borrowed(&self.provides().helpers)
+    }
+    /// The public hostnames this module emulates with the resolved `knobs`. Defaults to
+    /// [`Provides::impersonated_hosts`]; a module overrides it when a knob turns the emulation
+    /// off.
+    fn impersonated_hosts_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [ImpersonatedHost]> {
+        let _ = knobs;
+        Cow::Borrowed(&self.provides().impersonated_hosts)
+    }
+    /// Whether the object stores this module provides are reached as themselves, path-style,
+    /// at one endpoint the host and the network both resolve, with their own STS there (see
+    /// [`Connection::ObjectStore`](crate::Connection)'s `s3_compatible`). Defaults to `false`.
+    ///
+    /// When `true` and the store's endpoint is gatewayed (on the compose target), the planner
+    /// addresses it as `http://<endpoint>.<label>.localhost:<port>` (the endpoint id, the env's
+    /// [host label](crate::PlanCtx::host_label), and the store's dedicated listener port, the
+    /// same on the host and in the network) and gives the gateway that name as a network alias. Every `*.localhost` name resolves to
+    /// loopback on the host, so a vended endpoint works from containers and the host alike.
+    fn s3_compatible_in(&self, knobs: &ResolvedKnobs) -> bool {
+        let _ = knobs;
+        false
     }
     /// The deployment steps this module contributes (see [`Provides::deploy`]). Each is
     /// rendered against the module's [`DeployCtx`](crate::DeployCtx), so a step can branch on
@@ -1665,6 +1699,7 @@ mod tests {
                 role_arn: None,
             },
             tls_trust: None,
+            s3_compatible: false,
         };
         let mut connections = BTreeMap::new();
         connections.insert("object_store".to_string(), vec![s3]);
@@ -1681,6 +1716,7 @@ mod tests {
                 admin_port: None,
                 tls: None,
                 mesh: None,
+                aliases: Vec::new(),
                 unresolved_upstreams: Vec::new(),
                 egress: None,
                 egress_routes: Vec::new(),
@@ -1733,6 +1769,7 @@ mod tests {
             admin_port: None,
             tls: None,
             mesh: None,
+            aliases: Vec::new(),
             unresolved_upstreams: Vec::new(),
             egress: None,
             egress_routes: Vec::new(),
