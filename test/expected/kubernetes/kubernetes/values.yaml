@@ -36,7 +36,6 @@ global:
       "unity-catalog-rs/.env/unitycatalog.env":
         DATABASE_URL: TRESTLE_ENV_UNITY_CATALOG_RS_UNITYCATALOG_ENV_DATABASE_URL
     configs:
-      "envoy/certs.sh": trestle-envoy-certs-sh
       "envoy/envoy.yaml": trestle-envoy-envoy-yaml
       "mlflow/seed_gateway.py": trestle-mlflow-seed-gateway-py
       "mlflow/uc-registry/METADATA": trestle-mlflow-uc-registry-metadata
@@ -69,22 +68,6 @@ envoy:
         failureThreshold: 30
       files:
         - { path: envoy/envoy.yaml, mountPath: /etc/envoy/envoy.yaml }
-      # The CA and the gateway's certificate for its TLS hostnames, minted when the pod starts.
-      init:
-        - name: "gateway-certs"
-          image: "eclipse-temurin:25-jdk-noble"
-          command: ["bash", "/certs.sh"]
-          env:
-            CERT_DIR: "/certs"
-            CERT_HOSTS: "mlflow.s3.amazonaws.com mlflow.s3.us-east-1.amazonaws.com s3.amazonaws.com s3.us-east-1.amazonaws.com sts.amazonaws.com sts.us-east-1.amazonaws.com"
-          files:
-            - { path: envoy/certs.sh, mountPath: /certs.sh }
-          volumeMounts:
-            - { name: certs, mountPath: "/certs" }
-      volumeMounts:
-        - { name: certs, mountPath: "/certs", readOnly: true }
-      volumes:
-        - { name: certs, emptyDir: {} }
 
 # postgres
 # Postgres, on trestle's workload chart: a StatefulSet keeping its data in a PersistentVolumeClaim.
@@ -156,8 +139,6 @@ rustfs:
       valueFrom: { secretKeyRef: { name: trestle-launch-env, key: TRESTLE_ENV_RUSTFS_RUSTFS_ENV_RUSTFS_SECRET_KEY } }
   config:
     rustfs:
-      # Virtual-hosted requests for the AWS hostnames the gateway emulates.
-      domains: "s3.us-east-1.amazonaws.com,s3.amazonaws.com"
       # Logs go to stdout, not to a volume of their own.
       obs_log_directory: ""
   ingress: { enabled: false }
@@ -169,8 +150,8 @@ rustfs:
     app.kubernetes.io/part-of: trestle
     trestle.dev/module: rustfs
 
-# What RustFS's chart doesn't run: the STS shim, the bucket init, and the Service by the
-# compose name (`rustfs`) the plan addresses it at.
+# What RustFS's chart doesn't run: the STS shim (when emulating AWS), the bucket init, and the
+# Service by the compose name (`rustfs`) the plan addresses it at.
 rustfs-workload:
   module: rustfs
   serviceAliases:
@@ -178,25 +159,6 @@ rustfs-workload:
       selector: { app.kubernetes.io/name: rustfs }
       ports:
         - { name: s3, port: 9000 }
-  services:
-    # Unity Catalog's AssumeRole session policy uses action wildcards RustFS can't parse; this
-    # shim expands them, drops the KMS statements, and re-signs.
-    sts-shim:
-      image: "python:3.15-alpine"
-      command: ["python", "/sts_shim.py"]
-      envFiles: ["rustfs/.env/rustfs.env"]
-      env:
-        STS_UPSTREAM: http://rustfs:9000
-        AWS_REGION: us-east-1
-      ports:
-        - { name: http, port: 8080 }
-      waitFor: ["rustfs"]
-      probe:
-        exec: { command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"] }
-        periodSeconds: 2
-        failureThreshold: 30
-      files:
-        - { path: rustfs/sts_shim.py, mountPath: /sts_shim.py }
   jobs:
     rustfs-init:
       image: "amazon/aws-cli:latest"
@@ -240,7 +202,7 @@ mlflow:
         MLFLOW_TRACKING_URI: "http://127.0.0.1:5000/mlflow"
       ports:
         - { name: http, port: 5000 }
-      waitFor: ["db", "rustfs-init", "gateway-certs", "unitycatalog"]
+      waitFor: ["db", "rustfs-init", "unitycatalog"]
       probe:
         httpGet: { path: "/mlflow/health", port: 5000 }
         periodSeconds: 5

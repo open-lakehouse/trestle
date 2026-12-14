@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a0df23b4a858b03342894d908d560d824bd189846d9c2f7d3c927c331289d442"
+    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
   },
   "recipe": {
     "digest": "sha256:4c6eac7dd507ec78fc5f529540292c54f5fc2711ec2a9f426b46fb6dffc6eac2"
@@ -300,7 +300,7 @@
         "model": "rustfs",
         "kind": "component",
         "display_name": "RustFS",
-        "summary": "Self-hosted S3-compatible object store with STS; answers the AWS S3/STS hostnames in-network.",
+        "summary": "Self-hosted S3-compatible object store with STS; can also answer the AWS S3/STS hostnames in-network.",
         "category": "storage",
         "role": "object_store",
         "placement": "container:rustfs",
@@ -544,11 +544,6 @@
       "name": "rustfs",
       "component": "rustfs",
       "kind": "service"
-    },
-    {
-      "name": "sts-shim",
-      "component": "rustfs",
-      "kind": "sidecar"
     },
     {
       "name": "rustfs-init",
@@ -986,11 +981,6 @@
         "port": 9000
       },
       {
-        "name": "sts-shim",
-        "host": "sts-shim",
-        "port": 8080
-      },
-      {
         "name": "unitycatalog",
         "host": "unitycatalog",
         "port": 8080
@@ -1001,35 +991,7 @@
       "cluster": "authelia",
       "portal_prefix": "/authelia"
     },
-    "tls": {
-      "port": 443,
-      "hosts": [
-        "mlflow.s3.amazonaws.com",
-        "mlflow.s3.us-east-1.amazonaws.com",
-        "s3.amazonaws.com",
-        "s3.us-east-1.amazonaws.com",
-        "sts.amazonaws.com",
-        "sts.us-east-1.amazonaws.com"
-      ],
-      "virtual_hosts": [
-        {
-          "cluster": "sts-shim",
-          "hosts": [
-            "sts.amazonaws.com",
-            "sts.us-east-1.amazonaws.com"
-          ]
-        },
-        {
-          "cluster": "rustfs",
-          "hosts": [
-            "s3.amazonaws.com",
-            "s3.us-east-1.amazonaws.com",
-            "mlflow.s3.amazonaws.com",
-            "mlflow.s3.us-east-1.amazonaws.com"
-          ]
-        }
-      ]
-    },
+    "tls": null,
     "policy": {
       "cluster": "opa"
     },

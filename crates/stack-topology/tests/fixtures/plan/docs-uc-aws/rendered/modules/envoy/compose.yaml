@@ -33,9 +33,10 @@ services:
     networks:
       default:
         # In-network clients resolve these hostnames to the gateway: emulated public hosts,
-        # whose TLS it terminates with a local CA, and under forward-auth the dotted alias
-        # in-network callers address the shared listener by. Compose DNS has no wildcards:
-        # each host is listed.
+        # whose TLS it terminates with a local CA; under forward-auth, the dotted alias
+        # in-network callers address the shared listener by; and an S3-compatible store's
+        # `<endpoint>.<label>.localhost`, its one endpoint, which the host resolves too.
+        # Compose DNS has no wildcards: each host is listed.
         aliases:
           - s3.amazonaws.com
           - s3.us-east-1.amazonaws.com

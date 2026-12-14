@@ -5,6 +5,15 @@ use std::collections::BTreeMap;
 use olai_stack_topology::{ModuleId, Plan, PlanCtx, PlanError, Selection, baseline_catalog};
 
 fn plan_with(knobs: &[(&str, &str)]) -> Result<Plan, PlanError> {
+    plan_on(knobs, false)
+}
+
+/// UC with RustFS emulating the AWS hostnames: the `aws_iam_role` path.
+fn plan_emulated(knobs: &[(&str, &str)]) -> Result<Plan, PlanError> {
+    plan_on(knobs, true)
+}
+
+fn plan_on(knobs: &[(&str, &str)], emulate_aws: bool) -> Result<Plan, PlanError> {
     let mut selection = Selection::modules(["unity-catalog-oss"]);
     selection.knob_overrides.insert(
         "unity-catalog-oss".into(),
@@ -13,6 +22,12 @@ fn plan_with(knobs: &[(&str, &str)]) -> Result<Plan, PlanError> {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect::<BTreeMap<_, _>>(),
     );
+    if emulate_aws {
+        selection.knob_overrides.insert(
+            "rustfs".into(),
+            [("emulate_aws".to_string(), "true".to_string())].into(),
+        );
+    }
     baseline_catalog().plan(&selection, &PlanCtx::default())
 }
 
@@ -115,11 +130,17 @@ fn container_name_build_and_mounts_render() {
 #[test]
 fn extra_mounts_join_the_trust_volume() {
     // RustFS answers the AWS hostnames over TLS, so UC mounts the gateway's CA.
-    let plan = plan_with(&[("extra_mounts", "./data:/data")]).unwrap();
+    let plan = plan_emulated(&[("extra_mounts", "./data:/data")]).unwrap();
     let svc = service(&plan);
     let volumes = svc["volumes"].as_sequence().unwrap();
     assert_eq!(volumes.len(), 2, "{volumes:?}");
     assert_eq!(volumes[1], "./data:/data");
+    // An S3-compatible store needs no CA.
+    let svc = service(&plan_with(&[("extra_mounts", "./data:/data")]).unwrap());
+    assert_eq!(
+        svc["volumes"],
+        serde_yaml::to_value(["./data:/data"]).unwrap()
+    );
 }
 
 #[test]
@@ -152,41 +173,101 @@ fn compose(plan: &Plan) -> serde_yaml::Value {
     serde_yaml::from_str(&files(plan)["modules/unity-catalog-oss/compose.yaml"]).unwrap()
 }
 
+const STORAGE: &str = "modules/unity-catalog-oss/secrets/storage.txt";
+
+fn entries(storage: &str) -> Vec<&str> {
+    storage.lines().filter(|l| !l.starts_with('#')).collect()
+}
+
 #[test]
-fn storage_is_registered_through_the_api_by_default() {
+fn storage_is_registered_as_s3_compatible_by_default() {
+    // RustFS is reached at its own endpoint, so UC registers its keys and role, with the
+    // location at that endpoint, path-style: vends come from RustFS's own STS.
     let plan = plan_with(&[("default_catalog", "main")]).unwrap();
-    let init = &compose(&plan)["services"]["unitycatalog-storage"];
+    let rendered = compose(&plan);
+    let init = &rendered["services"]["unitycatalog-storage"];
     assert_eq!(init["image"], "python:3.15-alpine");
+    assert_eq!(init["secrets"][0]["source"], "unitycatalog_storage");
     let files = files(&plan);
-    let storage = &files["modules/unity-catalog-oss/storage.txt"];
-    let entries: Vec<&str> = storage.lines().filter(|l| !l.starts_with('#')).collect();
+    assert!(!files.contains_key("modules/unity-catalog-oss/storage.txt"));
     assert_eq!(
-        entries,
+        entries(&files[STORAGE]),
         [
-            "location unity s3://unity unity_storage arn:aws:iam::000000000000:role/local-storage",
+            "location unity s3://unity unity_storage s3_compatible \
+             http://s3.lakehouse.localhost:9100 arn:aws:iam::000000000000:role/local-storage \
+             rustfs-root rustfs-root-secret",
             "catalog main",
         ]
     );
-    assert!(files.contains_key("modules/unity-catalog-oss/bootstrap_storage.py"));
+    let script = &files["modules/unity-catalog-oss/bootstrap_storage.py"];
+    assert!(script.contains("\"path_style_access\": True"), "{script}");
+    // No AWS identity: the store's keys are sealed under the credential encryption key,
+    // which the server reads from the environment and won't start without.
+    let props = &files["modules/unity-catalog-oss/secrets/server.properties"];
+    assert!(!props.contains("aws."), "{props}");
+    let uc = &rendered["services"]["unitycatalog"];
+    assert!(uc["environment"]["UC_SERVER_CREDENTIAL_ENCRYPTION_KEY"].is_null());
+    assert!(
+        uc["environment"]
+            .as_mapping()
+            .unwrap()
+            .contains_key("UC_SERVER_CREDENTIAL_ENCRYPTION_KEY")
+    );
+    assert!(
+        uc["entrypoint"][2]
+            .as_str()
+            .unwrap()
+            .contains("UC_SERVER_CREDENTIAL_ENCRYPTION_KEY is not set"),
+        "{uc:?}"
+    );
+    assert_eq!(
+        uc["command"],
+        serde_yaml::to_value(["./bin/start-uc-server"]).unwrap()
+    );
+    let secret = plan
+        .declared_secrets()
+        .into_iter()
+        .find(|s| s.name == "UC_SERVER_CREDENTIAL_ENCRYPTION_KEY")
+        .expect("the key is declared");
+    assert!(secret.required && secret.minted, "{secret:?}");
+}
+
+#[test]
+fn an_emulated_store_is_registered_with_an_iam_role() {
+    let plan = plan_emulated(&[("default_catalog", "main")]).unwrap();
+    let files = files(&plan);
+    assert_eq!(
+        entries(&files[STORAGE]),
+        [
+            "location unity s3://unity unity_storage aws_iam_role \
+             arn:aws:iam::000000000000:role/local-storage",
+            "catalog main",
+        ]
+    );
     let props = &files["modules/unity-catalog-oss/secrets/server.properties"];
     assert!(!props.contains("s3."), "{props}");
     assert!(props.contains("aws.accessKey="), "{props}");
+    // Nothing S3-compatible to seal, so the server starts without the key.
+    assert!(service(&plan).get("entrypoint").is_none());
 }
 
 #[test]
 fn storage_bootstrap_none_renders_no_storage_helper() {
-    let plan = plan_with(&[("storage_bootstrap", "none")]).unwrap();
+    let plan = plan_emulated(&[("storage_bootstrap", "none")]).unwrap();
     assert!(
         compose(&plan)["services"]
             .get("unitycatalog-storage")
             .is_none()
     );
     let files = files(&plan);
-    assert!(!files.contains_key("modules/unity-catalog-oss/storage.txt"));
+    assert!(!files.contains_key(STORAGE));
     assert!(!files.contains_key("modules/unity-catalog-oss/bootstrap_storage.py"));
     // The master identity stays: storage credentials created later still vend.
     let props = &files["modules/unity-catalog-oss/secrets/server.properties"];
     assert!(props.contains("aws.masterRoleArn="), "{props}");
+    // Unregistered, an S3-compatible store doesn't make the key mandatory to start.
+    let plan = plan_with(&[("storage_bootstrap", "none")]).unwrap();
+    assert!(service(&plan).get("entrypoint").is_none());
 }
 
 #[test]
@@ -197,7 +278,14 @@ fn embedded_metadata_renders_no_storage_helper() {
             .get("unitycatalog-storage")
             .is_none()
     );
-    assert!(!files(&plan).contains_key("modules/unity-catalog-oss/storage.txt"));
+    assert!(!files(&plan).contains_key(STORAGE));
+    // Nothing to seal: no credential encryption key.
+    assert!(
+        !plan
+            .declared_secrets()
+            .iter()
+            .any(|s| s.name == "UC_SERVER_CREDENTIAL_ENCRYPTION_KEY")
+    );
 }
 
 #[test]
@@ -219,11 +307,11 @@ fn default_catalog_needs_api_registration_and_a_valid_name() {
 fn master_role_arn_overrides_the_store_role() {
     let props =
         |plan: &Plan| files(plan)["modules/unity-catalog-oss/secrets/server.properties"].clone();
-    let default = plan_with(&[]).unwrap();
+    let default = plan_emulated(&[]).unwrap();
     assert!(
         props(&default).contains("aws.masterRoleArn=arn:aws:iam::000000000000:role/local-storage")
     );
-    let custom = plan_with(&[(
+    let custom = plan_emulated(&[(
         "master_role_arn",
         "arn:aws:iam::123456789012:role/uc-master",
     )])

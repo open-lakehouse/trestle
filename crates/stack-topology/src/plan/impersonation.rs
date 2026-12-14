@@ -7,24 +7,25 @@ use std::collections::BTreeMap;
 use super::demands::ChosenProviders;
 use super::gateway::{
     GATEWAY_CERTS_SERVICE, GATEWAY_TLS_PORT, GatewayConfig, TlsListenerConfig, TlsVirtualHost,
-    ensure_named_cluster, gateway_tls_trust,
+    dns_label, ensure_named_cluster, gateway_tls_trust,
 };
 use super::resolve::ResolvedGraph;
 use super::{PlanCtx, PlanError};
-use crate::catalog::module::ModuleId;
+use crate::catalog::module::{ModuleId, ResolvedKnobs};
 use crate::model::connection::Connection;
 use crate::model::endpoint::RouteIntent;
 use crate::model::role::ServiceSpec;
 
 /// Plan the gateway's TLS listener from every module's
-/// [`impersonated_hosts`](crate::Provides::impersonated_hosts), or `None` if no module
-/// declares any.
+/// [`impersonated_hosts_in`](crate::Module::impersonated_hosts_in) its `knobs`, or `None` if
+/// no module emulates any.
 ///
 /// Walks modules in dependency order, expanding a `{name}` host once per resource the module
 /// provisions, and adds a cluster per declared upstream. A host declared by two modules is a
 /// [`PlanError::ImpersonatedHostCollision`].
 pub(super) fn plan_impersonation(
     graph: &ResolvedGraph,
+    knobs: &BTreeMap<ModuleId, ResolvedKnobs>,
     provisioned_by: &BTreeMap<ModuleId, Vec<String>>,
     gateway: &mut GatewayConfig,
 ) -> Result<Option<TlsListenerConfig>, PlanError> {
@@ -35,7 +36,7 @@ pub(super) fn plan_impersonation(
             .get(module.id())
             .map(Vec::as_slice)
             .unwrap_or_default();
-        for decl in &module.provides().impersonated_hosts {
+        for decl in module.impersonated_hosts_in(&knobs[module.id()]).iter() {
             ensure_named_cluster(
                 gateway,
                 &decl.service,
@@ -96,36 +97,89 @@ pub(super) fn plan_impersonation(
 /// the original origin in every `chosen` connection vended by that provider — keeping any path
 /// the original endpoint carried (e.g. Azure's `/devstoreaccount1`). This is what makes
 /// consumers (and the provider's own fragment) reach the store through Envoy.
+///
+/// An [S3-compatible](crate::Module::s3_compatible_in) store is addressed as
+/// `http://<endpoint>.<label>.localhost:<port>` instead ([`shared_store_host`]), one name for
+/// the host and the network, since a consumer that vends credentials (Unity Catalog) hands that
+/// one endpoint to every client. Returns the gateway's extra network aliases that make those
+/// names resolve in-network.
 pub(super) fn rewrite_gatewayed_object_store_endpoints(
     chosen: &mut ChosenProviders,
     services_of: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
     graph: &ResolvedGraph,
+    knobs: &BTreeMap<ModuleId, ResolvedKnobs>,
     ctx: &PlanCtx,
     dedicated_ports: &BTreeMap<(String, String), u16>,
-) {
+) -> Vec<String> {
+    let mut aliases: Vec<String> = Vec::new();
     // provider module id → the in-network gateway origin its store is now reached at.
     let mut provider_origin: BTreeMap<ModuleId, String> = BTreeMap::new();
     for module in &graph.nodes {
+        // A Kubernetes cluster has no `*.localhost` names; the store keeps the gateway's.
+        let shared = module.s3_compatible_in(&knobs[module.id()])
+            && ctx.target == crate::target::TargetId::compose();
         for service in &services_of[module.id()] {
             for endpoint in &service.endpoints {
                 if endpoint.intent == RouteIntent::Gatewayed
                     && let Some(port) =
                         dedicated_ports.get(&(service.name.clone(), endpoint.id.clone()))
                 {
-                    provider_origin.insert(
-                        module.id().clone(),
-                        format!("http://{}:{}", ctx.gateway_service, port),
-                    );
+                    let host = if shared {
+                        let host = shared_store_host(ctx, &endpoint.id);
+                        if !aliases.contains(&host) {
+                            aliases.push(host.clone());
+                        }
+                        host
+                    } else {
+                        ctx.gateway_service.clone()
+                    };
+                    provider_origin.insert(module.id().clone(), format!("http://{host}:{port}"));
                 }
             }
         }
     }
+    aliases.sort();
     if provider_origin.is_empty() {
-        return;
+        return aliases;
     }
     for resolved in chosen.values_mut() {
         if let Some(new_origin) = provider_origin.get(&resolved.provider) {
             rewrite_object_store_origin(&mut resolved.connection, new_origin);
+        }
+    }
+    aliases
+}
+
+/// The one hostname an [S3-compatible](crate::Module::s3_compatible_in) store's gatewayed
+/// `endpoint` is reached at, `<endpoint>.<label>.localhost` (e.g. `s3.lakehouse.localhost`):
+/// loopback on the host, the gateway in-network. Not the gateway's sign-in host
+/// (`<label>.localhost`), which in-network callers never resolve to the gateway.
+pub(super) fn shared_store_host(ctx: &PlanCtx, endpoint: &str) -> String {
+    format!(
+        "{}.{}.localhost",
+        dns_label(endpoint),
+        dns_label(ctx.host_label())
+    )
+}
+
+/// Mark every object-store connection an [S3-compatible](crate::Module::s3_compatible_in)
+/// provider vends, so a consumer registers the store at its own endpoint.
+pub(super) fn mark_s3_compatible_stores(
+    chosen: &mut ChosenProviders,
+    graph: &ResolvedGraph,
+    knobs: &BTreeMap<ModuleId, ResolvedKnobs>,
+) {
+    let compatible: Vec<&ModuleId> = graph
+        .nodes
+        .iter()
+        .filter(|m| m.s3_compatible_in(&knobs[m.id()]))
+        .map(|m| m.id())
+        .collect();
+    for resolved in chosen.values_mut() {
+        if compatible.contains(&&resolved.provider)
+            && let Connection::ObjectStore { s3_compatible, .. } = &mut resolved.connection
+        {
+            *s3_compatible = true;
         }
     }
 }

@@ -170,7 +170,7 @@ pub(super) fn settle(
     // module's services from them. Knob resolution depends only on the knob defaults and the
     // selection overrides (never on services), so there is no circularity: the services a
     // module emits may *vary* with its knobs, but the knobs are settled first.
-    let knobs = resolve_module_knobs(&graph, selection)?;
+    let mut knobs = resolve_module_knobs(&graph, selection)?;
     for module in &graph.nodes {
         module
             .check_knobs(&knobs[module.id()])
@@ -297,6 +297,12 @@ pub(super) fn settle(
             .collect();
         if !open.is_empty() {
             return Err(PlanError::UnauthenticatedFunction { modules: open });
+        }
+    }
+    // Knobs whose default follows the stack, now that it is settled.
+    for module in &graph.nodes {
+        if let Some(module_knobs) = knobs.get_mut(module.id()) {
+            module.complete_knobs_in(module_knobs, &stack_facts);
         }
     }
     for module in &graph.nodes {

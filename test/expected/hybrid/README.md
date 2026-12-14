@@ -71,7 +71,24 @@ bash deploy/hosted-postgres-databases.sh
 
 ## Configure
 
-### 4. Set the AI Gateway's key passphrase (`mlflow`)
+### 4. Set Unity Catalog's credential encryption key (`unity-catalog-oss`)
+
+Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's
+keys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the
+process that starts the stack. Compose passes it through to the server, and it is never written
+into this directory. When the server registers an S3-compatible store, the stack doesn't start
+without it. The key is 32 random bytes, base64. Generate one once and keep it: secrets sealed
+under one can't be read with another.
+
+```sh
+export UC_SERVER_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+```
+
+`trestle up` generates one the first time and keeps it in this machine's keychain. To set your
+own (`<target>` is the workspace or environment, as for any `trestle var set`):
+`openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.
+
+### 5. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -91,7 +108,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 5. Supply the hosted resources' secrets
+### 6. Supply the hosted resources' secrets
 
 The hosted resources read `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `PG_PASSWORD`. Set them in `secrets.env` beside `env.toml` (git-ignored; the scripts above save what they create there) or export them, then render again so the stack picks them up:
 
@@ -101,7 +118,7 @@ trestle env render .
 
 ## Start
 
-### 6. Start the stack
+### 7. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -113,7 +130,7 @@ The gateway then serves the stack at <http://localhost:9080>. [LAYOUT.md](LAYOUT
 
 ## Verify
 
-### 7. Find the AI Gateway's traces (`mlflow`)
+### 8. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named

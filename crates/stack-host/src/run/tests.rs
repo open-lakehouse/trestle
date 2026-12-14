@@ -14,6 +14,9 @@ use crate::testing::{MemoryProvider, MemorySecrets};
 
 /// The key Unity Catalog's server (`unity-catalog-rs`) sealed under before its keyring.
 const UC_KEK_VAR: &str = "UC_SERVER_KEK";
+/// The key the OSS Unity Catalog server seals its storage credentials' secrets under, which a
+/// start mints like any minted secret.
+const UC_CREDENTIAL_KEY_VAR: &str = "UC_SERVER_CREDENTIAL_ENCRYPTION_KEY";
 const OLD_KEK: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
 struct Fixture {
@@ -231,7 +234,11 @@ async fn start_runs_the_head_revision_and_reports_its_containers() {
         ],
     );
     let started = f.start().await.unwrap();
-    assert!(started.notes.is_empty(), "{:?}", started.notes);
+    // The only note: the OSS server's credential key, minted on the first start.
+    assert_eq!(
+        started.notes,
+        [format!("minted {UC_CREDENTIAL_KEY_VAR} for local/dev")],
+    );
     let status = started.status;
     assert_eq!(status.revision, 1);
     assert_eq!(status.desired, "running");
@@ -577,7 +584,12 @@ async fn down_stops_or_removes_and_drops_an_idle_mesh() {
     store.commit_draft(&env.id).unwrap();
     let engine = FakeEngine::new();
     engine.add_network("trestle-mesh-mesh");
-    let host = host_on(&store, &engine);
+    // A keychain for the OSS server's credential key, which the start mints.
+    let keychain = Arc::new(MemorySecrets::default());
+    let host = host_on(&store, &engine).with_secrets(
+        keychain.clone(),
+        SecretProviders::new().with(MemoryProvider(keychain)),
+    );
     let started = host
         .start(&env.id.0, StartOptions::default())
         .await
@@ -859,7 +871,9 @@ async fn an_mlflow_that_ran_under_the_legacy_passphrase_keeps_it_until_rotated()
                 Ok::<_, Error>(())
             })
             .unwrap();
-        f.keychain.values.lock().unwrap().clear();
+        // Only MLflow's: the OSS server's credential key stays minted.
+        let key = secrets::secret_key(&f.env(), secrets::MLFLOW_PASSPHRASE_VAR);
+        f.keychain.values.lock().unwrap().remove(&key);
     };
     unset();
     let (dir, _) = last_up(&f.engine);
@@ -1105,7 +1119,9 @@ async fn the_oss_server_needs_no_key() {
     f.commit();
     f.start().await.unwrap();
     assert!(!last_up(&f.engine).1.contains_key(UC_KEK_VAR));
-    assert_eq!(f.keychain_len(), 0);
+    // No keyring, only the minted key its storage credentials' secrets are sealed under.
+    assert_eq!(f.keychain_len(), 1);
+    assert!(last_up(&f.engine).1.contains_key(UC_CREDENTIAL_KEY_VAR));
 }
 
 /// A required secret nothing sets fails the start before Compose runs, by name; the missing

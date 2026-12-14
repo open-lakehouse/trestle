@@ -27,7 +27,24 @@ flowchart LR
 
 ## Configure
 
-### 1. Set the services' own credentials
+### 1. Set Unity Catalog's credential encryption key (`unity-catalog-oss`)
+
+Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's
+keys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the
+process that starts the stack. Compose passes it through to the server, and it is never written
+into this directory. When the server registers an S3-compatible store, the stack doesn't start
+without it. The key is 32 random bytes, base64. Generate one once and keep it: secrets sealed
+under one can't be read with another.
+
+```sh
+export UC_SERVER_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+```
+
+`trestle up` generates one the first time and keeps it in this machine's keychain. To set your
+own (`<target>` is the workspace or environment, as for any `trestle var set`):
+`openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.
+
+### 2. Set the services' own credentials
 
 The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.
 
@@ -52,7 +69,7 @@ Do this before the first start. Services keep the credentials they first started
 
 ## Start
 
-### 2. Start the stack
+### 3. Start the stack
 
 Start every service and wait until each one is healthy:
 

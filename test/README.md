@@ -51,12 +51,29 @@ Re-render after changing a scenario manifest or bumping catalog image defaults:
 just env-render lakehouse
 ```
 
-## S3 credential vending (RustFS + emulated AWS)
+## S3 credential vending (RustFS)
 
-Unity Catalog OSS has no S3 or STS endpoint override: it always calls
-`https://sts.<region>.amazonaws.com` to vend credentials, and its clients then call
-`https://<bucket>.s3.<region>.amazonaws.com`. When `rustfs` is the object store, the gateway
-answers those names inside the compose network:
+By default RustFS is an S3-compatible store to Unity Catalog (0.8 and later). The
+`unitycatalog-storage` helper registers an `s3_compatible_access_key` credential (RustFS's keys
+and a role) and a location at the store's one endpoint, path-style. UC then vends path-scoped
+sessions from RustFS's own STS, with that endpoint, to every client:
+
+```
+unitycatalog ──http://s3.lakehouse.localhost:9100 (STS)──▶ envoy :9100 ──▶ rustfs
+in-network client ──http://s3.lakehouse.localhost:9100──▶ envoy :9100 ──▶ rustfs
+host client ──http://s3.lakehouse.localhost:9100 (loopback)──▶ envoy :9100 ──▶ rustfs
+```
+
+The gateway holds `s3.<label>.localhost` as a network alias, and the host resolves every
+`*.localhost` name to loopback. The server needs `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` set to
+store RustFS's secret key.
+
+### Emulated AWS (`emulate_aws = true`)
+
+With an `aws_iam_role` credential, Unity Catalog OSS has no S3 or STS endpoint override: it
+calls `https://sts.<region>.amazonaws.com` to vend credentials, and its clients then call
+`https://<bucket>.s3.<region>.amazonaws.com`. With RustFS's `emulate_aws = true` (on by default
+with `puppygraph`), the gateway answers those names inside the compose network:
 
 ```
 unitycatalog ──https://sts.us-east-1.amazonaws.com──▶ envoy :443 ──▶ sts-shim ──▶ rustfs
@@ -80,7 +97,9 @@ host client ──http://localhost:9100 (AWS_ENDPOINT_URL)──▶ envoy :9100 
 - Envoy logs one line per request (`<host> <method> <path> -> <cluster> <status>`). A request
   missing from `docker compose logs envoy` went somewhere else, possibly real AWS.
 
-End-to-end check (UC vends write/read credentials; writes outside the prefix are denied):
+End-to-end check, on either path (UC vends write/read credentials; writes outside the prefix
+are denied). On the S3-compatible path the client uses the vended endpoint, and
+`AWS_ENDPOINT_URL` is ignored:
 
 ```bash
 just env-render lakehouse && just env-up lakehouse

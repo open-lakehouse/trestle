@@ -15,14 +15,14 @@ configs:
     file: ./modules/mlflow/uc-registry/trestle_mlflow_uc_registry.py
   unitycatalog_bootstrap_storage:
     file: ./modules/unity-catalog-oss/bootstrap_storage.py
-  unitycatalog_storage:
-    file: ./modules/unity-catalog-oss/storage.txt
 
 secrets:
   unitycatalog_hibernate_properties:
     file: ./modules/unity-catalog-oss/secrets/hibernate.properties
   unitycatalog_server_properties:
     file: ./modules/unity-catalog-oss/secrets/server.properties
+  unitycatalog_storage:
+    file: ./modules/unity-catalog-oss/secrets/storage.txt
 
 include:
   - path: ./modules/envoy/compose.yaml

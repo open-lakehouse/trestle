@@ -737,6 +737,7 @@ impl HostedConnection {
                     role_arn: role_arn.clone(),
                 },
                 tls_trust: None,
+                s3_compatible: false,
             },
             HostedConnection::AzureBlob {
                 account,
@@ -750,6 +751,7 @@ impl HostedConnection {
                     connection_string: connection_string.clone(),
                 },
                 tls_trust: None,
+                s3_compatible: false,
             },
             HostedConnection::Function { .. }
             | HostedConnection::App { .. }

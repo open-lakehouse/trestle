@@ -19,8 +19,6 @@ configs:
     file: ./modules/postgres/init-databases.sh
   unitycatalog_bootstrap_storage:
     file: ./modules/unity-catalog-oss/bootstrap_storage.py
-  unitycatalog_storage:
-    file: ./modules/unity-catalog-oss/storage.txt
 
 secrets:
   postgres_password:
@@ -29,6 +27,8 @@ secrets:
     file: ./modules/unity-catalog-oss/secrets/hibernate.properties
   unitycatalog_server_properties:
     file: ./modules/unity-catalog-oss/secrets/server.properties
+  unitycatalog_storage:
+    file: ./modules/unity-catalog-oss/secrets/storage.txt
 
 include:
   - path: ./modules/azurite/compose.yaml

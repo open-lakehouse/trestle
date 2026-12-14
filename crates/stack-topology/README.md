@@ -368,6 +368,39 @@ must be a 0.8 or later build too.
   transaction mode: the upgrade holds a session lock the pooler can't keep.
 - **Embedded metadata.** With `embedded_metadata = true` the server keeps its own H2 file, and
   there is no schema step.
+- **Storage.** With `storage_bootstrap = "api"` (the default), `unitycatalog-storage` registers a
+  storage credential and an external location per bucket. Which kind follows the object store:
+  - **S3-compatible** (RustFS by default): an `s3_compatible_access_key` credential with the
+    store's keys and a role, and a location at the store's endpoint with path-style access.
+    UC vends path-scoped sessions straight from RustFS's STS, with no shim.
+  - **AWS IAM role** (RustFS with `emulate_aws = true`, or `aws-s3`): an `aws_iam_role`
+    credential. UC calls the AWS STS and S3 hostnames, which RustFS answers in-network through
+    the gateway's TLS listener and an STS shim. The session policies keep their KMS statements.
+- **Credential encryption key.** UC seals the stored storage secrets under
+  `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` (32 random bytes, base64), read from the environment of
+  the process that starts the stack. `trestle up` generates one the first time and keeps it.
+  With plain `docker compose`, export it yourself (README.md says how). When the server
+  registers an S3-compatible store, it refuses to start without the key.
+
+### One endpoint for an S3-compatible store
+
+UC vends one endpoint per location to every client: the server, other containers, and host-side
+tools. So RustFS is reached at a name all of them resolve,
+`http://s3.<label>.localhost:<port>`. `<label>` is the env's host label (its name by default),
+and `<port>` is the store's dedicated gateway listener, which is the same on the host and in the
+network.
+
+- **In the network,** the gateway holds the name as a network alias.
+- **On the host,** every `*.localhost` name resolves to loopback. macOS, systemd-resolved,
+  browsers and curl do this with no setup, so host clients need nothing. On a resolver that
+  doesn't, add `127.0.0.1 s3.<label>.localhost` to `/etc/hosts`.
+- **Clients** must use the vended endpoint and path style
+  (`external_location_settings.s3_compatible`), not the AWS defaults.
+- **Limits.** curl inside a container skips DNS for `*.localhost`, but S3 SDKs (boto3, the AWS
+  CLI, Java, `object_store`, DuckDB) don't. On Kubernetes, or without a gateway, the store keeps
+  its in-network address, which host clients can't reach.
+- **PuppyGraph** reads storage only at the AWS hostnames, so with `puppygraph` RustFS emulates
+  AWS by default, and `emulate_aws = false` is rejected.
 
 ## Unity Catalog in Rust (`unity-catalog-rs`)
 
@@ -434,7 +467,8 @@ a lot of memory: give Docker about 8 GB.
 - **Connections.** PuppyGraph calls Unity Catalog directly on the compose network
   (`puppygraph.uc_url`), not through the gateway, so gateway sign-in doesn't block it. It reads
   the Delta files with temporary credentials UC vends, so it holds no storage keys. Those reads
-  go to the AWS S3 hostnames the gateway answers for RustFS, so the container trusts the
+  go to the AWS S3 hostnames the gateway answers for RustFS (PuppyGraph turns RustFS's
+  `emulate_aws` on), so the container trusts the
   gateway's local CA, in its JVM and in the OS store its native engine uses. That's why it
   starts as root (as all of PuppyGraph's processes do). UC vends nothing for Azurite, so the
   graph can't read table data on an Azure store.
@@ -586,8 +620,8 @@ applied (MLflow's tracking API is at `/mlflow/api/2.0/mlflow`). Connections, `cl
 and `LAYOUT.md` all use these direct addresses. A module template publishes its ports from
 `published_ports`, as the gateway's does.
 
-A module that answers public hostnames in-network (RustFS's AWS S3/STS hostnames, which Unity
-Catalog vends credentials against) still needs the gateway's TLS listener. So Envoy runs for
+A module that answers public hostnames in-network (RustFS's AWS S3/STS hostnames with
+`emulate_aws = true`, which Unity Catalog vends credentials against) still needs the gateway's TLS listener. So Envoy runs for
 that listener alone: it publishes no port and fronts no endpoint, and `Plan::has_gateway` is
 false. Sign-in, policy, an app upstream and selecting the gateway module explicitly all need
 the gateway, so planning rejects them with `PlanError::GatewayRequired`.

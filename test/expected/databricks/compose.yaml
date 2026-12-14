@@ -5,8 +5,6 @@ name: databricks
 configs:
   envoy_config:
     file: ./modules/envoy/envoy.yaml
-  gateway_certs_script:
-    file: ./modules/envoy/certs.sh
   mlflow_seed_gateway:
     file: ./modules/mlflow/seed_gateway.py
   mlflow_uc_registry_entry_points:

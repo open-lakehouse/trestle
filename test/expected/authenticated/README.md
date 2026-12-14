@@ -62,7 +62,24 @@ default policy lets any signed-in user read and lets the `writers` or `admins` g
 `trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive
 re-renders. To start over from the demo account, delete the file and render again.
 
-### 2. Set the AI Gateway's key passphrase (`mlflow`)
+### 2. Set Unity Catalog's credential encryption key (`unity-catalog-oss`)
+
+Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's
+keys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the
+process that starts the stack. Compose passes it through to the server, and it is never written
+into this directory. When the server registers an S3-compatible store, the stack doesn't start
+without it. The key is 32 random bytes, base64. Generate one once and keep it: secrets sealed
+under one can't be read with another.
+
+```sh
+export UC_SERVER_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+```
+
+`trestle up` generates one the first time and keeps it in this machine's keychain. To set your
+own (`<target>` is the workspace or environment, as for any `trestle var set`):
+`openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.
+
+### 3. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -82,7 +99,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 3. Set the services' own credentials
+### 4. Set the services' own credentials
 
 The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.
 
@@ -113,7 +130,7 @@ Do this before the first start. Services keep the credentials they first started
 
 ## Start
 
-### 4. Start the stack
+### 5. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -125,7 +142,7 @@ The gateway then serves the stack at <https://authenticated.localhost:9080>. [LA
 
 ## Verify
 
-### 5. Find the AI Gateway's traces (`mlflow`)
+### 6. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named
@@ -137,7 +154,7 @@ The server logs `Failed to send trace to MLflow backend: When an mlflow-artifact
 supplied, …` for each call. That warning is harmless: MLflow has already stored the trace's
 spans in its database and only fails to write an extra copy to artifact storage.
 
-### 6. Trust the gateway's local certificate authority
+### 7. Trust the gateway's local certificate authority
 
 The gateway serves HTTPS with a certificate from a CA minted for this environment. Copy it out, then add it to your browser or pass it to `curl --cacert`:
 

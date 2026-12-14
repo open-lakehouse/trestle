@@ -73,6 +73,7 @@ fn s3_store(uri: &str) -> ConnectionTemplate {
             role_arn: None,
         },
         tls_trust: None,
+        s3_compatible: false,
     })
 }
 

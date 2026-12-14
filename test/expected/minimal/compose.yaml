@@ -5,8 +5,6 @@ name: minimal
 configs:
   envoy_config:
     file: ./modules/envoy/envoy.yaml
-  gateway_certs_script:
-    file: ./modules/envoy/certs.sh
   postgres_init:
     file: ./modules/postgres/init-databases.sh
   rustfs_sts_shim:

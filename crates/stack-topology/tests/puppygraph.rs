@@ -393,3 +393,29 @@ fn a_set_uc_url_wins_wherever_the_catalog_runs() {
     assert_eq!(catalog(&p)[0]["metastore"]["host"].as_str(), Some(custom));
     assert_eq!(schema_upload_waits_for(&p), ["puppygraph", "unitycatalog"]);
 }
+
+#[test]
+fn it_turns_rustfs_aws_emulation_on_and_keeps_it_on() {
+    // PuppyGraph reads storage only at the AWS hostnames, so RustFS emulates them by default…
+    let plan = baseline_catalog()
+        .plan(&Selection::modules(["puppygraph"]), &PlanCtx::default())
+        .unwrap();
+    assert!(plan.gateway.tls.is_some());
+    assert_eq!(
+        plan.bindings[&"rustfs".into()].knobs.get("emulate_aws"),
+        Some("true")
+    );
+    // …and turning that off is a plan error, not a stack that can't read its tables.
+    let mut selection = Selection::modules(["puppygraph"]);
+    selection.knob_overrides.insert(
+        "rustfs".into(),
+        [("emulate_aws".to_string(), "false".to_string())].into(),
+    );
+    let err = baseline_catalog()
+        .plan(&selection, &PlanCtx::default())
+        .unwrap_err();
+    assert!(
+        matches!(&err, olai_stack_topology::PlanError::RejectedKnob { key, .. } if key == "emulate_aws"),
+        "{err:?}"
+    );
+}

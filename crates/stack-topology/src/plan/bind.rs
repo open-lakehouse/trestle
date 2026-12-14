@@ -19,6 +19,7 @@ use crate::catalog::Catalog;
 use crate::catalog::baseline::{
     CLIENT_ENV_KEYS_VAR, DATA_ROOT_VAR, GATEWAY_AUTH_VAR, GATEWAY_HOST_VAR,
     GATEWAY_INTERNAL_HOST_VAR, GATEWAY_INTERNAL_URL_VAR, GATEWAY_URL_VAR, HOST_PORT_VAR_PREFIX,
+    STORE_HOST_VAR,
 };
 use crate::catalog::module::{
     GatewayTls, MeshNetwork, ModuleId, PortMapping, Readiness, ReadyGate, RenderCtx, ResolvedKnobs,
@@ -56,6 +57,10 @@ pub struct ModuleBinding {
     /// The cross-environment network the gateway joins (gateway module only, when
     /// [`PlanCtx::mesh_network`] is set).
     pub mesh: Option<MeshNetwork>,
+    /// Every in-network name the gateway answers by (gateway module only): its TLS hostnames
+    /// and [`GatewayConfig::aliases`], sorted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     /// The variables the gateway's upstreams still read (gateway module only): a function
     /// fronted at a URL the plan hasn't resolved, which Envoy can't read at start. Empty once
     /// every one is resolved.
@@ -91,6 +96,7 @@ impl ModuleBinding {
             admin_port: self.admin_port,
             tls: self.tls.clone(),
             mesh: self.mesh.clone(),
+            aliases: self.aliases.clone(),
             unresolved_upstreams: self.unresolved_upstreams.clone(),
             egress: self.egress.clone(),
             egress_routes: self.egress_routes.clone(),
@@ -176,6 +182,18 @@ pub(super) fn bind(
             },
         );
         module_env.set(CLIENT_ENV_KEYS_VAR, &client_env_keys);
+        // The gateway answers an S3-compatible store's shared name (see `STORE_HOST_VAR`).
+        if module.s3_compatible_in(&knobs[module.id()]) {
+            let shared = services_of[module.id()]
+                .iter()
+                .flat_map(|s| &s.endpoints)
+                .filter(|e| e.intent == RouteIntent::Gatewayed)
+                .map(|e| super::impersonation::shared_store_host(ctx, &e.id))
+                .find(|host| gateway.aliases.contains(host));
+            if let Some(host) = shared {
+                module_env.set(STORE_HOST_VAR, &host);
+            }
+        }
         for service in &services_of[module.id()] {
             for endpoint in &service.endpoints {
                 let port = match routed
@@ -309,7 +327,7 @@ pub(super) fn bind(
             .iter()
             .any(|s| s.role == Role::gateway());
         let mut unresolved_upstreams = Vec::new();
-        let (published_ports, admin_port, tls, mesh) = if is_gateway {
+        let (published_ports, admin_port, tls, mesh, aliases) = if is_gateway {
             unresolved_upstreams = unresolved_vars(gateway);
             // Under sign-in the gateway gates requests on the auth provider, so it waits for it.
             if gateway.auth.is_some()
@@ -336,15 +354,30 @@ pub(super) fn bind(
                 name: name.clone(),
                 alias: format!("{}.mesh", super::gateway::dns_label(ctx.host_label())),
             });
+            let tls = gateway_render_tls(gateway);
+            // Every in-network name the gateway answers by: the TLS hostnames and the extra
+            // aliases, sorted and deduplicated.
+            let aliases: BTreeSet<String> = tls
+                .iter()
+                .flat_map(|t| t.hosts.iter().cloned())
+                .chain(gateway.aliases.iter().cloned())
+                .collect();
             (
                 published_ports(gateway, ctx, admin),
                 Some(ctx.gateway_admin_port),
-                gateway_render_tls(gateway),
+                tls,
                 mesh,
+                aliases.into_iter().collect(),
             )
         } else {
             let direct = routed.direct.as_ref().and_then(|d| d.get(module.id()));
-            (direct.cloned().unwrap_or_default(), None, None, None)
+            (
+                direct.cloned().unwrap_or_default(),
+                None,
+                None,
+                None,
+                Vec::new(),
+            )
         };
         let egress_routes = egress
             .map(|e| e.consumed_by(module.id()))
@@ -366,6 +399,7 @@ pub(super) fn bind(
                 admin_port,
                 tls,
                 mesh,
+                aliases,
                 unresolved_upstreams,
                 egress: egress.cloned(),
                 egress_routes,

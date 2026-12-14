@@ -5,16 +5,12 @@ name: lakehouse
 configs:
   envoy_config:
     file: ./modules/envoy/envoy.yaml
-  gateway_certs_script:
-    file: ./modules/envoy/certs.sh
   postgres_init:
     file: ./modules/postgres/init-databases.sh
   rustfs_sts_shim:
     file: ./modules/rustfs/sts_shim.py
   unitycatalog_bootstrap_storage:
     file: ./modules/unity-catalog-oss/bootstrap_storage.py
-  unitycatalog_storage:
-    file: ./modules/unity-catalog-oss/storage.txt
 
 secrets:
   postgres_password:
@@ -23,6 +19,8 @@ secrets:
     file: ./modules/unity-catalog-oss/secrets/hibernate.properties
   unitycatalog_server_properties:
     file: ./modules/unity-catalog-oss/secrets/server.properties
+  unitycatalog_storage:
+    file: ./modules/unity-catalog-oss/secrets/storage.txt
 
 include:
   - path: ./modules/envoy/compose.yaml

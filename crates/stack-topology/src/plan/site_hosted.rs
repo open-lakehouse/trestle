@@ -211,6 +211,9 @@ impl Module for SiteHosted {
     fn complete_knobs(&self, knobs: &mut ResolvedKnobs) {
         self.inner.complete_knobs(knobs);
     }
+    fn complete_knobs_in(&self, knobs: &mut ResolvedKnobs, stack: &StackFacts) {
+        self.inner.complete_knobs_in(knobs, stack);
+    }
     fn check_stack(&self, knobs: &ResolvedKnobs, stack: &StackFacts) -> Result<(), KnobRejection> {
         self.inner.check_stack(knobs, stack)
     }

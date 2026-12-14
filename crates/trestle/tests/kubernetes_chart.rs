@@ -84,19 +84,14 @@ fn the_rendered_chart_templates_and_validates() {
         assert!(manifests.contains(kind), "no {kind} in the rendered chart");
     }
     // Every Service the plan addresses by its compose name exists.
-    for service in [
-        "db",
-        "rustfs",
-        "sts-shim",
-        "unitycatalog",
-        "mlflow",
-        "envoy",
-    ] {
-        assert!(
-            manifests.contains(&format!("kind: Service\nmetadata:\n  name: {service}\n")),
-            "no Service `{service}`"
-        );
+    let has_service = |service: &str| {
+        manifests.contains(&format!("kind: Service\nmetadata:\n  name: {service}\n"))
+    };
+    for service in ["db", "rustfs", "unitycatalog", "mlflow", "envoy"] {
+        assert!(has_service(service), "no Service `{service}`");
     }
+    // RustFS isn't emulating AWS, so there is no STS shim.
+    assert!(!has_service("sts-shim"));
 
     let Some(context) = std::env::var_os("TRESTLE_TEST_KUBE_CONTEXT") else {
         eprintln!("skipping kubectl dry-run: set TRESTLE_TEST_KUBE_CONTEXT to a kube context");

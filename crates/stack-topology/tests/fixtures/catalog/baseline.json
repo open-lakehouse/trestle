@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a0df23b4a858b03342894d908d560d824bd189846d9c2f7d3c927c331289d442"
+    "digest": "sha256:a562b0d1e540565cb74fff907a5c22205493acfad92342a97ecead72f2f34a8a"
   },
   "modules": [
     {
@@ -248,7 +248,7 @@
       "id": "rustfs",
       "model": "rustfs",
       "display_name": "RustFS",
-      "summary": "Self-hosted S3-compatible object store with STS; answers the AWS S3/STS hostnames in-network.",
+      "summary": "Self-hosted S3-compatible object store with STS; can also answer the AWS S3/STS hostnames in-network.",
       "category": "storage",
       "provider_of": "object_store",
       "requires": [],
@@ -304,6 +304,16 @@
           "aliases": [
             "STS_SHIM_IMAGE"
           ],
+          "advanced": true
+        },
+        {
+          "key": "emulate_aws",
+          "title": "Emulate AWS",
+          "kind": {
+            "kind": "bool"
+          },
+          "required": false,
+          "help": "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an STS shim), for clients that only call AWS, like Unity Catalog with an IAM role credential. Off by default: the store is reached at one `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from RustFS's own STS. On by default with `puppygraph`, which reads storage only at the AWS hostnames.",
           "advanced": true
         },
         {
