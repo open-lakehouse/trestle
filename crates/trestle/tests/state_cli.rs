@@ -621,9 +621,17 @@ fn environments_and_workspaces_are_renamed_once_no_instance_is_left() {
     home.ok(&["ws", "create", "demo"]);
     home.ok(&["env", "create", "demo/dev", "--select", "unity-catalog-oss"]);
     home.ok_with_stdin(&["var", "set", "demo/dev", "--secret", "TOKEN"], "other");
-    let mut values: Vec<_> = home.keychain().values().cloned().collect();
+    // Besides the two secrets, the keychain holds the OSS server's credential key the earlier
+    // `up` minted.
+    let keychain = home.keychain();
+    let mut values: Vec<_> = keychain
+        .iter()
+        .filter(|(key, _)| !key.ends_with("/UC_SERVER_CREDENTIAL_ENCRYPTION_KEY"))
+        .map(|(_, value)| value.clone())
+        .collect();
     values.sort_by_key(|v| v.to_string());
     assert_eq!(values, ["other", "s3cr3t"]);
+    assert_eq!(keychain.len(), 3, "{keychain:?}");
 
     assert!(
         home.fails(&["env", "rename", "lab/staging", "Bad_Name"])

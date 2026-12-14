@@ -5,6 +5,7 @@ expression: out
 $ trestle ps
 no instances; `trestle up <ws>/<env>`
 $ trestle up demo/dev@1
+minted UC_SERVER_CREDENTIAL_ENCRYPTION_KEY for demo/dev
 demo/dev r1 is up as demo_dev_r1 (slot 0)
   gateway: http://localhost:9080
 $ trestle up demo/dev
