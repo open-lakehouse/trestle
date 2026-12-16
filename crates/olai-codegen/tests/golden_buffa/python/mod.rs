@@ -300,7 +300,9 @@ impl PyExampleClient {
         entity_name: String,
         tag_key: String,
     ) -> PyExampleResult<PyTagAssignment> {
-        let request = self.client.get_tag_assignment(entity_type, entity_name, tag_key);
+        let request = self
+            .client
+            .fetch_tag_assignment(entity_type, entity_name, tag_key);
         #[allow(clippy::let_unit_value)]
         let result = crate::codegen::runtime::block_on(py, request.into_future())??;
         Ok(PyTagAssignment::from(result))

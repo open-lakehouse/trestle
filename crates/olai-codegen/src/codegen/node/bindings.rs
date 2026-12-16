@@ -203,6 +203,13 @@ impl BindingBackend for NapiBackend {
                     quote! { #param_name: #ty }
                 } else {
                     let rust_type = method.field_type(p.field_type(), RenderContext::NapiParameter);
+                    let rust_type = quote! { #rust_type };
+                    // A required list or map is not an `Option`: the client takes it as is.
+                    let rust_type = if p.is_optional() || !driver::is_collection(p.field_type()) {
+                        rust_type
+                    } else {
+                        driver::strip_option(rust_type)
+                    };
                     quote! { #param_name: #rust_type }
                 }
             })
@@ -320,24 +327,10 @@ impl BindingBackend for NapiBackend {
         self.emit_unary(parts, parts.unary_method_name())
     }
 
+    /// A delete resolves like get/update: the response message as a `Buffer` when the RPC has one
+    /// (`returns (DeleteCatalogResponse)`), `()` for an `Empty` response.
     fn emit_delete(&self, parts: &ShapeParts<'_>) -> TokenStream {
-        let method_name = parts.unary_method_name();
-        let param_defs = &parts.param_defs;
-        let client_call = &parts.client_call;
-        let builder_calls = generate_builder_pattern(parts.method, false, self);
-
-        quote! {
-            #[napi(catch_unwind)]
-            pub async fn #method_name(
-                &self,
-                #(#param_defs,)*
-            ) -> napi::Result<()> {
-                let request = #client_call #(#builder_calls)*;
-                request
-                    .await
-                    .default_error()
-            }
-        }
+        self.emit_unary(parts, parts.unary_method_name())
     }
 
     fn emit_resource_accessor(&self, service: &ServiceHandler<'_>) -> Option<TokenStream> {
@@ -356,8 +349,8 @@ impl BindingBackend for NapiBackend {
 }
 
 impl NapiBackend {
-    /// Shared body for the unary (create / get-update) methods: a `Buffer` return when the method
-    /// has a response type, or `()` otherwise. Delete is `()`-only and emitted directly.
+    /// Shared body for the unary (create / get-update / delete) methods: a `Buffer` return when
+    /// the method has a response type, or `()` otherwise.
     fn emit_unary(&self, parts: &ShapeParts<'_>, method_name: Ident) -> TokenStream {
         let method = parts.method;
         let param_defs = &parts.param_defs;
@@ -379,8 +372,8 @@ impl NapiBackend {
                 }
             }
         } else {
-            // Custom POST/PATCH RPCs that target a resource can return `Empty` (e.g. a
-            // delta-commit-style `Commit`). Emit a `()` return rather than a `Buffer` of an
+            // An `Empty` response (most deletes, or a custom POST/PATCH that targets a resource,
+            // e.g. a delta-commit-style `Commit`). Emit a `()` return rather than a `Buffer` of an
             // empty message; an existence check returns its `bool`.
             let ret = method.result_type();
             quote! {

@@ -1,0 +1,2 @@
+# The NAPI bindings that each */node/build.rs generates.
+/*/node/gen/

@@ -474,11 +474,11 @@ fn generate_resource_client_class(service: &ServiceHandler<'_>) -> Option<String
     // the aggregate client.
     let mode = BindingMode::Scoped;
     for method in service.methods().filter(|m| m.is_scoped_instance_method()) {
-        methods.push_str(&match (&method.plan.request_type, method.emit_shape()) {
-            (RequestType::Get | RequestType::Update, _) => {
+        methods.push_str(&match &method.plan.request_type {
+            RequestType::Get | RequestType::Update => {
                 generate_instance_returning_method(&method, type_name, mode)
             }
-            (_, EmitShape::Delete) => generate_resource_delete_method(&method, mode),
+            // Delete and resource-targeted customs: the decoded response, or `void` for `Empty`.
             _ => generate_output_method(&method, mode),
         });
     }
@@ -613,15 +613,15 @@ fn instance_method_name(method: &MethodHandler<'_>, mode: BindingMode) -> String
     }
 }
 
-/// A get/update-style or custom method, by what the native method returns: the decoded output
-/// message, the `bool` of an existence check, or nothing.
+/// A get/update/delete-style or custom method, by what the native method returns (see the NAPI
+/// `emit_unary`): the decoded output message, the `bool` of an existence check, or nothing.
 fn generate_output_method(method: &MethodHandler<'_>, mode: BindingMode) -> String {
     match method.output_type() {
         Some(output_type) => {
             generate_instance_returning_method(method, &output_type.to_string(), mode)
         }
         None if method.is_existence_check() => generate_existence_check_method(method, mode),
-        None => generate_resource_delete_method(method, mode),
+        None => generate_void_method(method, mode),
     }
 }
 
@@ -678,7 +678,8 @@ fn generate_existence_check_method(method: &MethodHandler<'_>, mode: BindingMode
     )
 }
 
-fn generate_resource_delete_method(method: &MethodHandler<'_>, mode: BindingMode) -> String {
+/// A method whose native call resolves to nothing (an `Empty` response): `Promise<void>`.
+fn generate_void_method(method: &MethodHandler<'_>, mode: BindingMode) -> String {
     let jsdoc = format_jsdoc(method.plan.metadata.documentation.as_deref(), "  ");
     let name = instance_method_name(method, mode);
 
@@ -706,7 +707,7 @@ fn generate_resource_delete_method(method: &MethodHandler<'_>, mode: BindingMode
 /// Every method of a resource-less service is emitted here, lowered [`BindingMode::Flat`] so the
 /// signature includes all params (including path params) and forwards them to the native client
 /// method of the same (camelCased) name. The emit shape is chosen by request type:
-/// list/stream, create-with-return (or void), get/update-style returning, or delete (void).
+/// list/stream, create-with-return (or void), or get/update/delete-style returning (or void).
 fn generate_flat_method(method: &MethodHandler<'_>) -> String {
     let mode = BindingMode::Flat;
     // Flat methods never drop path params (the root client passes everything).
@@ -717,11 +718,10 @@ fn generate_flat_method(method: &MethodHandler<'_>) -> String {
             out
         }
         EmitShape::Create => generate_collection_create_method(method, false),
-        EmitShape::Delete => generate_resource_delete_method(method, mode),
-        // Get / Update / resource-targeted custom: forward all params and decode the typed response.
-        // An `Empty`-returning RPC produces a `Promise<void>`, an existence check a
+        // Get / Update / Delete / resource-targeted custom: forward all params and decode the typed
+        // response. An `Empty`-returning RPC produces a `Promise<void>`, an existence check a
         // `Promise<boolean>`.
-        EmitShape::GetUpdate => generate_output_method(method, mode),
+        EmitShape::GetUpdate | EmitShape::Delete => generate_output_method(method, mode),
     }
 }
 

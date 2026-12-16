@@ -1,0 +1,42 @@
+# The bindings half of the NAPI bindings fixture of `proto/example.bin` (see ../../README.md): the
+# NAPI-RS bindings over `node-e2e-example-client`. A root workspace member, so CI's clippy and test
+# jobs compile it; never published.
+[package]
+name = "node-e2e-example"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# An rlib, not the cdylib a Node addon is: the crate compiling is the check, so nothing needs
+# napi-build's link setup. Its (empty) unit-test binary links on Linux and macOS: napi-derive
+# leaves out its module registration under `cfg(test)`, so nothing references the N-API symbols
+# only a Node process provides.
+[lib]
+# The generated doc comments carry proto syntax, not Rust (as in olai-codegen).
+doctest = false
+
+[dependencies]
+# local crates (in alphabetical order)
+node-e2e-example-client = { path = "../client" }
+olai-http = { path = "../../../../../olai-http" }
+
+# crates.io dependencies (in alphabetical order)
+buffa = "0.7"
+futures = { workspace = true }
+napi = { version = "3", default-features = false, features = ["napi8", "async", "web_stream"] }
+napi-derive = "3"
+url = { workspace = true }
+
+[build-dependencies]
+# local crates (in alphabetical order)
+olai-codegen = { path = "../../../.." }
+
+# crates.io dependencies (in alphabetical order)
+protobuf = "3"
+
+# cargo-machete can't see these: only the code generated at build time uses them (and `napi` the
+# shared `../../error.rs` too, outside the crate's directory).
+[package.metadata.cargo-machete]
+ignored = ["buffa", "futures", "napi", "napi-derive", "olai-http", "url"]

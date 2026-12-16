@@ -2,6 +2,12 @@
 resolver = "2"
 members = [
   "crates/*",
+  # Compile check of the NAPI bindings olai-codegen generates (see its README). Members, not
+  # excluded like the other fixtures: it needs no protoc, so CI's clippy and test jobs build it.
+  "crates/olai-codegen/tests/node_e2e/edge_cases/client",
+  "crates/olai-codegen/tests/node_e2e/edge_cases/node",
+  "crates/olai-codegen/tests/node_e2e/example/client",
+  "crates/olai-codegen/tests/node_e2e/example/node",
   # Release placeholders for the npm packages under node/ (see node/Cargo.toml
   # and node/*/Cargo.toml); they have no code and are never published.
   "node",

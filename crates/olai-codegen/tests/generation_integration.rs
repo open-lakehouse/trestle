@@ -1545,3 +1545,49 @@ fn ts_scoped_client_surfaces_existence_checks() {
         "TS scoped client forwards checkKind's boolean:\n{ts}"
     );
 }
+
+/// A delete with a response message (`DeleteKind` returns `DeleteKindResponse`, #428) resolves
+/// like get/update: the native method to the message's protobuf bytes, the TS client to the
+/// decoded message. An `Empty` delete (`DeleteType`) stays `()` / `Promise<void>`.
+/// `tests/node_e2e` compiles these bindings.
+#[test]
+fn delete_returns_its_response_message() {
+    for runtime in [olai_codegen::Runtime::Prost, olai_codegen::Runtime::Buffa] {
+        let tmp = TempDir::new().unwrap();
+        let mut config = full_client_config(tmp.path());
+        config.runtime = runtime;
+        let node = tmp.path().join("node");
+        let node_ts = tmp.path().join("node_ts");
+        config.output.node = Some(node.clone());
+        config.output.node_ts = Some(node_ts.clone());
+        generate_code(&edge_case_metadata(), &config).expect("generation succeeds");
+
+        let kind = std::fs::read_to_string(node.join("kind.rs")).unwrap();
+        assert!(
+            kind.contains("pub async fn delete(&self) -> napi::Result<Buffer>")
+                && kind.contains(
+                    "request.await.map(|item| Buffer::from(item.encode_to_vec())).default_error()"
+                ),
+            "{runtime:?}: DeleteKind returns its response as a Buffer:\n{kind}"
+        );
+        let variety = std::fs::read_to_string(node.join("variety.rs")).unwrap();
+        assert!(
+            variety.contains("pub async fn delete(&self) -> napi::Result<()>"),
+            "{runtime:?}: the Empty DeleteType returns ():\n{variety}"
+        );
+
+        let ts = read_all(&node_ts);
+        for part in [
+            "async delete(): Promise<DeleteKindResponse> {",
+            "return fromBinary(DeleteKindResponseSchema, await this.inner.delete());",
+            "async delete(): Promise<void> {",
+        ] {
+            assert!(
+                ts.contains(part),
+                "{runtime:?}: TS client has `{part}`:\n{ts}"
+            );
+        }
+        let client = node_ts.join("client.ts");
+        support::assert_ts_parses(&client, &std::fs::read_to_string(&client).unwrap());
+    }
+}

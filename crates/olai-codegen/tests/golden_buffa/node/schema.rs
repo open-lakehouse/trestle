@@ -56,9 +56,9 @@ impl NapiSchemaClient {
     }
 
     #[napi(catch_unwind)]
-    pub async fn delete(&self) -> napi::Result<()> {
+    pub async fn delete(&self) -> napi::Result<Buffer> {
         let request = self.client.delete();
-        request.await.default_error()
+        request.await.map(|item| Buffer::from(item.encode_to_vec())).default_error()
     }
 }
 
