@@ -203,6 +203,13 @@ impl BindingBackend for NapiBackend {
                     quote! { #param_name: #ty }
                 } else {
                     let rust_type = method.field_type(p.field_type(), RenderContext::NapiParameter);
+                    let rust_type = quote! { #rust_type };
+                    // A required list or map is not an `Option`: the client takes it as is.
+                    let rust_type = if p.is_optional() || !driver::is_collection(p.field_type()) {
+                        rust_type
+                    } else {
+                        driver::strip_option(rust_type)
+                    };
                     quote! { #param_name: #rust_type }
                 }
             })

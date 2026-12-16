@@ -10,6 +10,7 @@ use quote::{format_ident, quote};
 use super::{BindingBackend, ShapeParts};
 use crate::analysis::{EmitShape, RequestParam};
 use crate::codegen::{BindingMode, MethodHandler, ServiceHandler};
+use crate::parsing::types::{BaseType, UnifiedType};
 
 /// Build the [`ShapeParts`] for `method` in `mode`, pulling the language-specific param defs and
 /// client call from the backend. Borrows `method` for the lifetime of the returned struct.
@@ -106,11 +107,38 @@ pub(crate) fn root_client_methods(
 }
 
 /// The Rust client method a binding of `method` calls in `mode`, and whether the binding drops the
-/// path params (a scoped client supplies them).
+/// path params (a scoped client supplies them). A flat binding calls the aggregate root client,
+/// which names its methods by [`MethodHandler::binding_method_name`] (an OpenAPI `operation_id`
+/// when set, e.g. `fetch_tag_assignment` for `GetTagAssignment`), not by the RPC.
 pub(crate) fn client_method(method: &MethodHandler<'_>, mode: BindingMode) -> (Ident, bool) {
     match mode {
         BindingMode::Scoped => (method.plan.resource_client_method(), true),
-        BindingMode::Flat => (method.plan.base_method_ident(), false),
+        BindingMode::Flat => (method.binding_method_name(), false),
+    }
+}
+
+/// Whether `ty` is a list or a map. Bindings render one as `Option<…>` (absent vs empty) unless
+/// the param is required.
+pub(crate) fn is_collection(ty: &UnifiedType) -> bool {
+    ty.is_repeated || matches!(ty.base_type, BaseType::Map(..))
+}
+
+/// `T` for a rendered `Option<T>`; any other type unchanged.
+pub(crate) fn strip_option(ty: TokenStream) -> TokenStream {
+    let Ok(syn::Type::Path(path)) = syn::parse2::<syn::Type>(ty.clone()) else {
+        return ty;
+    };
+    let Some(last) = path.path.segments.last() else {
+        return ty;
+    };
+    match &last.arguments {
+        syn::PathArguments::AngleBracketed(args) if last.ident == "Option" => {
+            match args.args.first() {
+                Some(syn::GenericArgument::Type(inner)) => quote! { #inner },
+                _ => ty,
+            }
+        }
+        _ => ty,
     }
 }
 

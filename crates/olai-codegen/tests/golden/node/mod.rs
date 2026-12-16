@@ -113,7 +113,7 @@ impl NapiExampleClient {
     #[napi(catch_unwind)]
     pub async fn list_by_tags(
         &self,
-        tags: Option<Vec<String>>,
+        tags: Vec<String>,
         max_results: i32,
     ) -> napi::Result<Buffer> {
         let request = self.client.list_by_tags(tags, max_results);
@@ -245,7 +245,9 @@ impl NapiExampleClient {
         entity_name: String,
         tag_key: String,
     ) -> napi::Result<Buffer> {
-        let request = self.client.get_tag_assignment(entity_type, entity_name, tag_key);
+        let request = self
+            .client
+            .fetch_tag_assignment(entity_type, entity_name, tag_key);
         request.await.map(|item| Buffer::from(item.encode_to_vec())).default_error()
     }
 

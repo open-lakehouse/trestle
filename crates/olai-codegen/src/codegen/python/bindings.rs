@@ -811,7 +811,7 @@ impl SetterRender for PyBackend<'_> {
         with_method: &Ident,
     ) -> TokenStream {
         let ty = setter.field_type;
-        let collection = is_collection(ty);
+        let collection = driver::is_collection(ty);
         if let Some(json) = json_param(ty) {
             let value = if collection {
                 let items =
@@ -881,10 +881,10 @@ fn python_param_defs(method: &MethodHandler<'_>, mode: BindingMode) -> Vec<Token
             let rust_type = method.field_type(&p.ty, RenderContext::PythonParameter);
             let py_type = wrap_param_type(&p.ty, &rust_type);
             // A required list or map is not an `Option`.
-            let py_type = if p.optional || !is_collection(&p.ty) {
+            let py_type = if p.optional || !driver::is_collection(&p.ty) {
                 py_type
             } else {
-                strip_option(py_type)
+                driver::strip_option(py_type)
             };
             quote! { #param_name: #py_type }
         })
@@ -1050,35 +1050,11 @@ fn wrap_param_type(ty: &UnifiedType, rendered: &syn::Type) -> TokenStream {
     inner
 }
 
-/// Whether a param is a list or a map.
-fn is_collection(ty: &UnifiedType) -> bool {
-    ty.is_repeated || matches!(ty.base_type, BaseType::Map(..))
-}
-
-/// `T` for a rendered `Option<T>`; any other type unchanged.
-fn strip_option(ty: TokenStream) -> TokenStream {
-    let Ok(syn::Type::Path(path)) = syn::parse2::<syn::Type>(ty.clone()) else {
-        return ty;
-    };
-    let Some(last) = path.path.segments.last() else {
-        return ty;
-    };
-    match &last.arguments {
-        syn::PathArguments::AngleBracketed(args) if last.ident == "Option" => {
-            match args.args.first() {
-                Some(syn::GenericArgument::Type(inner)) => quote! { #inner },
-                _ => ty,
-            }
-        }
-        _ => ty,
-    }
-}
-
 /// Convert the Python-side value `expr` of a required param into what the Rust client takes.
 /// Scalars pass through.
 fn convert_param_value(ty: &UnifiedType, expr: TokenStream) -> TokenStream {
     if let Some(json) = json_param(ty) {
-        if is_collection(ty) {
+        if driver::is_collection(ty) {
             return super::model_conversions::json_from_py(json, ty, expr, true);
         }
         let from_py = super::model_conversions::json_from_py_fn(json);
