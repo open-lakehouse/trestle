@@ -283,7 +283,8 @@ then depends on `olai-http` and `futures` too.
 
 In `trestle.yaml`, `package` and `module` sit under `clients.python` and the rest under
 `clients.python.options`. `tests/rest_client_e2e` runs a client and Python bindings with all of
-these against a server.
+these against a server. `tests/python_e2e`, a root workspace member, compiles the bindings of
+`example.bin` and `example_edge_cases.bin` in every CI build.
 
 ## Examples
 

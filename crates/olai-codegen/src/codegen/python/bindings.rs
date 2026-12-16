@@ -652,8 +652,10 @@ impl BindingBackend for PyBackend<'_> {
         self.single(parts, parts.unary_method_name(), wrap_single_output(method))
     }
 
+    /// A delete returns like get/update: the response message's wrapper when the RPC has one
+    /// (`returns (DeleteCatalogResponse)`), `None` for an `Empty` response.
     fn emit_delete(&self, parts: &ShapeParts<'_>) -> TokenStream {
-        self.single(parts, parts.unary_method_name(), None)
+        self.emit_get_update(parts)
     }
 
     fn emit_resource_accessor(&self, service: &ServiceHandler<'_>) -> Option<TokenStream> {

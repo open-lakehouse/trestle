@@ -164,7 +164,14 @@ fn get_return_type_documentation(method: &MethodHandler<'_>) -> String {
         return String::new();
     }
     match &method.plan.request_type {
-        RequestType::Delete => String::new(),
+        // A delete returns its response message (an `Empty` one nothing, above), which isn't the
+        // resource.
+        RequestType::Delete => method
+            .output_message()
+            .and_then(|message| message.documentation.as_deref())
+            .map(clean_and_format_description)
+            .filter(|doc| !doc.is_empty())
+            .unwrap_or_else(|| "The response of the delete.".to_string()),
         // The list method returns the items themselves; the items field says what they are.
         RequestType::List => method
             .list_output_field()

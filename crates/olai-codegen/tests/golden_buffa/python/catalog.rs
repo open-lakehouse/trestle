@@ -40,11 +40,13 @@ impl PyCatalogClient {
         Ok(PyCatalog::from(result))
     }
 
-    pub fn delete(&self, py: Python) -> PyExampleResult<()> {
+    /// Returns:
+    ///     The response of the delete.
+    pub fn delete(&self, py: Python) -> PyExampleResult<PyDeleteCatalogResponse> {
         let request = self.client.delete();
         #[allow(clippy::let_unit_value)]
         let result = crate::codegen::runtime::block_on(py, request.into_future())??;
-        Ok(result)
+        Ok(PyDeleteCatalogResponse::from(result))
     }
 
     /// Resource-targeted custom GET (path param, not a collection method) — exercises surfacing a custom
