@@ -202,7 +202,8 @@ fn json_conversions() -> TokenStream {
         pub struct PyJson<H>(::pyo3::Py<::pyo3::PyAny>, ::core::marker::PhantomData<H>);
 
         impl<H> PyJson<H> {
-            fn new(object: ::pyo3::Py<::pyo3::PyAny>) -> Self {
+            /// `object`, typed `H`. `pub`: a proto whose JSON fields are only inputs uses none.
+            pub fn new(object: ::pyo3::Py<::pyo3::PyAny>) -> Self {
                 Self(object, ::core::marker::PhantomData)
             }
         }
