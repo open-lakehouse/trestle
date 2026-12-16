@@ -1,0 +1,40 @@
+# The bindings half of the Python bindings fixture of `proto/example.bin` (see ../../README.md): the
+# PyO3 bindings over `python-e2e-example-client`. A root workspace member, so CI's clippy and test
+# jobs compile it; never published.
+[package]
+name = "python-e2e-example"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# An rlib, not the cdylib an extension module is: the crate compiling is the check.
+[lib]
+# The generated doc comments carry proto syntax, not Rust (as in olai-codegen).
+doctest = false
+
+[dependencies]
+# local crates (in alphabetical order)
+olai-http = { path = "../../../../../olai-http" }
+python-e2e-example-client = { path = "../client", features = ["python"] }
+
+# crates.io dependencies (in alphabetical order)
+futures = { workspace = true }
+# `extension-module` (see `src/lib.rs` and ../../README.md): no test binary links libpython.
+pyo3 = { version = "0.30", features = ["experimental-inspect", "extension-module"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+url = { workspace = true }
+
+[build-dependencies]
+# local crates (in alphabetical order)
+olai-codegen = { path = "../../../.." }
+
+# crates.io dependencies (in alphabetical order)
+protobuf = "3"
+
+# cargo-machete can't see these: only the code generated at build time uses them.
+[package.metadata.cargo-machete]
+ignored = ["futures", "olai-http", "pyo3", "pyo3-async-runtimes", "python-e2e-example-client", "serde_json", "tokio", "url"]

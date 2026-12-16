@@ -1,0 +1,45 @@
+# The client half of the Python bindings fixture of `proto/example_edge_cases.bin` (see ../../README.md): the buffa
+# models with their PyO3 wrappers (the `python` feature) and the REST client. A root workspace
+# member, so CI's clippy and test jobs compile it; never published.
+[package]
+name = "python-e2e-edge-cases-client"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The generated doc comments carry proto syntax, not Rust (as in olai-codegen).
+doctest = false
+
+[features]
+# The PyO3 wrappers of the models (`models::_gen::pyo3_impls`, gated on `python`).
+python = ["dep:pyo3"]
+
+[dependencies]
+# local crates (in alphabetical order)
+olai-http = { path = "../../../../../olai-http" }
+
+# crates.io dependencies (in alphabetical order)
+buffa = { version = "0.7", features = ["json"] }
+buffa-types = { version = "0.7", features = ["json"] }
+futures = { workspace = true }
+# `extension-module` (see `src/lib.rs` and ../../README.md): no test binary links libpython.
+pyo3 = { version = "0.30", features = ["experimental-inspect", "extension-module"], optional = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+
+[build-dependencies]
+# local crates (in alphabetical order)
+olai-codegen = { path = "../../../.." }
+
+# crates.io dependencies (in alphabetical order)
+buffa-build = "0.7"
+protobuf = "3"
+
+# cargo-machete can't see these: only the code generated at build time uses them.
+[package.metadata.cargo-machete]
+ignored = ["buffa", "buffa-types", "futures", "olai-http", "pyo3", "reqwest", "serde", "serde_json", "url"]

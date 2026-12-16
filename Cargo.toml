@@ -8,6 +8,12 @@ members = [
   "crates/olai-codegen/tests/node_e2e/edge_cases/node",
   "crates/olai-codegen/tests/node_e2e/example/client",
   "crates/olai-codegen/tests/node_e2e/example/node",
+  # The same for the PyO3 bindings (see its README). Needs a `python3` (or `PYO3_PYTHON`) to
+  # build, as pyo3 does, but no libpython: nothing links against it.
+  "crates/olai-codegen/tests/python_e2e/edge_cases/client",
+  "crates/olai-codegen/tests/python_e2e/edge_cases/python",
+  "crates/olai-codegen/tests/python_e2e/example/client",
+  "crates/olai-codegen/tests/python_e2e/example/python",
   # Release placeholders for the npm packages under node/ (see node/Cargo.toml
   # and node/*/Cargo.toml); they have no code and are never published.
   "node",
