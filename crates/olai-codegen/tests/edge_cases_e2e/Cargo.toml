@@ -1,0 +1,44 @@
+# Opt-in proof that the client olai-codegen generates for `proto/example_edge_cases.proto`
+# compiles against real buffa models, and that its list pagination works with the plain proto3
+# paging fields that file declares (`int32 max_results`, `string page_token`,
+# `string next_page_token`).
+#
+# Excluded from the root workspace like buffa_e2e (see the root Cargo.toml `exclude` list), so
+# `buffa`/`buffa-build` and `protoc` stay out of the default build. Run it explicitly:
+#
+#     cargo test --manifest-path crates/olai-codegen/tests/edge_cases_e2e/Cargo.toml
+#
+# An empty `[workspace]` table keeps the crate self-contained in any checkout (see buffa_e2e).
+[workspace]
+
+[package]
+name = "edge-cases-e2e"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# crates.io dependencies (in alphabetical order)
+buffa = { version = "0.7", features = ["json"] }
+buffa-types = { version = "0.7", features = ["json"] }
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[build-dependencies]
+# local crates (in alphabetical order)
+olai-codegen = { path = "../../" }
+
+# crates.io dependencies (in alphabetical order)
+buffa-build = "0.7"
+protobuf = "3"
+
+# cargo-machete can't see these: only the code generated at build time uses them.
+[package.metadata.cargo-machete]
+ignored = ["buffa", "buffa-types", "reqwest", "serde", "serde_json", "url"]
