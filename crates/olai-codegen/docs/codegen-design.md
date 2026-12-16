@@ -75,7 +75,8 @@ resource-based param derivation.
 `Empty` returns are handled per-emitter from `MethodHandler::output_type()` being
 `None`: the Python emitter (`PyOutput::Unit`) returns `PyResult<()>` from blocking methods
 and resolves awaitables to `None`; the TS/Node emitters likewise yield `Promise<void>` /
-`napi::Result<()>`.
+`napi::Result<()>`. A delete is no exception: with a response message it returns that
+message like get/update (`Buffer` natively, decoded in TS), with `Empty` nothing.
 
 ### Generated Rust aggregate root client
 

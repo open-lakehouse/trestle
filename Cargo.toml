@@ -21,6 +21,8 @@ exclude = [
   "crates/olai-codegen/tests/rest_client_e2e",
   # Opt-in compile + pagination check of the `example_edge_cases.proto` client; needs protoc.
   "crates/olai-codegen/tests/edge_cases_e2e",
+  # Opt-in compile check of the NAPI bindings of `example_edge_cases.proto` (no protoc needed).
+  "crates/olai-codegen/tests/node_e2e",
   # Reference example: a self-contained scaffolded app with its own workspace.
   # Built on its own, never by the root build.
   "examples/*",

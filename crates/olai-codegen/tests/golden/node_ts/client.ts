@@ -164,9 +164,9 @@ export class CatalogClient {
     } catch (e) { throw parseNativeError(e); }
   }
 
-  async delete(): Promise<void> {
+  async delete(): Promise<DeleteCatalogResponse> {
     try {
-      await this.inner.delete();
+      return fromBinary(DeleteCatalogResponseSchema, await this.inner.delete());
     } catch (e) { throw parseNativeError(e); }
   }
 
@@ -204,9 +204,9 @@ export class SchemaClient {
     } catch (e) { throw parseNativeError(e); }
   }
 
-  async delete(): Promise<void> {
+  async delete(): Promise<DeleteSchemaResponse> {
     try {
-      await this.inner.delete();
+      return fromBinary(DeleteSchemaResponseSchema, await this.inner.delete());
     } catch (e) { throw parseNativeError(e); }
   }
 
