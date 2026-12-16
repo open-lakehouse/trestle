@@ -2156,3 +2156,34 @@ fn rustfs_answers_the_aws_hostnames_through_the_gateway_tls_listener() {
     assert!(!gw.fragment.contains("aliases:") && !gw.fragment.contains("gateway-certs"));
     assert!(!render_all(&az).unwrap().envoy.contains("emulated_tls"));
 }
+
+#[test]
+fn omnigent_database_password_stays_out_of_the_uri() {
+    use olai_stack_topology::ModuleId;
+    // Its own model keys, so the plan needs no MLflow.
+    let mut sel = Selection::modules(["omnigent"]);
+    sel.knob_overrides.insert(
+        ModuleId::from("omnigent"),
+        [("upstream".to_string(), "keys".to_string())].into(),
+    );
+    let p = baseline_catalog()
+        .plan(&sel, &PlanCtx::default())
+        .expect("plan succeeds");
+    let (_, out) = olai_stack_topology::render_all(&p)
+        .unwrap()
+        .modules
+        .into_iter()
+        .find(|(id, _)| id == &ModuleId::from("omnigent"))
+        .expect("Omnigent is in the render set");
+    let env = &out
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("/.env/omnigent.env"))
+        .expect("Omnigent env file")
+        .contents;
+    assert!(
+        env.contains("DATABASE_URL=postgresql://postgres@db:5432/omnigent\n"),
+        "{env}"
+    );
+    assert!(env.contains("\nPGPASSWORD="), "{env}");
+}
