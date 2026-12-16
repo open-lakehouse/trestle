@@ -99,13 +99,13 @@ impl ListCatalogsBuilder {
 
     /// Convert paginated request into stream of results
     pub fn into_stream(self) -> BoxStr<'static, Result<Catalog>> {
-        let remaining = self.request.max_results;
+        let remaining = Some(self.request.max_results).filter(|r| *r > 0);
         let stream = stream_paginated(
                 (self, remaining),
                 move |(mut builder, mut remaining), page_token| async move {
-                    builder.request.page_token = page_token;
-                    if remaining.is_some() {
-                        builder.request.max_results = remaining;
+                    builder.request.page_token = page_token.unwrap_or_default();
+                    if let Some(rem) = remaining {
+                        builder.request.max_results = rem;
                     }
                     let mut res = builder.client.list_catalogs(&builder.request).await?;
                     if let Some(ref mut rem) = remaining {
@@ -115,7 +115,7 @@ impl ListCatalogsBuilder {
                     let next_page_token = if remaining.is_some_and(|r| r <= 0) {
                         None
                     } else {
-                        res.next_page_token.clone()
+                        Some(res.next_page_token.clone()).filter(|t| !t.is_empty())
                     };
                     Ok((res, (builder, remaining), next_page_token))
                 },

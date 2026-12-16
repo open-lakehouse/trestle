@@ -19,6 +19,8 @@ exclude = [
   "crates/olai-codegen/tests/buffa_e2e",
   # Opt-in REST client end-to-end fixture; needs protoc like buffa_e2e.
   "crates/olai-codegen/tests/rest_client_e2e",
+  # Opt-in compile + pagination check of the `example_edge_cases.proto` client; needs protoc.
+  "crates/olai-codegen/tests/edge_cases_e2e",
   # Reference example: a self-contained scaffolded app with its own workspace.
   # Built on its own, never by the root build.
   "examples/*",

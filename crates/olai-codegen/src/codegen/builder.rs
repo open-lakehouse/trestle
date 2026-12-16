@@ -555,16 +555,51 @@ fn generate_into_stream_impl(
         quote! { stream.boxed() }
     };
 
+    // The paging fields are either proto3 `optional` (`Option<T>`) or plain (`T`, AIP-158), where
+    // zero / the empty string means unset. The loop works on `Option`s (`remaining`, the cursor),
+    // so wrap the plain fields on the way in and unwrap them on the way out.
+    let PagingFields {
+        max_results_optional,
+        page_token_optional,
+        next_page_token_optional,
+    } = paging_fields(&method);
+    let initial_remaining = if max_results_optional {
+        quote! { self.request.max_results }
+    } else {
+        quote! { Some(self.request.max_results).filter(|r| *r > 0) }
+    };
+    let set_page_token = if page_token_optional {
+        quote! { builder.request.page_token = page_token; }
+    } else {
+        quote! { builder.request.page_token = page_token.unwrap_or_default(); }
+    };
+    let set_max_results = if max_results_optional {
+        quote! {
+            if remaining.is_some() {
+                builder.request.max_results = remaining;
+            }
+        }
+    } else {
+        quote! {
+            if let Some(rem) = remaining {
+                builder.request.max_results = rem;
+            }
+        }
+    };
+    let next_page_token = if next_page_token_optional {
+        quote! { res.next_page_token.clone() }
+    } else {
+        quote! { Some(res.next_page_token.clone()).filter(|t| !t.is_empty()) }
+    };
+
     Ok(quote! {
         /// Convert paginated request into stream of results
         pub fn into_stream(self) -> BoxStr<'static, Result<#output_type_ident>> {
-            let remaining = self.request.max_results;
+            let remaining = #initial_remaining;
             let stream = stream_paginated((self, remaining), move |(mut builder, mut remaining), page_token| async move {
-                builder.request.page_token = page_token;
+                #set_page_token
                 // Request only the items still wanted, and keep no more than that.
-                if remaining.is_some() {
-                    builder.request.max_results = remaining;
-                }
+                #set_max_results
                 let mut res = builder.client.#client_method_name(&builder.request).await?;
                 if let Some(ref mut rem) = remaining {
                     res.#item_field_ident.truncate((*rem).max(0) as usize);
@@ -573,7 +608,7 @@ fn generate_into_stream_impl(
                 let next_page_token = if remaining.is_some_and(|r| r <= 0) {
                     None
                 } else {
-                    res.next_page_token.clone()
+                    #next_page_token
                 };
                 Ok((res, (builder, remaining), next_page_token))
             })
@@ -582,6 +617,35 @@ fn generate_into_stream_impl(
             #boxer
         }
     })
+}
+
+/// Whether each paging field of a List method is proto3 `optional` (`Option<T>`) or plain (`T`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PagingFields {
+    /// The request's `max_results`.
+    max_results_optional: bool,
+    /// The request's `page_token`.
+    page_token_optional: bool,
+    /// The response's `next_page_token`.
+    next_page_token_optional: bool,
+}
+
+/// Read the presence of the paging fields off the List method's request and response messages.
+/// A field the message doesn't declare counts as `optional`, the shape `into_stream` assumed
+/// before plain fields were handled.
+fn paging_fields(method: &MethodHandler<'_>) -> PagingFields {
+    fn is_optional(message: Option<&crate::parsing::MessageInfo>, name: &str) -> bool {
+        message
+            .and_then(|m| m.fields.iter().find(|f| f.name == name))
+            .is_none_or(|f| f.unified_type.is_optional)
+    }
+    let input = method.input_message();
+    let output = method.output_message();
+    PagingFields {
+        max_results_optional: is_optional(input, "max_results"),
+        page_token_optional: is_optional(input, "page_token"),
+        next_page_token_optional: is_optional(output, "next_page_token"),
+    }
 }
 
 #[cfg(test)]
