@@ -2,8 +2,8 @@
 //! `proto/example_edge_cases.proto`, mounted as a client crate mounts them, for the bindings of
 //! the node crate.
 
-// The generated code addresses the models as `node_e2e_client::models::…`, here too.
-extern crate self as node_e2e_client;
+// The generated code addresses the models as `node_e2e_edge_cases_client::models::…`, here too.
+extern crate self as node_e2e_edge_cases_client;
 
 pub mod models {
     include!(concat!(env!("OUT_DIR"), "/models/_include.rs"));

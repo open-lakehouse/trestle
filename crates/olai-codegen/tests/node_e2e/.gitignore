@@ -1,4 +1,2 @@
-/target
-/Cargo.lock
-# The NAPI bindings that node/build.rs generates.
-/node/gen/
+# The NAPI bindings that each */node/build.rs generates.
+/*/node/gen/
