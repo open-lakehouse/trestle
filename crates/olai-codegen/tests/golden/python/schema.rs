@@ -53,11 +53,13 @@ impl PySchemaClient {
         Ok(PySchema::from(result))
     }
 
-    pub fn delete(&self, py: Python) -> PyExampleResult<()> {
+    /// Returns:
+    ///     The response of the delete.
+    pub fn delete(&self, py: Python) -> PyExampleResult<PyDeleteSchemaResponse> {
         let request = self.client.delete();
         #[allow(clippy::let_unit_value)]
         let result = crate::codegen::runtime::block_on(py, request.into_future())??;
-        Ok(result)
+        Ok(PyDeleteSchemaResponse::from(result))
     }
 }
 

@@ -76,7 +76,8 @@ resource-based param derivation.
 `None`: the Python emitter (`PyOutput::Unit`) returns `PyResult<()>` from blocking methods
 and resolves awaitables to `None`; the TS/Node emitters likewise yield `Promise<void>` /
 `napi::Result<()>`. A delete is no exception: with a response message it returns that
-message like get/update (`Buffer` natively, decoded in TS), with `Empty` nothing.
+message like get/update (its `Py*` wrapper in Python, `Buffer` natively, decoded in TS), with
+`Empty` nothing. The fixtures `tests/node_e2e` and `tests/python_e2e` compile the bindings.
 
 ### Generated Rust aggregate root client
 

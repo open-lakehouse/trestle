@@ -1591,3 +1591,43 @@ fn delete_returns_its_response_message() {
         support::assert_ts_parses(&client, &std::fs::read_to_string(&client).unwrap());
     }
 }
+
+/// A Python delete with a response message (`DeleteKind` returns `DeleteKindResponse`) returns
+/// it like get/update, its `_async` twin a future of it; an `Empty` delete (`DeleteType`)
+/// returns `None`. The stubs follow from the Rust types (`experimental-inspect`).
+/// `tests/python_e2e` compiles these bindings.
+#[test]
+fn python_delete_returns_its_response_message() {
+    for runtime in [olai_codegen::Runtime::Prost, olai_codegen::Runtime::Buffa] {
+        let tmp = TempDir::new().unwrap();
+        let mut config = cloud_python_config(tmp.path());
+        config.runtime = runtime;
+        let python = tmp.path().join("python");
+        generate_code(&edge_case_metadata(), &config).expect("generation succeeds");
+        assert_client_files_parse(&python);
+
+        let kind = std::fs::read_to_string(python.join("kind.rs")).unwrap();
+        for part in [
+            "pub fn delete(&self, py: Python) -> PyExampleResult<PyDeleteKindResponse>",
+            "Ok(PyDeleteKindResponse::from(result))",
+            "PyFuture<'py, PyDeleteKindResponse>",
+            // The docstring (and so the stub) documents the return too.
+            "/// Returns:\n    ///     The response of the delete.",
+        ] {
+            assert!(
+                kind.contains(part),
+                "{runtime:?}: DeleteKind binding has `{part}`:\n{kind}"
+            );
+        }
+        let variety = std::fs::read_to_string(python.join("variety.rs")).unwrap();
+        for part in [
+            "pub fn delete(&self, py: Python) -> PyExampleResult<()>",
+            "PyFuture<'py, crate::codegen::py_future::NoResult>",
+        ] {
+            assert!(
+                variety.contains(part),
+                "{runtime:?}: the Empty DeleteType binding has `{part}`:\n{variety}"
+            );
+        }
+    }
+}
