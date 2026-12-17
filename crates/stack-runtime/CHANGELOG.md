@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.28](https://github.com/open-lakehouse/trestle/compare/olai-stack-runtime-v0.0.27...olai-stack-runtime-v0.0.28) - 2026-12-17
+
+### Added
+
+- ship and guide rendered environments without the CLI (#601)
+
 ## [0.0.25](https://github.com/open-lakehouse/trestle/compare/olai-stack-runtime-v0.0.24...olai-stack-runtime-v0.0.25) - 2026-12-14
 
 ### Added
