@@ -73,6 +73,29 @@ describe("outside edges", () => {
   test("an internal uses edge stays unlabelled", () => {
     expect(edgeLabel(uses("mlflow", "postgres"))).toBeUndefined();
   });
+
+  test("clients reaching a hosted store directly name its protocol", () => {
+    const direct: TopologyEdgeDto = {
+      key: "access:@clients→vast:443",
+      kind: "access",
+      from: "@clients",
+      to: "vast",
+      host_port: 443,
+      protocol: "S3",
+    };
+    expect(edgeLabel(direct)).toBe("S3");
+    expect(edgeTitle(direct, new Set(["envoy"]))).toBe(
+      "Clients reach vast directly over S3 on :443",
+    );
+    const surface: TopologyEdgeDto = {
+      key: "access:@clients→envoy:9080",
+      kind: "access",
+      from: "@clients",
+      to: "envoy",
+      host_port: 9080,
+    };
+    expect(edgeLabel(surface)).toBe(":9080");
+  });
 });
 
 describe("cloud frames", () => {

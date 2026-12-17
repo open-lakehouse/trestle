@@ -181,7 +181,7 @@ const EDGE_KINDS = Object.keys(EDGE_STYLE) as TopologyEdgeKind[];
 export function edgeLabel(e: TopologyEdgeDto): string | undefined {
   switch (e.kind) {
     case "access":
-      return `:${e.host_port}`;
+      return e.protocol ?? `:${e.host_port}`;
     case "route":
       return undefined;
     case "authenticates":
@@ -200,6 +200,8 @@ export function edgeLabel(e: TopologyEdgeDto): string | undefined {
 export function edgeTitle(e: TopologyEdgeDto, gateways: Set<string>): string {
   switch (e.kind) {
     case "access":
+      if (e.protocol)
+        return `Clients reach ${e.to} directly over ${e.protocol} on :${e.host_port}`;
       return gateways.has(e.to)
         ? `Clients reach the gateway's surface on :${e.host_port}`
         : `Clients reach ${e.to} directly on :${e.host_port}`;

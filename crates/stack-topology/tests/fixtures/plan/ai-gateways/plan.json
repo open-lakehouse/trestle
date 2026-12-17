@@ -289,6 +289,14 @@
         "gated": false
       },
       {
+        "kind": "access",
+        "key": "access:@clients→neon-storage:443",
+        "from": "@clients",
+        "to": "neon-storage",
+        "host_port": 443,
+        "protocol": "S3"
+      },
+      {
         "kind": "uses",
         "key": "uses:omnigent→postgres:relational_db",
         "from": "omnigent",

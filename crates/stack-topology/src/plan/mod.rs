@@ -1084,6 +1084,9 @@ pub struct Plan {
     /// Whether the plan was made with secrets ([`PlanCtx::secrets`]): only then does
     /// [`secret_values`](Self::secret_values) tell which rendered files hold one.
     pub(crate) secrets_resolved: bool,
+    /// Each hosted provider's coordinates for clients (see [`HostedConnection::client_env`](hosted::HostedConnection::client_env)),
+    /// from its connection with secrets resolved: written to the client environment.
+    pub(crate) hosted_client_env: BTreeMap<ModuleId, Vec<(&'static str, String)>>,
     /// Each module's typed render data — its knobs, connections, readiness gates, provisioned
     /// objects and (for the gateway) published ports and TLS. Together with
     /// [`injected`](Self::injected) this is everything a deploy target renders a module from
@@ -1675,6 +1678,10 @@ fn plan_env(selection: &Selection, catalog: &Catalog, ctx: &PlanCtx) -> Result<P
         hosted: std::mem::take(&mut settled.hosted.resources),
         secret_values: std::mem::take(&mut settled.hosted.secret_values),
         secrets_resolved: ctx.secrets.is_some(),
+        hosted_client_env: std::mem::take(&mut settled.hosted.modules)
+            .into_iter()
+            .map(|(id, resolved)| (id, resolved.client_env))
+            .collect(),
         bindings: bound.bindings,
         gateway: routed.gateway,
         provisioned: settled.provisioned,

@@ -107,12 +107,19 @@ fn edge_parts<'a>(
     edge: &'a TopologyEdgeDto,
 ) -> (&'a str, &'a str, &'static str, String) {
     match edge {
+        // A hosted service reached directly is named by its protocol, a surface by its port.
         TopologyEdgeDto::Access {
             from,
             to,
             host_port,
+            protocol,
             ..
-        } => (from, to, "-->", format!(":{host_port}")),
+        } => (
+            from,
+            to,
+            "-->",
+            protocol.clone().unwrap_or_else(|| format!(":{host_port}")),
+        ),
         TopologyEdgeDto::Route {
             from,
             to,
@@ -248,6 +255,14 @@ mod tests {
                     from: CLIENTS_NODE_ID.into(),
                     to: "envoy".into(),
                     host_port: 8080,
+                    protocol: None,
+                },
+                TopologyEdgeDto::Access {
+                    key: "d".into(),
+                    from: CLIENTS_NODE_ID.into(),
+                    to: "hosted-blob".into(),
+                    host_port: 443,
+                    protocol: Some("Azure Blob".into()),
                 },
                 TopologyEdgeDto::Route {
                     key: "r".into(),
@@ -306,6 +321,7 @@ mod tests {
         n5["<b>hosted-blob</b>"]:::external
     end
     n0 -->|":8080"| n1
+    n0 -->|"Azure Blob"| n5
     n1 -->|"/api, /ui 🔒"| n2
     n1 -.->|"authn"| n3
     n1 -.->|"authz"| n3

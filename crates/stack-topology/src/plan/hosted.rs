@@ -767,8 +767,10 @@ impl HostedConnection {
     }
 
     /// The coordinates a *client* of this resource (an app, a notebook) loads to reach it, as
-    /// `(env var, value)` — never a credential, and never a value holding a `${VAR}` reference
-    /// (the client environment is written unresolved and shared).
+    /// `(env var, value)`: never a credential, and never a value still holding a `${VAR}`
+    /// reference. The planner takes them from the connection with secrets resolved, so an
+    /// endpoint or region read from a variable (a VAST cluster's, a Neon branch's) reaches
+    /// clients once [`PlanCtx::secrets`](super::PlanCtx::secrets) supplies it.
     pub(super) fn client_env(&self) -> Vec<(&'static str, String)> {
         let coordinates = match self {
             HostedConnection::Postgres { .. } => vec![],
@@ -1059,6 +1061,9 @@ pub(super) struct ResolvedHosted {
     pub template: Option<ConnectionTemplate>,
     /// The origin its services are reached at.
     pub origin: String,
+    /// The coordinates its clients load (see [`HostedConnection::client_env`]), secrets
+    /// resolved.
+    pub client_env: Vec<(&'static str, String)>,
 }
 
 /// The hosted providers in the graph, resolved: the per-module [`ResolvedHosted`]s plus every
@@ -1161,6 +1166,7 @@ pub(super) fn resolve_hosted(
             ResolvedHosted {
                 template: connection.template(),
                 origin: connection.origin(),
+                client_env: connection.client_env(),
             },
         );
         out.resources.insert(module.clone(), resource);

@@ -1,9 +1,10 @@
 //! The `vast` hosted object store: a VAST Data cluster's S3-compatible DataStore, brought with
 //! its endpoint and keys, behind Unity Catalog.
 
+use olai_stack_topology::projection::{CLIENTS_NODE_ID, TopologyEdgeDto, graph_dto};
 use olai_stack_topology::{
     HostedConnection, HostedResource, HostedVendor, MaterializedOutput, ModuleId, Plan, PlanCtx,
-    PlanError, Secrets, Selection, baseline_catalog,
+    PlanError, Secrets, Selection, Vantage, baseline_catalog,
 };
 
 fn selection() -> Selection {
@@ -181,4 +182,62 @@ fn the_deploy_step_creates_the_buckets_at_the_endpoint() {
         "{script}"
     );
     assert!(!script.contains("aws iam"), "{script}");
+}
+
+/// The `Access` edges into `to`, as `(port, protocol)`.
+fn access_to(plan: &Plan, to: &str) -> Vec<(u16, Option<String>)> {
+    graph_dto(plan)
+        .edges
+        .into_iter()
+        .filter_map(|e| match e {
+            TopologyEdgeDto::Access {
+                from,
+                to: t,
+                host_port,
+                protocol,
+                ..
+            } if from == CLIENTS_NODE_ID && t == to => Some((host_port, protocol)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn clients_reach_the_store_directly() {
+    let plan = plan(&selection(), Some(secrets("https://vip.vast.example.com"))).unwrap();
+    // Straight to the cluster, past the gateway: the vended credentials are signed for its host.
+    assert_eq!(access_to(&plan, "vast"), [(443, Some("S3".into()))]);
+    assert!(!access_to(&plan, "envoy").is_empty());
+    for vantage in [Vantage::Host, Vantage::Container] {
+        let env = plan.client_env(vantage);
+        assert_eq!(
+            env.get("AWS_ENDPOINT_URL_S3"),
+            Some("https://vip.vast.example.com")
+        );
+        // Coordinates only, never the keys.
+        assert!(
+            env.iter()
+                .all(|(_, v)| !v.contains("vast-key") && !v.contains("vast-secret"))
+        );
+    }
+}
+
+#[test]
+fn an_endpoint_on_another_port_is_reached_there() {
+    let plan = plan(
+        &selection(),
+        Some(secrets("https://vip.vast.example.com:8443")),
+    )
+    .unwrap();
+    assert_eq!(access_to(&plan, "vast"), [(8443, Some("S3".into()))]);
+}
+
+#[test]
+fn a_preview_draws_the_edge_but_writes_no_unresolved_endpoint() {
+    let plan = plan(&selection(), None).unwrap();
+    assert_eq!(access_to(&plan, "vast"), [(443, Some("S3".into()))]);
+    assert_eq!(
+        plan.client_env(Vantage::Host).get("AWS_ENDPOINT_URL_S3"),
+        None
+    );
 }

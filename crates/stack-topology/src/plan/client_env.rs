@@ -58,10 +58,13 @@ pub(super) fn resolve_client_env(plan: &Plan, from: Vantage) -> Result<InjectedE
             env.set(key, resolved);
         }
         // A hosted provider's coordinates depend on its configured connection, not the module.
-        if let Some(hosted) = plan.hosted.get(module.id()) {
-            for (key, value) in hosted.connection.client_env() {
-                env.set(key, value);
-            }
+        for (key, value) in plan
+            .hosted_client_env
+            .get(module.id())
+            .into_iter()
+            .flatten()
+        {
+            env.set(*key, value.clone());
         }
     }
     Ok(env)
