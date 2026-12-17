@@ -443,9 +443,9 @@ fn direct_access(plan: &Plan, nodes: &[GraphNodeDto]) -> Vec<TopologyEdgeDto> {
         let Some(binding) = plan.bindings.get(module.id()) else {
             continue;
         };
-        for (_, value) in module
+        for value in module
             .client_env_in(&binding.knobs, &plan.stack_facts)
-            .iter()
+            .values()
         {
             if let crate::ClientValue::Endpoint {
                 module: owner,
