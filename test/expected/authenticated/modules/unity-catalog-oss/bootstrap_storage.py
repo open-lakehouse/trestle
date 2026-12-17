@@ -2,7 +2,7 @@
 
 Each `location` line in /storage.txt becomes a storage credential and an external location
 over its bucket: an AWS IAM role for a store at the AWS hostnames, or an S3-compatible store's
-own keys and role, with the location at its endpoint, path-style. A `catalog` line becomes a
+own keys (and role, when it has an STS), with the location at its endpoint, path-style. A `catalog` line becomes a
 catalog whose managed storage sits under the first location. Objects that already exist are left alone, so this
 runs on every `up`. It then stays up, healthy, so `docker compose up --wait` returns only once
 storage is registered.
@@ -71,6 +71,17 @@ def main() -> None:
                             "access_key_id": key_id,
                             "secret_access_key": secret,
                             "role_arn": role_arn,
+                        }
+                    }
+                    location |= {"endpoint": endpoint, "path_style_access": True}
+                elif flavour == "s3_keys":
+                    # No STS: UC vends the endpoint only, or these keys themselves when the
+                    # server's static-key vending is on (see server.properties).
+                    endpoint, key_id, secret = rest
+                    body = {
+                        "s3_compatible_access_key": {
+                            "access_key_id": key_id,
+                            "secret_access_key": secret,
                         }
                     }
                     location |= {"endpoint": endpoint, "path_style_access": True}
