@@ -90,7 +90,7 @@ the stack, or the stack can use one a cloud already runs:
 | Role | In the stack | Hosted |
 | --- | --- | --- |
 | `relational_db` | `postgres` | `hosted-postgres` (RDS, Azure Database for PostgreSQL, Neon, …) |
-| `object_store` | `rustfs`, `azurite` | `aws-s3` (or an S3-compatible endpoint), `azure-storage` |
+| `object_store` | `rustfs`, `azurite` | `aws-s3` (or an S3-compatible endpoint), `neon-storage`, `vast`, `azure-storage` |
 
 Select a hosted provider in place of the in-stack one. Selecting two providers for one role
 is a `ConflictingRoleProviders` error. Nothing is rendered for a hosted provider, and the
@@ -106,6 +106,7 @@ depend on its `vendor`:
 | `postgres` | `azure-postgres` | `az postgres flexible-server` creates the server, saves its host |
 | `s3` | `aws-s3` (default) | creates the buckets, and an IAM user with a key scoped to them |
 | `s3` | `generic` | creates the buckets through an S3-compatible endpoint |
+| `s3` | `vast` (the `vast` module's default) | creates the buckets on a VAST cluster's tenant VIP, with the stack's key unless the AWS CLI has its own |
 | `azure_blob` | `azure-storage` (default) | creates the ADLS Gen2 account and containers, saves its connection string |
 
 The managed Postgres vendors connect with `sslmode=require` (set `ssl_mode` on the connection
@@ -113,7 +114,11 @@ to override). A vendor also sets the node's `cloud` label when the selection set
 Unconfigured, a hosted
 provider reads its ecosystem's usual env vars (`PGHOST`/`PGUSER`/`PGPASSWORD`,
 `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `AZURE_STORAGE_ACCOUNT`/
-`AZURE_STORAGE_CONNECTION_STRING`). To configure one, add it under `[selection.hosted]`:
+`AZURE_STORAGE_CONNECTION_STRING`). `neon-storage` and `vast` read their own
+(`NEON_S3_*`, and `VAST_S3_ENDPOINT`/`VAST_S3_ACCESS_KEY_ID`/`VAST_S3_SECRET_ACCESS_KEY`). VAST
+has no free tier, so bring a cluster's endpoint and an S3 user's keys; its STS answers only over
+HTTPS, so a `role_arn` needs an `https://` endpoint. To configure one, add it under
+`[selection.hosted]`:
 
 ```toml
 [selection]

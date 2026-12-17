@@ -1,6 +1,13 @@
 {%- set v = hosted.values -%}
 region={{ v.region | shell }}
 endpoint=({% if v.endpoint %}--endpoint-url {{ v.endpoint | shell }}{% endif %})
+{%- if hosted.vendor == "vast" %}
+# A VAST S3 user's key creates its buckets: the stack's, unless the AWS CLI has its own.
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] && [ -z "${AWS_PROFILE:-}" ]; then
+  export AWS_ACCESS_KEY_ID="${{ '{' }}{{ hosted.vars.access_key_id }}{{ '}' }}"
+  export AWS_SECRET_ACCESS_KEY="${{ '{' }}{{ hosted.vars.secret_access_key }}{{ '}' }}"
+fi
+{%- endif %}
 for bucket in {% for r in hosted.resources %}{{ r | shell }} {% endfor %}; do
   if aws s3api head-bucket --bucket "$bucket" ${endpoint[@]+"${endpoint[@]}"} 2>/dev/null; then
     echo "bucket $bucket exists"
