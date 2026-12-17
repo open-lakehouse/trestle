@@ -556,7 +556,9 @@ function describeConnection(
   const text = (() => {
     switch (e.kind) {
       case "access":
-        return `Clients reach it on :${e.host_port}`;
+        return e.protocol
+          ? `Clients reach it directly over ${e.protocol}`
+          : `Clients reach it on :${e.host_port}`;
       case "route":
         return outgoing
           ? `Exposes ${name(e.to)} on :${e.host_port}${e.gated ? " (sign-in)" : ""}`

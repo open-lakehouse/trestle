@@ -18,7 +18,9 @@
 //!   Without a gateway ([`Plan::has_gateway`]) there are no surfaces: clients reach each
 //!   component directly on its own host port, and a gateway kept only to answer emulated
 //!   hostnames in-network is a helper of the component that needs it, so it has no node.
-//! - **Edges** — clients reaching each surface (or component, without a gateway), the gateway routing to each backend, the gateway
+//! - **Edges** — clients reaching each surface (or component, without a gateway) and, directly,
+//!   each hosted object store and each hosted service the client environment addresses, the
+//!   gateway routing to each backend, the gateway
 //!   delegating authentication to the identity provider and authorization to the policy engine,
 //!   and each component *using* the capability it demanded (a relational DB, an object store)
 //!   from the provider the planner chose.
@@ -249,16 +251,23 @@ pub struct ProvisionedDto {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TopologyEdgeDto {
     /// Clients reach one of the gateway's surfaces, or, without a gateway, a component
-    /// directly on one of its published ports.
+    /// directly on one of its published ports. Clients also reach a hosted service directly,
+    /// gateway or not: a hosted object store (with the credentials Unity Catalog vends), or a
+    /// hosted service the client environment addresses.
     Access {
         /// The edge's stable key (`kind:from→to:qualifier`).
         key: String,
         /// Always [`CLIENTS_NODE_ID`].
         from: String,
-        /// The gateway component, or without a gateway the component reached.
+        /// The gateway component, or the component reached directly.
         to: String,
-        /// The host port reached: the surface's listener, or the component's published port.
+        /// The port reached: the surface's listener, the component's published port, or a
+        /// hosted service's port.
         host_port: u16,
+        /// What clients speak to a hosted service they reach directly (`S3`, `Azure Blob`,
+        /// `HTTP`). `None` for a surface or a published port.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        protocol: Option<String>,
     },
     /// The gateway forwards part of one surface to a backend. The routed endpoints are that
     /// [`SurfaceDto`]'s `exposes` entries for `to`.
@@ -422,6 +431,82 @@ fn protocol(connection: &Connection, full: bool) -> String {
             None => "SQL".to_string(),
         },
     }
+}
+
+/// The [`Access`](TopologyEdgeDto::Access) edges of clients reaching a hosted service directly,
+/// in dependency order: one to each hosted object store, and one to each hosted service a
+/// client-environment entry addresses.
+fn direct_access(plan: &Plan, nodes: &[GraphNodeDto]) -> Vec<TopologyEdgeDto> {
+    // The (module, service) pairs some client-environment entry addresses.
+    let mut addressed: Vec<(&str, String)> = Vec::new();
+    for module in &plan.graph.nodes {
+        let Some(binding) = plan.bindings.get(module.id()) else {
+            continue;
+        };
+        for (_, value) in module
+            .client_env_in(&binding.knobs, &plan.stack_facts)
+            .iter()
+        {
+            if let crate::ClientValue::Endpoint {
+                module: owner,
+                service,
+                ..
+            } = value
+            {
+                let owner = owner.as_ref().unwrap_or(module.id());
+                let Some(owner) = plan.graph.module(owner) else {
+                    continue;
+                };
+                addressed.push((owner.id().as_str(), service.clone()));
+            }
+        }
+    }
+    let mut edges = Vec::new();
+    for module in &plan.graph.nodes {
+        let id = module.id().as_str();
+        if !nodes.iter().any(|n| n.id == id) {
+            continue;
+        }
+        let reached = plan
+            .services
+            .get(module.id())
+            .into_iter()
+            .flatten()
+            .find_map(|spec| {
+                let Placement::External { origin, .. } = &spec.placement else {
+                    return None;
+                };
+                let protocol = if spec.role.as_str() == Role::OBJECT_STORE {
+                    module
+                        .provides()
+                        .resource_kinds
+                        .values()
+                        .next()
+                        .map_or_else(|| "S3".to_string(), |t| protocol(&t.0, false))
+                } else if addressed.iter().any(|(m, s)| *m == id && *s == spec.name) {
+                    "HTTP".to_string()
+                } else {
+                    return None;
+                };
+                // The origin carries the port (a `${VAR}` one, before secrets resolve, doesn't
+                // parse: the endpoint's declared port stands in).
+                let port = url::Url::parse(origin)
+                    .ok()
+                    .and_then(|u| u.port_or_known_default())
+                    .or_else(|| spec.endpoints.first().map(|e| e.internal_port))?;
+                Some((port, protocol))
+            });
+        if let Some((host_port, protocol)) = reached {
+            edges.push(TopologyEdgeDto::Access {
+                key: String::new(),
+                from: CLIENTS_NODE_ID.to_string(),
+                to: id.to_string(),
+                host_port,
+                protocol: Some(protocol),
+            });
+        }
+    }
+    edges
 }
 
 /// The node an egress route's upstream is drawn as, when no module of the stack serves it: the
@@ -1014,6 +1099,7 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
                 from: CLIENTS_NODE_ID.to_string(),
                 to,
                 host_port,
+                protocol: None,
             });
         }
     } else if let Some(gw) = &gateway_module {
@@ -1025,6 +1111,7 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
                     from: CLIENTS_NODE_ID.to_string(),
                     to: gw.clone(),
                     host_port: surface.host_port,
+                    protocol: None,
                 });
             }
         }
@@ -1070,6 +1157,14 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
             });
         }
     }
+    // Clients reach a hosted service directly, never through the gateway: it is outside the
+    // environment, and the credentials Unity Catalog vends for a hosted store are signed for its
+    // own host.
+    let direct = direct_access(plan, &nodes);
+    if !direct.is_empty() && !nodes.iter().any(|n| n.id == CLIENTS_NODE_ID) {
+        nodes.insert(0, clients());
+    }
+    edges.extend(direct);
     edges.extend(uses);
     // Every active platform-feature integration, but the gateway's identity and policy ones
     // (its authenticates / authorizes edges) and those taken through the gateway.
@@ -1665,6 +1760,63 @@ mod tests {
             Some("unityCatalogServer")
         );
         assert_eq!(node(&g, CLIENTS_NODE_ID).model, None);
+    }
+
+    /// The direct (protocol-labelled) `Access` edges, as `(to, port, protocol)`.
+    fn direct(g: &GraphDto) -> Vec<(&str, u16, &str)> {
+        g.edges
+            .iter()
+            .filter_map(|e| match e {
+                TopologyEdgeDto::Access {
+                    to,
+                    host_port,
+                    protocol: Some(p),
+                    ..
+                } => Some((to.as_str(), *host_port, p.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn clients_reach_a_hosted_store_directly_past_the_gateway() {
+        let g = graph_dto(&plan(&Selection::modules([
+            "envoy",
+            "postgres",
+            "aws-s3",
+            "unity-catalog-oss",
+        ])));
+        assert_eq!(direct(&g), [("aws-s3", 443, "S3")]);
+        // The gateway still fronts the catalog, and has no S3 listener for the store.
+        assert!(g.edges.iter().any(|e| matches!(
+            e, TopologyEdgeDto::Access { to, protocol: None, .. } if to == "envoy"
+        )));
+        assert!(!g.edges.iter().any(|e| matches!(
+            e, TopologyEdgeDto::Route { to, .. } if to == "aws-s3"
+        )));
+        let key = g
+            .edges
+            .iter()
+            .find(|e| e.endpoints() == (CLIENTS_NODE_ID, "aws-s3"))
+            .map(TopologyEdgeDto::key);
+        assert_eq!(key, Some("access:@clients→aws-s3:443"));
+    }
+
+    #[test]
+    fn without_a_gateway_clients_still_reach_a_hosted_store() {
+        let selection = Selection {
+            gateway: crate::GatewaySettings::DIRECT,
+            ..Selection::modules(["postgres", "aws-s3", "unity-catalog-oss"])
+        };
+        let g = graph_dto(&plan(&selection));
+        assert_eq!(g.nodes[0].id, CLIENTS_NODE_ID);
+        assert_eq!(direct(&g), [("aws-s3", 443, "S3")]);
+    }
+
+    #[test]
+    fn an_in_stack_store_is_reached_through_the_gateway() {
+        let g = graph_dto(&plan(&lakehouse(false)));
+        assert!(direct(&g).is_empty(), "{:?}", direct(&g));
     }
 
     #[test]

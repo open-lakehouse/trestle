@@ -609,3 +609,27 @@ fn olai_pdp_as_a_function_plans_without_a_release() {
         "no deploy repository without a release"
     );
 }
+
+#[test]
+fn clients_reach_the_branch_directly() {
+    let plan = plan(&hybrid(), Some(branch())).unwrap();
+    let edges = edges(&plan);
+    // The branch's storage, with the credentials Unity Catalog vends, and the functions the
+    // client environment addresses: never through the stack's gateway.
+    for to in ["neon-storage", "unity-catalog-rs", "headwaters"] {
+        assert!(
+            has_edge(&edges, "@clients", "access", to),
+            "{to} in {edges:?}"
+        );
+    }
+    // The database is the services' own: clients don't reach it.
+    assert!(!has_edge(&edges, "@clients", "access", "hosted-postgres"));
+    // The storage's coordinates come from the branch, its keys stay out.
+    let env = plan.client_env(Vantage::Host);
+    assert_eq!(
+        env.get("AWS_ENDPOINT_URL_S3"),
+        Some("https://br-x.storage.example.neon.tech")
+    );
+    assert_eq!(env.get("AWS_REGION"), Some("eu-central-1"));
+    assert!(env.iter().all(|(_, v)| v != "key-id" && v != "s3-secret"));
+}

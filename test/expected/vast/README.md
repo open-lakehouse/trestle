@@ -19,6 +19,7 @@ flowchart LR
     n0 -->|":9080"| n1
     n1 -->|"/api/2.1/unity-catalog, /unity-catalog"| n4
     n1 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow"| n5
+    n0 -->|"S3"| n3
     n4 -->|"PostgreSQL: unitycatalog"| n2
     n4 -->|"S3: unity · token"| n3
     n5 -->|"PostgreSQL: mlflow"| n2

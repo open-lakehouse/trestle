@@ -24,6 +24,9 @@ flowchart LR
     n1 -->|"/omnigent"| n4
     n1 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow"| n6
     n1 -->|"/api/2.1/unity-catalog"| n8
+    n0 -->|"HTTP"| n2
+    n0 -->|"S3"| n5
+    n0 -->|"HTTP"| n8
     n4 -->|"PostgreSQL: omnigent · token"| n3
     n6 -->|"PostgreSQL: mlflow · token"| n3
     n6 -->|"S3: mlflow · token"| n5

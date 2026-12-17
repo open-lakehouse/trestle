@@ -415,7 +415,15 @@ export type EdgeAuth = "native" | "token" | "injected";
  *  `TopologyEdgeDto`, serde tag "kind"). `key` (`kind:from→to:qualifier`) is
  *  unique within its graph and stable across re-plans. */
 export type TopologyEdgeDto = { key: string } & (
-  | { kind: "access"; from: string; to: string; host_port: number }
+  | {
+      kind: "access";
+      from: string;
+      to: string;
+      host_port: number;
+      /** What clients speak to a hosted service they reach directly (`S3`,
+       *  `Azure Blob`, `HTTP`); absent for a surface or a published port. */
+      protocol?: string;
+    }
   | {
       kind: "route";
       from: string;
