@@ -90,7 +90,7 @@ the stack, or the stack can use one a cloud already runs:
 | Role | In the stack | Hosted |
 | --- | --- | --- |
 | `relational_db` | `postgres` | `hosted-postgres` (RDS, Azure Database for PostgreSQL, Neon, …) |
-| `object_store` | `rustfs`, `azurite` | `aws-s3` (or an S3-compatible endpoint), `neon-storage`, `vast`, `azure-storage` |
+| `object_store` | `rustfs`, `minio-aistor`, `azurite` | `aws-s3` (or an S3-compatible endpoint), `neon-storage`, `vast`, `azure-storage` |
 
 Select a hosted provider in place of the in-stack one. Selecting two providers for one role
 is a `ConflictingRoleProviders` error. Nothing is rendered for a hosted provider, and the
@@ -375,7 +375,7 @@ must be a 0.8 or later build too.
   there is no schema step.
 - **Storage.** With `storage_bootstrap = "api"` (the default), `unitycatalog-storage` registers a
   storage credential and an external location per bucket. Which kind follows the object store:
-  - **S3-compatible** (RustFS by default, or a hosted store at an endpoint outside
+  - **S3-compatible** (RustFS by default, `minio-aistor`, or a hosted store at an endpoint outside
     `amazonaws.com`): an `s3_compatible_access_key` credential with the store's keys and its
     role, and a location at the store's endpoint with path-style access. UC vends path-scoped
     sessions straight from the store's STS, with no shim. A hosted store without a `role_arn`
@@ -384,6 +384,12 @@ must be a 0.8 or later build too.
   - **AWS IAM role** (RustFS with `emulate_aws = true`, or `aws-s3` on Amazon S3): an `aws_iam_role`
     credential. UC calls the AWS STS and S3 hostnames, which RustFS answers in-network through
     the gateway's TLS listener and an STS shim. The session policies keep their KMS statements.
+- **MinIO AIStor.** `minio-aistor` is an in-stack alternative to RustFS, reached the same way.
+  AIStor denies every S3 call without a license; its free one covers a single node. Set it as
+  `AISTOR_LICENSE` (README.md says where to get it), which Compose passes through to the
+  server. MinIO refuses STS `AssumeRole` with the root keys, so its init creates the buckets and
+  a user allowed only them, and consumers get that user's keys. It doesn't answer the AWS
+  hostnames, so it conflicts with `puppygraph`.
 - **Credential encryption key.** UC seals the stored storage secrets under
   `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` (32 random bytes, base64), read from the environment of
   the process that starts the stack. `trestle up` generates one the first time and keeps it.

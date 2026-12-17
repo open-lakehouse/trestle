@@ -30,6 +30,8 @@ fn selections() -> Vec<Selection> {
         "mlflow",
     ]);
     let bare_store = Selection::modules(["envoy", "rustfs"]);
+    // MinIO AIStor in place of RustFS (it can't serve PuppyGraph, so not in `everything`).
+    let aistor = Selection::modules(["envoy", "postgres", "minio-aistor", "unity-catalog-oss"]);
     // RustFS emulating AWS, with its STS shim.
     let mut emulated_store = Selection::modules(["envoy", "rustfs"]);
     emulated_store.knob_overrides.insert(
@@ -78,6 +80,7 @@ fn selections() -> Vec<Selection> {
     );
     vec![
         everything,
+        aistor,
         azure,
         bare_store,
         emulated_store,

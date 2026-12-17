@@ -71,7 +71,31 @@ fn local_credentials_leave_no_trace_in_the_tree() {
     assert!(out.files.iter().any(|f| f.sensitive));
     let (out, env) = out.into_launch_env().unwrap();
     assert_clean(&out, &values);
-    for value in &values {
+    // MinIO AIStor's keys are in a stack with MinIO AIStor (below); it can't serve PuppyGraph.
+    let aistor = |i: &usize| LOCAL_CREDENTIALS[*i].module == "minio-aistor";
+    for (_, value) in values.iter().enumerate().filter(|(i, _)| !aistor(i)) {
+        assert!(
+            env.vars().values().any(|v| v.contains(value.as_str())),
+            "{value} lost"
+        );
+    }
+    // MinIO AIStor instead of RustFS.
+    let selection = Selection::modules([
+        "envoy",
+        "postgres",
+        "minio-aistor",
+        "mlflow",
+        "unity-catalog-oss",
+    ]);
+    let (out, env) = catalog
+        .plan(&selection, &PlanCtx::default())
+        .unwrap()
+        .materialize()
+        .unwrap()
+        .into_launch_env()
+        .unwrap();
+    assert_clean(&out, &values);
+    for (_, value) in values.iter().enumerate().filter(|(i, _)| aistor(i)) {
         assert!(
             env.vars().values().any(|v| v.contains(value.as_str())),
             "{value} lost"

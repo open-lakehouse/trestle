@@ -36,6 +36,30 @@
             "min_len": 8
           },
           {
+            "description": "MinIO AIStor root user",
+            "key": "aistor_root_user",
+            "max_len": 20,
+            "min_len": 3
+          },
+          {
+            "description": "MinIO AIStor root password",
+            "key": "aistor_root_password",
+            "max_len": 40,
+            "min_len": 8
+          },
+          {
+            "description": "MinIO AIStor access key of the stack's user",
+            "key": "aistor_access_key",
+            "max_len": 20,
+            "min_len": 3
+          },
+          {
+            "description": "MinIO AIStor secret key of the stack's user",
+            "key": "aistor_secret_key",
+            "max_len": 40,
+            "min_len": 8
+          },
+          {
             "description": "Authelia session secret",
             "key": "authelia_session_secret",
             "max_len": 128,
@@ -382,6 +406,65 @@
               }
             ],
             "summary": "Self-hosted S3-compatible object store with STS; can also answer the AWS S3/STS hostnames in-network."
+          },
+          {
+            "category": "storage",
+            "conflicts_with": [
+              "puppygraph"
+            ],
+            "display_name": "MinIO AIStor",
+            "helpers": [
+              {
+                "kind": "init",
+                "name": "minio-aistor-init"
+              }
+            ],
+            "hosted": null,
+            "id": "minio-aistor",
+            "knobs": [
+              {
+                "advanced": true,
+                "aliases": [
+                  "AISTOR_IMAGE"
+                ],
+                "default": "quay.io/minio/aistor/minio:RELEASE.2026-09-19T17-05-25Z",
+                "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+                "key": "image",
+                "kind": {
+                  "kind": "string"
+                },
+                "required": false,
+                "title": "MinIO AIStor image"
+              },
+              {
+                "advanced": true,
+                "aliases": [
+                  "AISTOR_MC_IMAGE"
+                ],
+                "default": "quay.io/minio/aistor/mc:RELEASE.2026-09-19T15-24-59Z",
+                "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+                "key": "mc_image",
+                "kind": {
+                  "kind": "string"
+                },
+                "required": false,
+                "title": "MinIO client image (bucket and user init)"
+              }
+            ],
+            "model": "minioAistor",
+            "provider_of": "object_store",
+            "requires": [],
+            "resource_kinds": [
+              "object_store"
+            ],
+            "resource_nouns": [
+              {
+                "kind": "object_store",
+                "plural": "buckets",
+                "singular": "bucket"
+              }
+            ],
+            "summary": "MinIO's S3-compatible object store with STS, on its free single-node license."
           },
           {
             "category": "storage",

@@ -1,0 +1,77 @@
+# MinIO AIStor (S3 + STS) + one-shot bucket and user init
+{#- Without a gateway the store holds its one name itself (`aliases`), on the same port inside and out. #}
+{%- set port = env.HOST_PORT_S3 if aliases else 9000 %}
+services:
+  minio:
+    image: {{ knobs.image }}
+    restart: unless-stopped
+    env_file:
+      - path: ./modules/minio-aistor/.env/minio.env
+        format: raw
+    environment:
+      # The license key, passed through from the process that starts the stack and never
+      # written here. The server reads `MINIO_LICENSE` as a path, so the entrypoint writes the
+      # key to that file first; without one, every S3 call is denied.
+      AISTOR_LICENSE:
+      MINIO_LICENSE: /tmp/minio.license
+      MINIO_SITE_REGION: us-east-1
+    entrypoint:
+      - "sh"
+      - "-c"
+      - |
+        if [ -z "$${AISTOR_LICENSE:-}" ]; then
+          echo "AISTOR_LICENSE is not set: MinIO AIStor denies every S3 call without a license (see README.md)." >&2
+          exit 1
+        fi
+        printf '%s' "$$AISTOR_LICENSE" > "$$MINIO_LICENSE"
+        unset AISTOR_LICENSE
+        exec /usr/bin/docker-entrypoint.sh "$$@"
+      - "--"
+    command: ["minio", "server", "/data", "--address", ":{{ port }}", "--console-address", ":9001"]
+    expose:
+      - "{{ port }}"
+{%- if aliases %}
+    networks:
+      default:
+        # The store's one endpoint, which the host resolves too (`*.localhost` is loopback).
+        aliases:
+{%- for h in aliases %}
+          - {{ h }}
+{%- endfor %}
+{%- endif %}
+{%- if published_ports %}
+    ports:
+{%- for p in published_ports %}
+      - "{{ p.host }}:{{ p.container }}"
+{%- endfor %}
+{%- endif %}
+    volumes:
+      - minio-aistor-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://localhost:{{ port }}/minio/health/live || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+{%- if objects %}
+
+  # Creates the buckets, and the user consumers sign in as, allowed only those buckets: MinIO
+  # refuses STS AssumeRole with the root keys.
+  minio-aistor-init:
+    image: {{ knobs.mc_image }}
+    restart: on-failure
+    depends_on:
+      minio:
+        condition: service_healthy
+    env_file:
+      - path: ./modules/minio-aistor/.env/minio.env
+        format: raw
+    environment:
+      MINIO_ENDPOINT: http://minio:{{ port }}
+    configs:
+      - source: minio_aistor_init
+        target: /init.sh
+    entrypoint: ["sh", "/init.sh"]
+{%- endif %}
+
+volumes:
+  minio-aistor-data:

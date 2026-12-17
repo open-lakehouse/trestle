@@ -1,5 +1,5 @@
 //! The credentials the in-stack services run with: the Postgres password, the RustFS root
-//! keys, Authelia's signing and encryption secrets.
+//! keys, MinIO AIStor's root and stack user keys, Authelia's signing and encryption secrets.
 //!
 //! The baseline catalog defaults each one to a fixed, publicly known development value, so a
 //! render is reproducible. A consumer that ships the rendered environment somewhere (e.g. a
@@ -52,6 +52,15 @@ pub const POSTGRES_PASSWORD: &str = "postgres_password";
 pub const RUSTFS_ACCESS_KEY: &str = "rustfs_access_key";
 /// The RustFS root secret key.
 pub const RUSTFS_SECRET_KEY: &str = "rustfs_secret_key";
+/// The MinIO AIStor root user.
+pub const AISTOR_ROOT_USER: &str = "aistor_root_user";
+/// The MinIO AIStor root password.
+pub const AISTOR_ROOT_PASSWORD: &str = "aistor_root_password";
+/// The access key of the MinIO AIStor user the stack's consumers use (MinIO refuses STS
+/// `AssumeRole` with the root keys).
+pub const AISTOR_ACCESS_KEY: &str = "aistor_access_key";
+/// The secret key of that user.
+pub const AISTOR_SECRET_KEY: &str = "aistor_secret_key";
 /// The secret Authelia signs session cookies with.
 pub const AUTHELIA_SESSION_SECRET: &str = "authelia_session_secret";
 /// The key Authelia encrypts its storage with.
@@ -82,6 +91,38 @@ pub const LOCAL_CREDENTIALS: &[LocalCredential] = &[
         module: "rustfs",
         description: "RustFS root secret key",
         default: "rustfs-root-secret",
+        min_len: 8,
+        max_len: 40,
+    },
+    LocalCredential {
+        key: AISTOR_ROOT_USER,
+        module: "minio-aistor",
+        description: "MinIO AIStor root user",
+        default: "aistor-root",
+        min_len: 3,
+        max_len: 20,
+    },
+    LocalCredential {
+        key: AISTOR_ROOT_PASSWORD,
+        module: "minio-aistor",
+        description: "MinIO AIStor root password",
+        default: "aistor-root-secret",
+        min_len: 8,
+        max_len: 40,
+    },
+    LocalCredential {
+        key: AISTOR_ACCESS_KEY,
+        module: "minio-aistor",
+        description: "MinIO AIStor access key of the stack's user",
+        default: "aistor-stack",
+        min_len: 3,
+        max_len: 20,
+    },
+    LocalCredential {
+        key: AISTOR_SECRET_KEY,
+        module: "minio-aistor",
+        description: "MinIO AIStor secret key of the stack's user",
+        default: "aistor-stack-secret",
         min_len: 8,
         max_len: 40,
     },

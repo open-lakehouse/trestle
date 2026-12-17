@@ -28,6 +28,10 @@ pub const POSTGRES: &str = "postgres:18";
 pub const RUSTFS: &str = "rustfs/rustfs:1.0.6";
 /// One-shot S3 bucket initializer for RustFS.
 pub const RUSTFS_INIT: &str = "amazon/aws-cli:latest";
+/// MinIO AIStor S3-compatible object store with STS (runs on a free single-node license).
+pub const AISTOR: &str = "quay.io/minio/aistor/minio:RELEASE.2026-09-19T17-05-25Z";
+/// The MinIO client, for MinIO AIStor's one-shot bucket and user init.
+pub const AISTOR_MC: &str = "quay.io/minio/aistor/mc:RELEASE.2026-09-19T15-24-59Z";
 /// The Python runtime for RustFS's STS policy shim.
 pub const STS_SHIM: &str = "python:3.15-alpine";
 /// One-shot that mints the gateway's local CA (needs `openssl` and the JDK's `keytool`).

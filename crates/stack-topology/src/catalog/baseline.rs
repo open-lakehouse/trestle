@@ -163,6 +163,7 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         neon_auth(),
         postgres(credentials),
         rustfs(credentials),
+        minio_aistor(credentials),
         azurite(),
         hosted_postgres(),
         aws_s3(),
@@ -185,7 +186,7 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         opa(),
         // After `opa`, so `policy = true` keeps picking the gateway's engine.
         olai_pdp(),
-    ] as [Arc<dyn Module>; 27])
+    ] as [Arc<dyn Module>; 28])
     .with_default_provider(Role::OBJECT_STORE, "rustfs")
     .with_default_provider(Role::RELATIONAL_DB, "postgres")
     .with_default_provider(Role::EXPERIMENT_TRACKING, "mlflow")
@@ -1542,6 +1543,194 @@ fn rustfs_env(access_key: &str, secret_key: &str) -> String {
          STS_ACCESS_KEY={access_key}\n\
          STS_SECRET_KEY={secret_key}\n"
     )
+}
+
+/// The secret holding MinIO AIStor's license (the key downloaded from MinIO's SUBNET portal).
+pub const AISTOR_LICENSE: &str = "AISTOR_LICENSE";
+
+/// `minio-aistor` — MinIO AIStor, the S3-compatible object store with STS, on its free
+/// single-node license. Like RustFS it is reached as itself ([`Module::s3_compatible_in`]):
+/// one endpoint, `http://s3.<label>.localhost:<port>`, path-style, through the gateway's
+/// dedicated listener, so Unity Catalog vends path-scoped credentials from AIStor's own STS.
+///
+/// AIStor refuses every S3 call without a license, so the license is a required secret,
+/// [`AISTOR_LICENSE`], passed through from the process that starts the stack and written to a
+/// file inside the container (the server reads `MINIO_LICENSE` as a path). MinIO also refuses
+/// STS `AssumeRole` with the root keys, so the one-shot init creates the buckets and a user
+/// allowed only them, and consumers get that user's keys. It never answers the AWS
+/// hostnames, so it doesn't serve `puppygraph`.
+fn minio_aistor(credentials: &LocalCredentials) -> Arc<dyn Module> {
+    let root_user = credentials.get(credentials::AISTOR_ROOT_USER);
+    let root_password = credentials.get(credentials::AISTOR_ROOT_PASSWORD);
+    let access_key = credentials.get(credentials::AISTOR_ACCESS_KEY);
+    let secret_key = credentials.get(credentials::AISTOR_SECRET_KEY);
+    let mut provides = Provides {
+        helpers: vec![HelperService::init("minio-aistor-init")],
+        secrets: vec![DeclaredSecret::required(
+            AISTOR_LICENSE,
+            "The MinIO AIStor license key: free for a single node, from MinIO's SUBNET portal \
+             (https://subnet.min.io, Deployments → License Key). Without it the server denies \
+             every S3 call.",
+        )],
+        deploy: vec![DeployStepSpec::new(
+            "license",
+            DeployPhase::Configure,
+            "Set the MinIO AIStor license",
+            include_str!("../../templates/modules/minio-aistor/license.deploy.md.jinja"),
+        )],
+        ..Provides::default()
+    };
+    provides.resource_kinds.insert(
+        Role::OBJECT_STORE.into(),
+        ConnectionTemplate(Connection::ObjectStore {
+            uri: "s3://{name}".into(),
+            bucket: "{name}".into(),
+            // Rewritten to the store's dedicated gateway listener, and named
+            // `s3.<label>.localhost` on compose (see `Endpoint::shared_host`).
+            endpoint: "http://minio:9000".into(),
+            credential: ObjectStoreCredential::S3 {
+                access_key_id: access_key.into(),
+                secret_access_key: secret_key.into(),
+                region: "us-east-1".into(),
+                // MinIO ignores the role and scopes a session to the user's policy; any
+                // well-formed ARN lets a consumer AssumeRole.
+                role_arn: Some("arn:aws:iam::000000000000:role/local-storage".into()),
+            },
+            tls_trust: None,
+            s3_compatible: false,
+        }),
+    );
+    // The buckets and the stack's user exist only once `minio-aistor-init` completes.
+    provides.ready_gate = Some(ReadyGate {
+        service: "minio-aistor-init".into(),
+        readiness: Readiness::CompletedSuccessfully,
+    });
+    // Clients get the store's coordinates only, never its keys.
+    provides.client_env.insert(
+        "AWS_ENDPOINT_URL_S3".into(),
+        ClientValue::endpoint("minio", "s3", UrlPart::Full),
+    );
+    provides
+        .client_env
+        .insert("AWS_REGION".into(), ClientValue::literal("us-east-1"));
+    Arc::new(MinioAistor(DataModule {
+        id: ModuleId::from("minio-aistor"),
+        model: Some("minioAistor".into()),
+        display_name: Some("MinIO AIStor".into()),
+        summary: Some(
+            "MinIO's S3-compatible object store with STS, on its free single-node license.".into(),
+        ),
+        category: Some("storage".into()),
+        provider_of: Some(Role::OBJECT_STORE.into()),
+        requires: vec![],
+        // PuppyGraph reads storage only at the AWS S3 hostnames, which AIStor doesn't
+        // answer: use `rustfs` (with `emulate_aws`) with it.
+        conflicts_with: vec![ModuleId::from("puppygraph")],
+        needs: vec![],
+        service_specs: vec![ServiceSpec {
+            name: "minio".into(),
+            role: Role::object_store(),
+            placement: container("minio"),
+            // Reached through the gateway's dedicated listener, like RustFS. S3 clients
+            // (MLflow, before an upload) read a bucket's region from this header.
+            endpoints: vec![
+                Endpoint::gatewayed("s3", 9000).response_header("x-amz-bucket-region", "us-east-1"),
+            ],
+            depends_on: vec![],
+            base_path: String::new(),
+        }],
+        provides,
+        knobs: vec![
+            string_knob(
+                "image",
+                "MinIO AIStor image",
+                Some(images::AISTOR),
+                IMAGE_HELP,
+                Some("AISTOR_IMAGE"),
+            ),
+            string_knob(
+                "mc_image",
+                "MinIO client image (bucket and user init)",
+                Some(images::AISTOR_MC),
+                IMAGE_HELP,
+                Some("AISTOR_MC_IMAGE"),
+            ),
+        ],
+        renders: template_with_files(
+            include_str!("../../templates/modules/minio-aistor/compose.yaml.jinja"),
+            vec![
+                sensitive_file(
+                    ".env/minio.env",
+                    &aistor_env(root_user, root_password, access_key, secret_key),
+                ),
+                config_file(
+                    "init.sh",
+                    "minio_aistor_init",
+                    include_str!("../../templates/modules/minio-aistor/init.sh.jinja"),
+                ),
+            ],
+        )
+        .for_compose(),
+    }))
+}
+
+/// The env file MinIO AIStor's services load: the server's root user, and the stack user the
+/// init creates.
+fn aistor_env(root_user: &str, root_password: &str, access_key: &str, secret_key: &str) -> String {
+    format!(
+        "MINIO_ROOT_USER={root_user}\n\
+         MINIO_ROOT_PASSWORD={root_password}\n\
+         AISTOR_ACCESS_KEY={access_key}\n\
+         AISTOR_SECRET_KEY={secret_key}\n"
+    )
+}
+
+/// MinIO AIStor, always reached as itself.
+struct MinioAistor(DataModule);
+
+impl Module for MinioAistor {
+    fn id(&self) -> &ModuleId {
+        self.0.id()
+    }
+    fn model(&self) -> Option<&str> {
+        self.0.model()
+    }
+    fn display_name(&self) -> Option<&str> {
+        self.0.display_name()
+    }
+    fn summary(&self) -> Option<&str> {
+        self.0.summary()
+    }
+    fn category(&self) -> Option<&str> {
+        self.0.category()
+    }
+    fn provider_of(&self) -> Option<&str> {
+        self.0.provider_of()
+    }
+    fn requires(&self) -> &[ModuleId] {
+        self.0.requires()
+    }
+    fn conflicts_with(&self) -> &[ModuleId] {
+        self.0.conflicts_with()
+    }
+    fn needs(&self) -> &[ResourceDemand] {
+        self.0.needs()
+    }
+    fn knobs(&self) -> &[Knob] {
+        self.0.knobs()
+    }
+    fn provides(&self) -> &Provides {
+        self.0.provides()
+    }
+    fn render_for(&self, target: &TargetId) -> Option<&RenderSpec> {
+        self.0.render_for(target)
+    }
+    fn services(&self, knobs: &ResolvedKnobs) -> Vec<ServiceSpec> {
+        self.0.services(knobs)
+    }
+    fn s3_compatible_in(&self, _knobs: &ResolvedKnobs) -> bool {
+        true
+    }
 }
 
 /// `azurite` — the Azure Blob flavour of the `object_store` role, an
@@ -4190,6 +4379,7 @@ mod tests {
             ("authelia", "authelia"),
             ("postgres", "postgresql"),
             ("rustfs", "rustfs"),
+            ("minio-aistor", "minioAistor"),
             ("azurite", "azurite"),
             ("hosted-postgres", "postgresql"),
             ("aws-s3", "amazonS3"),

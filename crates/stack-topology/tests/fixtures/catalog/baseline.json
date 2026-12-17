@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:63ab350d907c936b2f28749dfc92a6dcb0c94e135d9f1b43924196e06c1da016"
+    "digest": "sha256:be7b5fbf3a36232ca8951aa3d06adf48706fdb8dff4a89eff80f9e9d9263308e"
   },
   "modules": [
     {
@@ -335,6 +335,65 @@
         },
         {
           "name": "rustfs-init",
+          "kind": "init"
+        }
+      ],
+      "hosted": null
+    },
+    {
+      "id": "minio-aistor",
+      "model": "minioAistor",
+      "display_name": "MinIO AIStor",
+      "summary": "MinIO's S3-compatible object store with STS, on its free single-node license.",
+      "category": "storage",
+      "provider_of": "object_store",
+      "requires": [],
+      "conflicts_with": [
+        "puppygraph"
+      ],
+      "resource_kinds": [
+        "object_store"
+      ],
+      "resource_nouns": [
+        {
+          "kind": "object_store",
+          "singular": "bucket",
+          "plural": "buckets"
+        }
+      ],
+      "knobs": [
+        {
+          "key": "image",
+          "title": "MinIO AIStor image",
+          "kind": {
+            "kind": "string"
+          },
+          "default": "quay.io/minio/aistor/minio:RELEASE.2026-09-19T17-05-25Z",
+          "required": false,
+          "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+          "aliases": [
+            "AISTOR_IMAGE"
+          ],
+          "advanced": true
+        },
+        {
+          "key": "mc_image",
+          "title": "MinIO client image (bucket and user init)",
+          "kind": {
+            "kind": "string"
+          },
+          "default": "quay.io/minio/aistor/mc:RELEASE.2026-09-19T15-24-59Z",
+          "required": false,
+          "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+          "aliases": [
+            "AISTOR_MC_IMAGE"
+          ],
+          "advanced": true
+        }
+      ],
+      "helpers": [
+        {
+          "name": "minio-aistor-init",
           "kind": "init"
         }
       ],
@@ -1508,6 +1567,30 @@
     {
       "key": "rustfs_secret_key",
       "description": "RustFS root secret key",
+      "min_len": 8,
+      "max_len": 40
+    },
+    {
+      "key": "aistor_root_user",
+      "description": "MinIO AIStor root user",
+      "min_len": 3,
+      "max_len": 20
+    },
+    {
+      "key": "aistor_root_password",
+      "description": "MinIO AIStor root password",
+      "min_len": 8,
+      "max_len": 40
+    },
+    {
+      "key": "aistor_access_key",
+      "description": "MinIO AIStor access key of the stack's user",
+      "min_len": 3,
+      "max_len": 20
+    },
+    {
+      "key": "aistor_secret_key",
+      "description": "MinIO AIStor secret key of the stack's user",
       "min_len": 8,
       "max_len": 40
     },
