@@ -202,7 +202,8 @@ export type HostedVendor =
   | "neon-function"
   | "databricks-app"
   | "databricks-lakebase"
-  | "databricks-workspace";
+  | "databricks-workspace"
+  | "vast";
 
 /** How a hosted provider is configured (mirrors the Rust `HostedResource`). */
 export interface HostedResource {

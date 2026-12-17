@@ -3,7 +3,7 @@
 Create the buckets the stack uses: {% for r in hosted.resources %}`{{ r }}`{% if not loop.last %}, {% endif %}{% endfor %}
 {%- if v.endpoint %}, through the S3-compatible API at `{{ v.endpoint }}`{% else %}, in `{{ v.region }}`{% endif %}.
 The script needs the AWS CLI, signed in with credentials that may create buckets (a profile,
-SSO, or keys).
+SSO, or keys){% if hosted.vendor == "vast" %}; without any, it uses the stack's key{% endif %}.
 {%- if hosted.vendor == "aws-s3" %} Unless `{{ hosted.vars.access_key_id }}` is already set, it also
 creates the IAM user `trestle-{{ env_name }}`, allowed only these buckets, and saves an access key
 for it as `{{ hosted.vars.access_key_id }}` and `{{ hosted.vars.secret_access_key }}` in
@@ -12,4 +12,17 @@ for it as `{{ hosted.vars.access_key_id }}` and `{{ hosted.vars.secret_access_ke
 key that may read and write them.
 {%- endif %}
 {%- if v.role_arn %} The stack's key must also be allowed to assume `{{ v.role_arn }}`.{% endif %}
+{%- if hosted.vendor == "vast" %}
+
+On the VAST cluster, the endpoint is a virtual IP pool of the tenant that owns the buckets,
+with S3 enabled on its views. VAST answers path-style requests only, and accepts any signing
+region. The key is an S3 user's, with an identity policy that allows `s3:*` on the buckets.
+{%- if v.role_arn %} VAST's STS answers only over HTTPS: `{{ v.endpoint }}` must be an
+`https://` endpoint, and the role's trust policy must name the S3 user.
+{%- else %} Without a `role_arn`, Unity Catalog registers the store with this key and vends
+engines the endpoint only (or the key itself, with its `static_key_vending` knob). To vend
+temporary, path-scoped credentials instead, create a role on the cluster that the S3 user may
+assume, and set it as `role_arn` with an `https://` endpoint.
+{%- endif %}
+{%- endif %}
 {%- endif %}

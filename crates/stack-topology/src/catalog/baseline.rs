@@ -168,6 +168,7 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         aws_s3(),
         azure_storage(),
         neon_storage(),
+        vast(),
         lakebase(),
         mlflow(),
         databricks_mlflow(),
@@ -184,7 +185,7 @@ pub fn baseline_catalog_with(credentials: &LocalCredentials) -> Catalog {
         opa(),
         // After `opa`, so `policy = true` keeps picking the gateway's engine.
         olai_pdp(),
-    ] as [Arc<dyn Module>; 26])
+    ] as [Arc<dyn Module>; 27])
     .with_default_provider(Role::OBJECT_STORE, "rustfs")
     .with_default_provider(Role::RELATIONAL_DB, "postgres")
     .with_default_provider(Role::EXPERIMENT_TRACKING, "mlflow")
@@ -290,6 +291,45 @@ fn neon_storage() -> Arc<dyn Module> {
             bucket: "{name}".into(),
             access_key_id: "${NEON_S3_ACCESS_KEY_ID}".into(),
             secret_access_key: "${NEON_S3_SECRET_ACCESS_KEY}".into(),
+            role_arn: None,
+        },
+    });
+    Arc::new(module)
+}
+
+/// `vast` — a VAST Data cluster's S3-compatible DataStore in place of an in-stack object store.
+/// It is reached path-style at a tenant's VIP, `VAST_S3_ENDPOINT`, with an S3 user's keys,
+/// `VAST_S3_ACCESS_KEY_ID` and `VAST_S3_SECRET_ACCESS_KEY`. Without a `role_arn` Unity Catalog
+/// registers it with those keys alone; with one it vends sessions from VAST's STS, which
+/// answers only over HTTPS. Its deployment steps create the buckets consumers demand.
+fn vast() -> Arc<dyn Module> {
+    let mut module = hosted_module(
+        "vast",
+        "vastDataStore",
+        "VAST DataStore",
+        "The S3-compatible DataStore of a VAST Data cluster; bring an endpoint and keys.",
+        "storage",
+        HostedKind::S3,
+        ServiceSpec {
+            name: "s3".into(),
+            role: Role::object_store(),
+            placement: hosted_placement(),
+            endpoints: vec![Endpoint::internal("s3", Scheme::Https, 443, None)],
+            depends_on: vec![],
+            base_path: String::new(),
+        },
+    );
+    module.provides.hosted_default = Some(HostedResource {
+        cloud: None,
+        site: None,
+        vendor: Some(HostedVendor::Vast),
+        connection: HostedConnection::S3 {
+            // VAST signs with any region; `us-east-1` is what clients assume by default.
+            region: "us-east-1".into(),
+            endpoint: Some("${VAST_S3_ENDPOINT}".into()),
+            bucket: "{name}".into(),
+            access_key_id: "${VAST_S3_ACCESS_KEY_ID}".into(),
+            secret_access_key: "${VAST_S3_SECRET_ACCESS_KEY}".into(),
             role_arn: None,
         },
     });
@@ -4155,6 +4195,7 @@ mod tests {
             ("aws-s3", "amazonS3"),
             ("azure-storage", "azureBlobStorage"),
             ("neon-storage", "neonObjectStorage"),
+            ("vast", "vastDataStore"),
             ("lakebase", "lakebase"),
             ("mlflow", "mlflow"),
             ("databricks-mlflow", "databricksMlflow"),

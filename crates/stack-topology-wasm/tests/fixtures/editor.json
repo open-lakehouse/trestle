@@ -585,6 +585,42 @@
             "summary": "The S3-compatible object storage of a Neon branch; the branch supplies its keys."
           },
           {
+            "category": "storage",
+            "conflicts_with": [],
+            "display_name": "VAST DataStore",
+            "helpers": [],
+            "hosted": {
+              "default": {
+                "connection": {
+                  "access_key_id": "${VAST_S3_ACCESS_KEY_ID}",
+                  "bucket": "{name}",
+                  "endpoint": "${VAST_S3_ENDPOINT}",
+                  "kind": "s3",
+                  "region": "us-east-1",
+                  "secret_access_key": "${VAST_S3_SECRET_ACCESS_KEY}"
+                },
+                "vendor": "vast"
+              },
+              "kind": "s3"
+            },
+            "id": "vast",
+            "knobs": [],
+            "model": "vastDataStore",
+            "provider_of": "object_store",
+            "requires": [],
+            "resource_kinds": [
+              "object_store"
+            ],
+            "resource_nouns": [
+              {
+                "kind": "object_store",
+                "plural": "buckets",
+                "singular": "bucket"
+              }
+            ],
+            "summary": "The S3-compatible DataStore of a VAST Data cluster; bring an endpoint and keys."
+          },
+          {
             "category": "metadata_db",
             "conflicts_with": [],
             "display_name": "Lakebase",

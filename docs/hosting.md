@@ -42,7 +42,7 @@ asset bundle, Helm values, Terraform. It also renders the steps that apply them.
 - **Remote parts are hosted resources.** `selection.hosted[id]` gives a module
   a `HostedKind` (Postgres, S3, AzureBlob, Function, App, Service) and a
   `HostedVendor` (Neon, NeonFunction, AwsRds, AzurePostgres, AwsS3,
-  AzureStorage, DatabricksApp, DatabricksLakebase, DatabricksWorkspace,
+  AzureStorage, DatabricksApp, DatabricksLakebase, DatabricksWorkspace, Vast,
   Generic). A hosted service is `Placement::External { origin, site }`. The URL
   of each one that serves an API (a function, an app, a workspace's service) is
   `stack.hosted_urls` to templates.

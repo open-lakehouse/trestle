@@ -130,6 +130,11 @@
       "api": "unity-catalog",
       "id": "unity-catalog-rs",
       "key": "unity-catalog"
+    },
+    {
+      "api": null,
+      "id": "vast",
+      "key": "vast"
     }
   ],
   "placements": [

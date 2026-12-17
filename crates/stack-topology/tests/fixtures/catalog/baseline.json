@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:8cab8a3c5d6aa1e810482c47e6a114a0e674c90a1852eeb2e4722aadfe64b993"
+    "digest": "sha256:63ab350d907c936b2f28749dfc92a6dcb0c94e135d9f1b43924196e06c1da016"
   },
   "modules": [
     {
@@ -537,6 +537,42 @@
             "bucket": "{name}",
             "access_key_id": "${NEON_S3_ACCESS_KEY_ID}",
             "secret_access_key": "${NEON_S3_SECRET_ACCESS_KEY}"
+          }
+        }
+      }
+    },
+    {
+      "id": "vast",
+      "model": "vastDataStore",
+      "display_name": "VAST DataStore",
+      "summary": "The S3-compatible DataStore of a VAST Data cluster; bring an endpoint and keys.",
+      "category": "storage",
+      "provider_of": "object_store",
+      "requires": [],
+      "conflicts_with": [],
+      "resource_kinds": [
+        "object_store"
+      ],
+      "resource_nouns": [
+        {
+          "kind": "object_store",
+          "singular": "bucket",
+          "plural": "buckets"
+        }
+      ],
+      "knobs": [],
+      "helpers": [],
+      "hosted": {
+        "kind": "s3",
+        "default": {
+          "vendor": "vast",
+          "connection": {
+            "kind": "s3",
+            "region": "us-east-1",
+            "endpoint": "${VAST_S3_ENDPOINT}",
+            "bucket": "{name}",
+            "access_key_id": "${VAST_S3_ACCESS_KEY_ID}",
+            "secret_access_key": "${VAST_S3_SECRET_ACCESS_KEY}"
           }
         }
       }

@@ -30,7 +30,8 @@ const VENDORS: Record<HostedKind, { value: HostedVendor; label: string }[]> = {
   s3: [
     { value: "aws-s3", label: "Amazon S3" },
     { value: "neon", label: "Neon" },
-    { value: "generic", label: "S3-compatible (R2, MinIO, …)" },
+    { value: "vast", label: "VAST" },
+    { value: "generic", label: "S3-compatible (R2, MinIO AIStor, …)" },
   ],
   azure_blob: [{ value: "azure-storage", label: "Azure Storage" }],
   function: [{ value: "neon-function", label: "Neon Function" }],

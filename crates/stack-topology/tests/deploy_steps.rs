@@ -252,7 +252,11 @@ fn rendered_scripts_are_valid_bash() {
         .into_iter()
         .filter(|v| v.offers(HostedKind::Postgres))
         .map(selection)
-        .chain([azure, s3_compatible]);
+        .chain([
+            azure,
+            s3_compatible,
+            Selection::modules(["envoy", "postgres", "vast", "unity-catalog-oss"]),
+        ]);
     for selection in selections {
         let out = baseline_catalog()
             .plan(&selection, &PlanCtx::default())

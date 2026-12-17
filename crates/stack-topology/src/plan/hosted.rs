@@ -216,11 +216,13 @@ pub enum HostedVendor {
     DatabricksLakebase,
     /// A service of a Databricks workspace (its Unity Catalog, its MLflow).
     DatabricksWorkspace,
+    /// A VAST Data cluster's S3-compatible DataStore: path-style, with an STS only over HTTPS.
+    Vast,
 }
 
 impl HostedVendor {
     /// Every vendor, in display order.
-    pub const ALL: [HostedVendor; 10] = [
+    pub const ALL: [HostedVendor; 11] = [
         HostedVendor::Generic,
         HostedVendor::Neon,
         HostedVendor::AwsRds,
@@ -231,6 +233,7 @@ impl HostedVendor {
         HostedVendor::DatabricksApp,
         HostedVendor::DatabricksLakebase,
         HostedVendor::DatabricksWorkspace,
+        HostedVendor::Vast,
     ];
 
     /// The vendor's serialized name (`generic`, `neon`, `aws-rds`, …).
@@ -246,6 +249,7 @@ impl HostedVendor {
             HostedVendor::DatabricksApp => "databricks-app",
             HostedVendor::DatabricksLakebase => "databricks-lakebase",
             HostedVendor::DatabricksWorkspace => "databricks-workspace",
+            HostedVendor::Vast => "vast",
         }
     }
 
@@ -262,6 +266,7 @@ impl HostedVendor {
             HostedVendor::DatabricksApp => "Databricks App",
             HostedVendor::DatabricksLakebase => "Lakebase",
             HostedVendor::DatabricksWorkspace => "Databricks workspace",
+            HostedVendor::Vast => "VAST",
         }
     }
 
@@ -274,7 +279,7 @@ impl HostedVendor {
             // A Neon branch has a Postgres database and an S3-compatible object store.
             HostedVendor::Neon => matches!(kind, HostedKind::Postgres | HostedKind::S3),
             HostedVendor::AwsRds | HostedVendor::AzurePostgres => kind == HostedKind::Postgres,
-            HostedVendor::AwsS3 => kind == HostedKind::S3,
+            HostedVendor::AwsS3 | HostedVendor::Vast => kind == HostedKind::S3,
             HostedVendor::AzureStorage => kind == HostedKind::AzureBlob,
             HostedVendor::NeonFunction => kind == HostedKind::Function,
             HostedVendor::DatabricksApp => kind == HostedKind::App,
@@ -287,7 +292,7 @@ impl HostedVendor {
     /// none.
     pub fn default_cloud(self) -> Option<&'static str> {
         match self {
-            HostedVendor::Generic => None,
+            HostedVendor::Generic | HostedVendor::Vast => None,
             HostedVendor::Neon | HostedVendor::NeonFunction => Some(NEON_CLOUD),
             HostedVendor::AwsRds | HostedVendor::AwsS3 => Some(AWS_CLOUD),
             HostedVendor::AzurePostgres | HostedVendor::AzureStorage => Some(AZURE_CLOUD),
@@ -900,6 +905,26 @@ impl HostedConnection {
     }
 }
 
+/// Why `vendor` can't serve `connection`, if it can't: VAST's STS refuses plain HTTP, so a
+/// role (STS vending) needs an `https://` endpoint. An endpoint still a `${VAR}` reference is
+/// checked once it resolves.
+fn vendor_rejects(vendor: HostedVendor, connection: &HostedConnection) -> Option<&'static str> {
+    match (vendor, connection) {
+        (
+            HostedVendor::Vast,
+            HostedConnection::S3 {
+                endpoint: Some(endpoint),
+                role_arn: Some(_),
+                ..
+            },
+        ) if endpoint.starts_with("http://") => Some(
+            "VAST's STS answers only over HTTPS; use an `https://` endpoint, or drop `role_arn` \
+             to register the store with its keys alone",
+        ),
+        _ => None,
+    }
+}
+
 /// An S3 endpoint: the explicit one (without a trailing `/`), else AWS's regional endpoint.
 fn s3_endpoint(region: &str, endpoint: Option<&str>) -> String {
     match endpoint {
@@ -1125,6 +1150,12 @@ pub(super) fn resolve_hosted(
             }
             None => resource.connection.clone(),
         };
+        if let Some(reason) = vendor_rejects(resource.vendor(), &connection) {
+            return Err(ResolveHostedError::Invalid {
+                module: module.clone(),
+                reason: reason.into(),
+            });
+        }
         out.modules.insert(
             module.clone(),
             ResolvedHosted {

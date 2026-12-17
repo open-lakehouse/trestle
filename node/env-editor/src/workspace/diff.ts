@@ -60,6 +60,7 @@ const VENDOR_LABEL: Record<HostedVendor, string> = {
   "databricks-app": "Databricks App",
   "databricks-lakebase": "Lakebase",
   "databricks-workspace": "Databricks workspace",
+  vast: "VAST",
 };
 
 /** What a hosted entry is called: its vendor, or "(default)" for none. */
