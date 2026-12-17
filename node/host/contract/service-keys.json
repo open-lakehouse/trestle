@@ -68,6 +68,11 @@
     },
     {
       "api": null,
+      "id": "minio-aistor",
+      "key": "minio-aistor"
+    },
+    {
+      "api": null,
       "id": "mlflow",
       "key": "mlflow"
     },

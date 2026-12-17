@@ -5,7 +5,8 @@
 """Check that Unity Catalog vends working, path-scoped S3 credentials from RustFS.
 
 Runs against a rendered stack with unity-catalog + rustfs (e.g. the `lakehouse`
-scenario). By default RustFS is an S3-compatible store: UC vends sessions from its
+scenario), or + minio-aistor (the `aistor` scenario, with `AISTOR_LICENSE` set),
+which vends from AIStor's own STS the same way. By default RustFS is an S3-compatible store: UC vends sessions from its
 own STS along with the store's one endpoint (`s3.<env>.localhost:<port>`), which
 this host-side client uses as vended. With `emulate_aws = true`, UC reaches the
 emulated AWS STS/S3 hostnames through the gateway's TLS listener, and this client
