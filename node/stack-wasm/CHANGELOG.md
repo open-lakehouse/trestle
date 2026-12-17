@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.15](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.14...stack-wasm-v0.0.15) - 2026-12-17
+
+### Added
+
+- add the vast hosted object store (#595)
+
 ## [0.0.14](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.13...stack-wasm-v0.0.14) - 2026-12-14
 
 ### Added

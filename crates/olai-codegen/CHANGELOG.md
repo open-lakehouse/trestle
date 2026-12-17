@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.21](https://github.com/open-lakehouse/trestle/compare/olai-codegen-v0.0.20...olai-codegen-v0.0.21) - 2026-12-17
+
+### Fixed
+
+- keep path fields in OpenAPI request body for path_fields_in_body_methods (#593)
+- Python delete with a non-Empty response (#592)
+- Node delete with a non-Empty response (#591)
+- paginate lists with plain paging fields (#589)
+
 ## [0.0.20](https://github.com/open-lakehouse/trestle/compare/olai-codegen-v0.0.19...olai-codegen-v0.0.20) - 2026-12-01
 
 ### Documentation
