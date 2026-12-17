@@ -473,3 +473,116 @@ fn mlflow_clients_keep_presigned_transfers_for_a_hosted_bucket() {
         assert!(env.get("MLFLOW_REGISTRY_URI").is_some());
     }
 }
+
+/// UC on a hosted S3 store at `endpoint`, with `role_arn`, and the UC `knobs`.
+fn uc_on_hosted_s3(endpoint: &str, role_arn: Option<&str>, knobs: &[(&str, &str)]) -> Plan {
+    let mut selection = hybrid_selection();
+    selection.hosted.insert(
+        ModuleId::from("aws-s3"),
+        HostedResource {
+            cloud: None,
+            site: None,
+            vendor: Some(olai_stack_topology::HostedVendor::Generic),
+            connection: HostedConnection::S3 {
+                region: "us-east-1".into(),
+                endpoint: Some(endpoint.into()),
+                bucket: "{name}".into(),
+                access_key_id: "${AWS_ACCESS_KEY_ID}".into(),
+                secret_access_key: "${AWS_SECRET_ACCESS_KEY}".into(),
+                role_arn: role_arn.map(Into::into),
+            },
+        },
+    );
+    selection.knob_overrides.insert(
+        "unity-catalog-oss".into(),
+        knobs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    );
+    let ctx = PlanCtx {
+        env_name: "hybrid".into(),
+        secrets: Some(secrets()),
+        ..PlanCtx::default()
+    };
+    baseline_catalog().plan(&selection, &ctx).expect("plans")
+}
+
+/// The objects `unitycatalog-storage` registers, and the server's properties.
+fn uc_storage(plan: &Plan) -> (Vec<String>, String) {
+    let out = plan.materialize().unwrap();
+    let storage = file(&out, "modules/unity-catalog-oss/secrets/storage.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+    let props = file(&out, "modules/unity-catalog-oss/secrets/server.properties").to_string();
+    (storage, props)
+}
+
+#[test]
+fn an_s3_compatible_hosted_store_with_a_role_vends_from_its_own_sts() {
+    let plan = uc_on_hosted_s3(
+        "https://s3.vast.example.com/",
+        Some("arn:aws:iam::123456789012:role/uc"),
+        &[],
+    );
+    let (storage, props) = uc_storage(&plan);
+    assert_eq!(
+        storage,
+        [
+            "location unity s3://unity unity_storage s3_compatible https://s3.vast.example.com \
+          arn:aws:iam::123456789012:role/uc AKIAEXAMPLE aws-secret-value"
+        ]
+    );
+    // No AWS identity: the store's keys are registered with the credential instead.
+    assert!(!props.contains("aws."), "{props}");
+    assert!(!props.contains("static-key"), "{props}");
+}
+
+#[test]
+fn an_s3_compatible_hosted_store_without_a_role_is_registered_with_its_keys() {
+    let plan = uc_on_hosted_s3("http://storage.example.com:9000", None, &[]);
+    let (storage, props) = uc_storage(&plan);
+    assert_eq!(
+        storage,
+        [
+            "location unity s3://unity unity_storage s3_keys http://storage.example.com:9000 \
+          AKIAEXAMPLE aws-secret-value"
+        ]
+    );
+    // Endpoint-only vending unless static-key vending is turned on.
+    assert!(!props.contains("static-key"), "{props}");
+    let script = file(
+        &plan.materialize().unwrap(),
+        "modules/unity-catalog-oss/bootstrap_storage.py",
+    )
+    .to_string();
+    assert!(script.contains("flavour == \"s3_keys\""), "{script}");
+
+    let plan = uc_on_hosted_s3(
+        "http://storage.example.com:9000",
+        None,
+        &[("static_key_vending", "true")],
+    );
+    let (_, props) = uc_storage(&plan);
+    assert!(
+        props.contains("server.s3-compatible-storage.static-key-vending=static-key"),
+        "{props}"
+    );
+}
+
+#[test]
+fn an_explicit_amazon_endpoint_stays_amazon_s3() {
+    let plan = uc_on_hosted_s3(
+        "https://s3.eu-west-1.amazonaws.com",
+        Some("arn:aws:iam::123456789012:role/uc"),
+        &[],
+    );
+    let (storage, props) = uc_storage(&plan);
+    assert_eq!(
+        storage,
+        ["location unity s3://unity unity_storage aws_iam_role arn:aws:iam::123456789012:role/uc"]
+    );
+    assert!(props.contains("aws.accessKey=AKIAEXAMPLE"), "{props}");
+}

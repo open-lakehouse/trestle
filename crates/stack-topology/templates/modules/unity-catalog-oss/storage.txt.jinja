@@ -3,14 +3,18 @@
 # S3-compatible store's credential carries its keys.
 #   location <name> <url> <credential name> aws_iam_role <role ARN>
 #   location <name> <url> <credential name> s3_compatible <endpoint> <role ARN> <key id> <secret>
+#   location <name> <url> <credential name> s3_keys <endpoint> <key id> <secret>
 #   catalog <name>   (managed storage under the first location)
 {%- for obj in connections.object_store %}
 {%- if obj.credential.flavour == "s3" and obj.credential.role_arn and obj.s3_compatible %}
 location {{ obj.bucket }} {{ obj.uri }} {{ obj.bucket }}_storage s3_compatible {{ obj.endpoint }} {{ obj.credential.role_arn }} {{ obj.credential.access_key_id }} {{ obj.credential.secret_access_key }}
+{%- elif obj.credential.flavour == "s3" and obj.s3_compatible %}
+location {{ obj.bucket }} {{ obj.uri }} {{ obj.bucket }}_storage s3_keys {{ obj.endpoint }} {{ obj.credential.access_key_id }} {{ obj.credential.secret_access_key }}
 {%- elif obj.credential.flavour == "s3" and obj.credential.role_arn %}
 location {{ obj.bucket }} {{ obj.uri }} {{ obj.bucket }}_storage aws_iam_role {{ obj.credential.role_arn }}
 {%- else %}
-# {{ obj.uri }}: not registered; UC vends credentials only for an S3 store with a role.
+# {{ obj.uri }}: not registered; UC vends credentials only for an S3 store with a role, or an
+# S3-compatible one.
 {%- endif %}
 {%- endfor %}
 {%- if knobs.default_catalog %}

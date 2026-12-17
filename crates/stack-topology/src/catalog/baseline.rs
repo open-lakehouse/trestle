@@ -2133,9 +2133,11 @@ fn unity_catalog() -> Arc<dyn Module> {
     // `--upgrade-schema` against the same files first. Storage is registered in UC's database instead: with
     // `storage_bootstrap = api`, the `unitycatalog-storage` helper creates a storage credential and
     // an external location per S3 bucket. The templates read the typed connections directly,
-    // so this module injects no env vars of its own. There is no endpoint override, which UC
-    // doesn't support, so the store must answer the AWS hostnames itself (see `rustfs`), and
-    // the fragment trusts the gateway's local CA when the connection carries a `tls_trust`.
+    // so this module injects no env vars of its own. An S3-compatible store is registered at
+    // its own endpoint, path-style, with its keys (and role, when it has an STS). Any other S3
+    // store is registered by IAM role at the AWS hostnames, which an in-stack store answers
+    // itself (see `rustfs`), and the fragment trusts the gateway's local CA when the
+    // connection carries a `tls_trust`.
 
     Arc::new(UnityCatalog(DataModule {
         id: ModuleId::from("unity-catalog-oss"),
@@ -2236,6 +2238,21 @@ fn unity_catalog() -> Arc<dyn Module> {
                 help: Some(
                     "The bucket UC's object-store demand provisions. Other modules that demand \
                      `unity` (PuppyGraph) get a separate bucket when this changes."
+                        .into(),
+                ),
+                aliases: vec![],
+                advanced: true,
+            },
+            Knob {
+                key: "static_key_vending".into(),
+                title: Some("Static-key vending".into()),
+                kind: KnobKind::Bool,
+                default: Some("false".into()),
+                required: false,
+                help: Some(
+                    "For an S3-compatible store registered without a role (no STS), vend its \
+                     own keys to engines instead of the endpoint alone. The keys are not \
+                     scoped to the requested path or operation."
                         .into(),
                 ),
                 aliases: vec![],

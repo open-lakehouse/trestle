@@ -543,7 +543,9 @@ pub enum HostedConnection {
         #[serde(default = "default_aws_region")]
         region: String,
         /// The S3 API endpoint; defaults to `https://s3.<region>.amazonaws.com`. Set it for an
-        /// S3-compatible store (Cloudflare R2, a remote MinIO, …).
+        /// S3-compatible store (Cloudflare R2, a remote MinIO, …): any endpoint outside
+        /// `amazonaws.com` is addressed path-style, and a consumer that vends credentials
+        /// (Unity Catalog) registers the store at it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         endpoint: Option<String>,
         /// The bucket name; defaults to the demanded resource's name.
@@ -737,7 +739,7 @@ impl HostedConnection {
                     role_arn: role_arn.clone(),
                 },
                 tls_trust: None,
-                s3_compatible: false,
+                s3_compatible: is_s3_compatible(endpoint.as_deref()),
             },
             HostedConnection::AzureBlob {
                 account,
@@ -904,6 +906,22 @@ fn s3_endpoint(region: &str, endpoint: Option<&str>) -> String {
         Some(endpoint) => endpoint.trim_end_matches('/').to_string(),
         None => format!("https://s3.{region}.amazonaws.com"),
     }
+}
+
+/// Whether an S3 store at `endpoint` is S3-compatible rather than Amazon S3: an explicit
+/// endpoint outside `amazonaws.com` (a `${VAR}` reference included, since only another
+/// store's endpoint is ever configured that way). Such a store is addressed path-style at its
+/// endpoint, with its own STS there if it has one.
+fn is_s3_compatible(endpoint: Option<&str>) -> bool {
+    endpoint.is_some_and(|endpoint| {
+        let host = endpoint
+            .split_once("://")
+            .map_or(endpoint, |(_, rest)| rest)
+            .split(['/', ':'])
+            .next()
+            .unwrap_or_default();
+        !(host == "amazonaws.com" || host.ends_with(".amazonaws.com"))
+    })
 }
 
 /// An Azure storage account's blob endpoint.
@@ -1409,6 +1427,26 @@ mod tests {
             s3("auto", Some("https://acct.r2.cloudflarestorage.com/")).origin(),
             "https://acct.r2.cloudflarestorage.com"
         );
+    }
+
+    #[test]
+    fn an_endpoint_outside_amazonaws_is_s3_compatible() {
+        for endpoint in [
+            "https://acct.r2.cloudflarestorage.com",
+            "http://storage.example.com:9000/",
+            "${VAST_S3_ENDPOINT}",
+            "https://amazonaws.com.example.com",
+        ] {
+            assert!(is_s3_compatible(Some(endpoint)), "{endpoint}");
+        }
+        for endpoint in [
+            None,
+            Some("https://s3.eu-west-1.amazonaws.com"),
+            Some("https://s3.us-east-1.amazonaws.com:443/"),
+            Some("s3.amazonaws.com"),
+        ] {
+            assert!(!is_s3_compatible(endpoint), "{endpoint:?}");
+        }
     }
 
     #[test]

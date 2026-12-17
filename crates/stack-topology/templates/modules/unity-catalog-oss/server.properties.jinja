@@ -8,6 +8,11 @@ server.authorization=disable
 # {{ obj.uri }}: an S3-compatible store, registered with its own keys and endpoint (see
 # storage.txt), so the server needs no AWS identity. The credential encryption key that seals
 # those keys comes from UC_SERVER_CREDENTIAL_ENCRYPTION_KEY in the environment.
+{%- if knobs.static_key_vending == "true" %}
+# Static-key vending: for a store registered without a role, engines get the credential's own
+# keys, which are not scoped to the requested path or operation.
+server.s3-compatible-storage.static-key-vending=static-key
+{%- endif %}
 {%- elif obj and obj.credential.flavour == "s3" %}
 
 # The master identity UC signs AWS calls with: it assumes a storage credential's role to vend

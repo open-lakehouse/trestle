@@ -67,7 +67,8 @@ pub enum Connection {
         /// registers it as an S3-compatible store. The endpoint is one name the host and the
         /// network both resolve (see
         /// [`Module::s3_compatible_in`](crate::Module::s3_compatible_in)). The planner fills
-        /// this in; a provider's template leaves it `false`.
+        /// this in for a store the stack runs; a hosted store at an endpoint outside
+        /// `amazonaws.com` sets it itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         s3_compatible: bool,
     },
