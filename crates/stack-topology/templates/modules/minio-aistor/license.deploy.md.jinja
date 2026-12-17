@@ -7,7 +7,9 @@ Compose passes it through, and it is never written into this directory.
 ```sh
 export AISTOR_LICENSE="<the license key>"
 ```
+{%- if stack.instructions != "standalone" %}
 
 With `trestle up`, keep it in this machine's keychain instead (`<target>` is the workspace or
 environment, as for any `trestle var set`):
 `trestle var set <target> --secret AISTOR_LICENSE`.
+{%- endif %}

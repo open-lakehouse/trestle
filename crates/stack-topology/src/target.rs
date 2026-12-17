@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::credentials::{LOCAL_CREDENTIALS, LocalCredential};
 use crate::catalog::deploy::{DeployPhase, DeployStepSpec};
-use crate::plan::{LocalSecrets, Plan};
+use crate::plan::{Instructions, LocalSecrets, Plan};
 use crate::render::RenderError;
 use crate::render::deploy::SECRETS_ENV_PATH;
 use crate::render::output::MaterializedOutput;
@@ -102,6 +102,13 @@ pub trait DeployTarget: Send + Sync {
         let _ = plan;
         Vec::new()
     }
+    /// [`deploy_steps`](Self::deploy_steps), knowing which rendered files hold a hosted
+    /// resource's secret (paths relative to the environment's root). A target whose steps say
+    /// where a secret lands overrides this; the default ignores the list.
+    fn deploy_steps_rendered(&self, plan: &Plan, secret_files: &[String]) -> Vec<DeployStepSpec> {
+        let _ = secret_files;
+        self.deploy_steps(plan)
+    }
 }
 
 /// The built-in **Docker Compose** target: a top-level `compose.yaml` that `include:`s one
@@ -121,12 +128,16 @@ impl DeployTarget for Compose {
         crate::render::compose::materialize(plan)
     }
     fn deploy_steps(&self, plan: &Plan) -> Vec<DeployStepSpec> {
+        self.deploy_steps_rendered(plan, &[])
+    }
+    fn deploy_steps_rendered(&self, plan: &Plan, secret_files: &[String]) -> Vec<DeployStepSpec> {
         let mut steps = credential_steps(
             plan,
             &CredentialPlaces {
                 files: "`.env`, `modules/*/.env/`, `modules/*/secrets/`",
                 data: "under the data root, `.data/` by default",
             },
+            secret_files,
         );
 
         let reach = match plan.gateway_url() {
@@ -178,8 +189,15 @@ struct CredentialPlaces {
 }
 
 /// The configure steps every target shares: supplying the hosted resources' secrets, and the
-/// services' own credentials. Both end by rendering the environment again.
-fn credential_steps(plan: &Plan, places: &CredentialPlaces) -> Vec<DeployStepSpec> {
+/// services' own credentials. With the trestle CLI both end by rendering the environment
+/// again; [standalone](Instructions::Standalone), a step names a render only for a file
+/// nothing else writes (one of `secret_files`, which hold a hosted secret).
+fn credential_steps(
+    plan: &Plan,
+    places: &CredentialPlaces,
+    secret_files: &[String],
+) -> Vec<DeployStepSpec> {
+    let standalone = plan.instructions == Instructions::Standalone;
     let mut steps = Vec::new();
     let secrets: BTreeSet<String> = plan
         .hosted
@@ -192,16 +210,40 @@ fn credential_steps(plan: &Plan, places: &CredentialPlaces) -> Vec<DeployStepSpe
             .map(|s| format!("`{s}`"))
             .collect::<Vec<_>>()
             .join(", ");
+        let set = format!(
+            "The hosted resources read {list}. Set them in `{SECRETS_ENV_PATH}` beside \
+             `env.toml` (git-ignored; the scripts above save what they create there) or export \
+             them"
+        );
+        // Without resolved secrets the plan can't tell which files would hold them, so it
+        // keeps the render either way.
+        let text = if standalone && plan.secrets_resolved && secret_files.is_empty() {
+            format!(
+                "{set}. Every step's script reads them from there when it runs, and no other \
+                 file holds them, so nothing needs rendering again."
+            )
+        } else if standalone && plan.secrets_resolved {
+            let files = secret_files
+                .iter()
+                .map(|f| format!("`{f}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{set}. The stack also reads them from {files}, which only rendering writes: \
+                 once they are set, render the environment again with the trestle CLI:\n\n\
+                 ```bash\ntrestle env render .\n```"
+            )
+        } else {
+            format!(
+                "{set}, then render again so the stack picks them up:\n\n\
+                 ```bash\ntrestle env render .\n```"
+            )
+        };
         steps.push(DeployStepSpec::new(
             "secrets",
             DeployPhase::Configure,
             "Supply the hosted resources' secrets",
-            raw(format!(
-                "The hosted resources read {list}. Set them in `{SECRETS_ENV_PATH}` beside \
-                     `env.toml` (git-ignored; the scripts above save what they create there) or \
-                     export them, then render again so the stack picks them up:\n\n\
-                     ```bash\ntrestle env render .\n```"
-            )),
+            raw(text),
         ));
     }
 
@@ -222,31 +264,49 @@ fn credential_steps(plan: &Plan, places: &CredentialPlaces) -> Vec<DeployStepSpe
                 c.max_len.min(64) / 2
             );
         }
+        // Inline credentials are committed with the rest (see `LocalSecrets`).
+        let ignored = if plan.local_secrets == LocalSecrets::Inline {
+            ""
+        } else {
+            ", all git-ignored"
+        };
+        let keep = format!(
+            "Do this before the first start. Services keep the credentials they first started \
+             with in their persisted data ({data}), so a later change also needs that data \
+             removed, or the credential changed inside the service.",
+            data = places.data,
+        );
+        let text = if standalone {
+            let list: String = credentials
+                .iter()
+                .map(|c| format!("- {}\n", c.description))
+                .collect();
+            format!(
+                "The services the stack runs use these credentials, fixed development values \
+                 that are the same in every environment:\n\n{list}\n\
+                 To use your own, change a value in every file that holds it ({files}{ignored}); \
+                 `grep -rlF '<current value>' .` lists them.\n\n{keep}",
+                files = places.files,
+            )
+        } else {
+            format!(
+                "The services the stack runs use these credentials. Unless \
+                 `{SECRETS_ENV_PATH}` sets them, they are fixed development values, the \
+                 same in every environment.\n\n{table}\n\
+                 To replace them with random ones, add them to `{SECRETS_ENV_PATH}` and \
+                 render again. Rendering writes each value into every file that uses it \
+                 ({files}{ignored}):\n\n\
+                 ```bash\ncat >> {SECRETS_ENV_PATH} <<EOF\n{lines}EOF\ntrestle env render .\n```\n\n\
+                 {keep}",
+                files = places.files,
+            )
+        };
         steps.push(DeployStepSpec::new(
-                "local-credentials",
-                DeployPhase::Configure,
-                "Set the services' own credentials",
-                raw(format!(
-                    "The services the stack runs use these credentials. Unless \
-                     `{SECRETS_ENV_PATH}` sets them, they are fixed development values, the \
-                     same in every environment.\n\n{table}\n\
-                     To replace them with random ones, add them to `{SECRETS_ENV_PATH}` and \
-                     render again. Rendering writes each value into every file that uses it \
-                     ({files}{ignored}):\n\n\
-                     ```bash\ncat >> {SECRETS_ENV_PATH} <<EOF\n{lines}EOF\ntrestle env render .\n```\n\n\
-                     Do this before the first start. Services keep the credentials they first \
-                     started with in their persisted data ({data}), so a later change also needs that data removed, or the \
-                     credential changed inside the service.",
-                    files = places.files,
-                    data = places.data,
-                    // Inline credentials are committed with the rest (see `LocalSecrets`).
-                    ignored = if plan.local_secrets == LocalSecrets::Inline {
-                        ""
-                    } else {
-                        ", all git-ignored"
-                    },
-                )),
-            ));
+            "local-credentials",
+            DeployPhase::Configure,
+            "Set the services' own credentials",
+            raw(text),
+        ));
     }
 
     steps
@@ -281,6 +341,7 @@ impl DeployTarget for Kubernetes {
                 files: "`kubernetes/launch.env`",
                 data: "the release's PersistentVolumeClaims",
             },
+            &[],
         );
 
         let declared = plan.declared_secrets();

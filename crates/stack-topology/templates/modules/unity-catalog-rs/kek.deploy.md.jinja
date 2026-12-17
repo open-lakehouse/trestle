@@ -1,8 +1,8 @@
 {%- if target == "kubernetes" -%}
 Unity Catalog seals the credentials it stores under a key-encryption key it reads from
 `UC_SERVER_KEK` (32 random bytes, base64) in the launch Secret: no secret server runs in the
-cluster. `trestle up` generates one the first time and keeps it in this machine's keychain; by
-hand, add one to `kubernetes/launch.env` before you create the Secret:
+cluster.{% if stack.instructions == "standalone" %} Add one{% else %} `trestle up` generates one the first time and keeps it in this machine's keychain; by
+hand, add one{% endif %} to `kubernetes/launch.env` before you create the Secret:
 
 ```sh
 echo "UC_SERVER_KEK=$(openssl rand -base64 32)" >> kubernetes/launch.env

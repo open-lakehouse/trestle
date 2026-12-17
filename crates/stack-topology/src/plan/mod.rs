@@ -358,6 +358,11 @@ pub struct PlanCtx {
     /// How the rendered environment holds its local credentials (see [`LocalSecrets`]).
     #[serde(default, skip_serializing_if = "LocalSecrets::is_separate")]
     pub local_secrets: LocalSecrets,
+    /// Who follows the deployment guide (`README.md`, each step's instructions): someone
+    /// with the trestle CLI, or someone running the rendered folder with Docker alone (see
+    /// [`Instructions`]).
+    #[serde(default, skip_serializing_if = "Instructions::is_trestle")]
+    pub instructions: Instructions,
     /// The user's app, if any: when set, the gateway gets an `app` cluster and a `/`
     /// catch-all route (emitted last, after every module route) forwarding unmatched
     /// requests to it. Defaults to `None`. Part of the plan because the catch-all is a
@@ -492,6 +497,7 @@ impl Default for PlanCtx {
             provider_preference: BTreeMap::new(),
             data_root: PlanCtx::default_data_root(),
             local_secrets: LocalSecrets::default(),
+            instructions: Instructions::default(),
             app: None,
             secrets: None,
             neon_release: None,
@@ -511,7 +517,9 @@ pub enum LocalSecrets {
     #[default]
     Separate,
     /// They are ordinary files, so the rendered environment can be committed and shipped
-    /// whole. For local stacks whose only credentials are their own fixed development keys.
+    /// whole. For stacks whose own credentials are fixed development keys. A file a hosted
+    /// resource's secret is resolved into stays sensitive, as does `secrets.env`, so on Docker
+    /// Compose a hosted resource's real credentials still never land in an ordinary file.
     Inline,
 }
 
@@ -521,16 +529,39 @@ impl LocalSecrets {
     }
 }
 
+/// Who the deployment guide is written for ([`PlanCtx::instructions`]). The rendered files
+/// are the same either way; only the steps' instructions differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Instructions {
+    /// Someone with the trestle CLI: steps offer `trestle up` and `trestle var set` as an
+    /// alternative to exporting a secret, and say to re-render after changing one.
+    #[default]
+    Trestle,
+    /// Someone who runs the rendered folder with Docker and no trestle CLI, such as the reader
+    /// of a downloaded copy: steps say which files to edit instead, and keep a trestle command
+    /// only where nothing else does the job (a key held in trestle's keychain, a file only a
+    /// render writes).
+    Standalone,
+}
+
+impl Instructions {
+    fn is_trestle(&self) -> bool {
+        *self == Instructions::Trestle
+    }
+}
+
 /// What can go wrong planning an environment.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PlanError {
     /// Resolving the module graph failed (unknown id, conflict, or cycle).
     #[error(transparent)]
     Resolve(#[from] ResolveError),
-    /// [`LocalSecrets::Inline`] was asked for, but the environment uses hosted resources,
-    /// whose real credentials must never land in an ordinary file.
+    /// [`LocalSecrets::Inline`] was asked for on the Kubernetes target, but the environment
+    /// uses hosted resources, whose credentials share `kubernetes/launch.env` with the
+    /// stack's own.
     #[error(
-        "local_secrets = \"inline\" can't be used with hosted modules: {}",
+        "local_secrets = \"inline\" can't be used with hosted modules on the kubernetes target: {}",
         modules.iter().map(ModuleId::as_str).collect::<Vec<_>>().join(", ")
     )]
     InlineSecretsWithHosted {
@@ -1021,6 +1052,8 @@ pub struct Plan {
     pub project_name: String,
     /// How the rendered environment holds its local credentials (see [`PlanCtx::local_secrets`]).
     pub local_secrets: LocalSecrets,
+    /// Who the deployment guide is written for (see [`PlanCtx::instructions`]).
+    pub instructions: Instructions,
     /// The deploy target the plan was made for (see [`PlanCtx::target`]); every module in the
     /// graph has a rendering for it.
     pub target: TargetId,
@@ -1048,6 +1081,9 @@ pub struct Plan {
     pub hosted: BTreeMap<ModuleId, HostedResource>,
     /// The secret values substituted into hosted connections (for sensitivity marking).
     pub(crate) secret_values: SecretValues,
+    /// Whether the plan was made with secrets ([`PlanCtx::secrets`]): only then does
+    /// [`secret_values`](Self::secret_values) tell which rendered files hold one.
+    pub(crate) secrets_resolved: bool,
     /// Each module's typed render data — its knobs, connections, readiness gates, provisioned
     /// objects and (for the gateway) published ports and TLS. Together with
     /// [`injected`](Self::injected) this is everything a deploy target renders a module from
@@ -1623,6 +1659,7 @@ fn plan_env(selection: &Selection, catalog: &Catalog, ctx: &PlanCtx) -> Result<P
         env_name: ctx.env_name.clone(),
         project_name: ctx.compose_project().to_owned(),
         local_secrets: ctx.local_secrets,
+        instructions: ctx.instructions,
         target: ctx.target.clone(),
         graph: settled.graph,
         routes: routed.routes,
@@ -1637,6 +1674,7 @@ fn plan_env(selection: &Selection, catalog: &Catalog, ctx: &PlanCtx) -> Result<P
             .collect(),
         hosted: std::mem::take(&mut settled.hosted.resources),
         secret_values: std::mem::take(&mut settled.hosted.secret_values),
+        secrets_resolved: ctx.secrets.is_some(),
         bindings: bound.bindings,
         gateway: routed.gateway,
         provisioned: settled.provisioned,

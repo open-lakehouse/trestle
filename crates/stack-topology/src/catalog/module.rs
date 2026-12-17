@@ -1092,6 +1092,9 @@ pub struct StackFacts {
     /// The deploy target the stack is planned for (see [`PlanCtx::target`](crate::PlanCtx)):
     /// a module whose wiring differs by target branches on it (`stack.target`).
     pub target: TargetId,
+    /// Who the deployment guide is written for (see [`PlanCtx::instructions`](crate::PlanCtx)):
+    /// a step template that offers a trestle command reads `stack.instructions`.
+    pub instructions: crate::Instructions,
     /// Whether the gateway authenticates the requests it fronts (its forward-auth knob is on
     /// and an auth provider is wired).
     pub gateway_auth: bool,

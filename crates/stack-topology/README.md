@@ -169,6 +169,25 @@ dependencies first, and writes:
 When hosted secrets are still unset, `trestle env render` fails, but it writes the README and
 scripts anyway, since running them is how those secrets get created.
 
+### A rendered folder used without trestle
+
+A rendered environment is plain Docker Compose, so it can be shipped and run where trestle
+isn't installed. Two `[context]` options make that work:
+
+- `local_secrets = "inline"` writes the stack's own credentials (its fixed development keys)
+  as ordinary files, so the folder can be committed and shipped whole. A file a hosted
+  resource's secret is resolved into stays sensitive and git-ignored, as does `secrets.env`.
+  On Docker Compose this works with hosted modules too. On Kubernetes, where hosted and local
+  credentials share `kubernetes/launch.env`, the planner refuses it.
+- `instructions = "standalone"` writes the guide for someone with Docker and no trestle CLI.
+  Secret steps keep their `export` line and drop the `trestle up` / `trestle var set`
+  alternatives. "Set the services' own credentials" says which files to edit instead of
+  re-rendering. "Supply the hosted resources' secrets" asks for a render only when a rendered
+  file holds one of them, and names that file. A plan made without secrets can't tell, so its
+  guide keeps the render. A step with no trestle-free way to do it keeps its trestle command,
+  for example a key held in trestle's keychain or a Neon Functions deploy. The default,
+  `"trestle"`, is the guide as it was before the option existed.
+
 ## Client environment
 
 Besides the stack itself, every render writes what a *client* (an app, notebook, or

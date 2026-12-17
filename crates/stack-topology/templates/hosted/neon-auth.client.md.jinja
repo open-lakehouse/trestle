@@ -18,15 +18,19 @@ It saves to `secrets.env` the branch's issuer and JWKS (`NEON_AUTH_BASE_URL`,
 lost, delete the client (`neonctl neon-auth oauth-client delete <id>`) and run the step again.
 The gateway reads the secret and the key from the environment of the process that starts the
 stack, never from a rendered file: export them first (`set -a && . ./secrets.env && set +a`).
+{%- if stack.instructions != "standalone" %}
 An environment in trestle's state keeps them in its variables instead:
 {% if o.client_id_var %}`trestle var set <target> {{ o.client_id_var }}=<id>`, {% endif %}then
 `trestle var set <target> --secret {{ o.client_secret_var }}`, and any random string as
 `{{ o.hmac_secret_var }}` (`openssl rand -hex 32 | trestle var set <target> --secret
 {{ o.hmac_secret_var }}`).
+{%- endif %}
 
-A branch created later from this one gets the same client and trusted domain, so
+A branch created later from this one gets the same client and trusted domain
+{%- if stack.instructions != "standalone" %}, so
 `trestle up --neon-branch` needs nothing more: binding the branch supplies its own issuer and
-JWKS (each branch has its own).
+JWKS (each branch has its own)
+{%- endif %}.
 
 The gateway sends a browser without a session to sign in, and refuses an API call without a
 valid token (`401`). An API client sends a Neon Auth access token for one of the audiences
