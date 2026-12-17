@@ -93,6 +93,12 @@ describe("Add module…", () => {
         r.map((x) => x.module.id),
       ),
     ).toEqual(["azurite", "azure-storage"]);
+    const stores = rows("role:object_st").modules.flatMap(([, r]) =>
+      r.map((x) => x.module.id),
+    );
+    for (const id of ["rustfs", "minio-aistor", "vast"]) {
+      expect(stores).toContain(id);
+    }
   });
 
   test("a role already provided says by whom", () => {

@@ -58,7 +58,13 @@ describe("Where it runs", () => {
       expect(html).not.toContain("Hosted connection");
     }
     // The OSS Unity Catalog can't: the Neon Function is mangrove's server.
-    for (const id of ["postgres", "mlflow", "rustfs", "unity-catalog-oss"]) {
+    for (const id of [
+      "postgres",
+      "mlflow",
+      "rustfs",
+      "minio-aistor",
+      "unity-catalog-oss",
+    ]) {
       expect(inspect(id)).not.toContain("Where it runs");
     }
   });
@@ -69,6 +75,7 @@ describe("Where it runs", () => {
       "aws-s3",
       "azure-storage",
       "neon-storage",
+      "vast",
     ]) {
       const html = inspect(id);
       expect(html).toContain("Hosted connection");

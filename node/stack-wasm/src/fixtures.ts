@@ -279,7 +279,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
             kind: "bool",
           },
           required: false,
-          help: "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an STS shim), for clients that only call AWS, like Unity Catalog with an IAM role credential. Off by default: the store is reached at one `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from RustFS's own STS. On by default with `puppygraph`, which reads storage only at the AWS hostnames.",
+          help: "Also answer the AWS S3 and STS hostnames in-network (a local CA, plus an STS shim), for clients that only call AWS, like Unity Catalog with an IAM role credential. Off by default: the store is reached at one `s3.<env>.localhost` endpoint, and Unity Catalog vends credentials from RustFS's own STS. Without a gateway, MLflow can't upload models to the store when this is off (nothing adds the `x-amz-bucket-region` header it needs). On by default with `puppygraph`, which reads storage only at the AWS hostnames.",
           advanced: true,
         },
         {
@@ -301,6 +301,58 @@ export const FIXTURE_CATALOG: CatalogDto = {
         },
         {
           name: "rustfs-init",
+          kind: "init",
+        },
+      ],
+      hosted: null,
+    },
+    {
+      id: "minio-aistor",
+      model: "minioAistor",
+      display_name: "MinIO AIStor",
+      summary:
+        "MinIO's S3-compatible object store with STS, on its free single-node license.",
+      category: "storage",
+      provider_of: "object_store",
+      requires: [],
+      conflicts_with: ["puppygraph"],
+      resource_kinds: ["object_store"],
+      resource_nouns: [
+        {
+          kind: "object_store",
+          singular: "bucket",
+          plural: "buckets",
+        },
+      ],
+      knobs: [
+        {
+          key: "image",
+          title: "MinIO AIStor image",
+          kind: {
+            kind: "string",
+          },
+          default: "quay.io/minio/aistor/minio:RELEASE.2026-09-19T17-05-25Z",
+          required: false,
+          help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+          aliases: ["AISTOR_IMAGE"],
+          advanced: true,
+        },
+        {
+          key: "mc_image",
+          title: "MinIO client image (bucket and user init)",
+          kind: {
+            kind: "string",
+          },
+          default: "quay.io/minio/aistor/mc:RELEASE.2026-09-19T15-24-59Z",
+          required: false,
+          help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
+          aliases: ["AISTOR_MC_IMAGE"],
+          advanced: true,
+        },
+      ],
+      helpers: [
+        {
+          name: "minio-aistor-init",
           kind: "init",
         },
       ],
@@ -498,6 +550,41 @@ export const FIXTURE_CATALOG: CatalogDto = {
       },
     },
     {
+      id: "vast",
+      model: "vastDataStore",
+      display_name: "VAST DataStore",
+      summary:
+        "The S3-compatible DataStore of a VAST Data cluster; bring an endpoint and keys.",
+      category: "storage",
+      provider_of: "object_store",
+      requires: [],
+      conflicts_with: [],
+      resource_kinds: ["object_store"],
+      resource_nouns: [
+        {
+          kind: "object_store",
+          singular: "bucket",
+          plural: "buckets",
+        },
+      ],
+      knobs: [],
+      helpers: [],
+      hosted: {
+        kind: "s3",
+        default: {
+          vendor: "vast",
+          connection: {
+            kind: "s3",
+            region: "us-east-1",
+            endpoint: "${VAST_S3_ENDPOINT}",
+            bucket: "{name}",
+            access_key_id: "${VAST_S3_ACCESS_KEY_ID}",
+            secret_access_key: "${VAST_S3_SECRET_ACCESS_KEY}",
+          },
+        },
+      },
+    },
+    {
       id: "lakebase",
       model: "lakebase",
       display_name: "Lakebase",
@@ -682,6 +769,17 @@ export const FIXTURE_CATALOG: CatalogDto = {
           default: "unity",
           required: false,
           help: "The bucket UC's object-store demand provisions. Other modules that demand `unity` (PuppyGraph) get a separate bucket when this changes.",
+          advanced: true,
+        },
+        {
+          key: "static_key_vending",
+          title: "Static-key vending",
+          kind: {
+            kind: "bool",
+          },
+          default: "false",
+          required: false,
+          help: "For an S3-compatible store registered without a role (no STS), vend its own keys to engines instead of the endpoint alone. The keys are not scoped to the requested path or operation.",
           advanced: true,
         },
         {
@@ -1352,6 +1450,30 @@ export const FIXTURE_CATALOG: CatalogDto = {
       max_len: 40,
     },
     {
+      key: "aistor_root_user",
+      description: "MinIO AIStor root user",
+      min_len: 3,
+      max_len: 20,
+    },
+    {
+      key: "aistor_root_password",
+      description: "MinIO AIStor root password",
+      min_len: 8,
+      max_len: 40,
+    },
+    {
+      key: "aistor_access_key",
+      description: "MinIO AIStor access key of the stack's user",
+      min_len: 3,
+      max_len: 20,
+    },
+    {
+      key: "aistor_secret_key",
+      description: "MinIO AIStor secret key of the stack's user",
+      min_len: 8,
+      max_len: 40,
+    },
+    {
       key: "authelia_session_secret",
       description: "Authelia session secret",
       min_len: 20,
@@ -2008,6 +2130,12 @@ export const FIXTURE_PLAN: PlanResult = {
               kind: "gatewayed",
             },
             rewrite: "inherit",
+            route: {
+              response_headers: {
+                "x-amz-bucket-region": "us-east-1",
+              },
+            },
+            shared_host: "s3.lakehouse.localhost",
           },
         ],
         depends_on: [],
