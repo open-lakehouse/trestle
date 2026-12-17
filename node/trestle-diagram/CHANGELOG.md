@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.5](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.4...trestle-diagram-v0.16.5) - 2026-12-17
+
+### Added
+
+- add the vast hosted object store (#595)
+
 ## [0.16.4](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.3...trestle-diagram-v0.16.4) - 2026-12-14
 
 ### Added

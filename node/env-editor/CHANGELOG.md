@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.17](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.16...env-editor-v0.0.17) - 2026-12-17
+
+### Added
+
+- add the vast hosted object store (#595)
+
 ## [0.0.16](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.15...env-editor-v0.0.16) - 2026-12-04
 
 ### Added

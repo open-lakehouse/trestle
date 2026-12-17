@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.36](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.35...olai-stack-topology-v0.0.36) - 2026-12-17
+
+### Added
+
+- add the minio-aistor in-stack object store (#596)
+- add the vast hosted object store (#595)
+- register hosted S3-compatible stores in Unity Catalog (#594)
+
+### Fixed
+
+- keep Omnigent's database password out of its URI (#587)
+
 ## [0.0.35](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.34...olai-stack-topology-v0.0.35) - 2026-12-14
 
 ### Fixed
