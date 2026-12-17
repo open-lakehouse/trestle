@@ -24,6 +24,7 @@ fn test_gnostic_ref_rewriting() {
         None,
         &Default::default(),
         &Default::default(),
+        &Default::default(),
     )
     .unwrap();
 
@@ -74,6 +75,7 @@ fn test_malformed_root_ref_is_skipped_not_silently_emptied() {
         None,
         &Default::default(),
         &Default::default(),
+        &Default::default(),
     )
     .expect("run should not error on a malformed bundle ref");
 
@@ -120,6 +122,7 @@ components:
         &jsonschema_dir,
         false,
         None,
+        &Default::default(),
         &Default::default(),
         &Default::default(),
     )
@@ -169,6 +172,7 @@ fn test_schema_rename_rewrites_key_and_refs() {
         false,
         None,
         &renames,
+        &Default::default(),
         &Default::default(),
     )
     .unwrap();
@@ -251,6 +255,7 @@ fn test_schema_override_rebuilds_from_jsonschema() {
         None,
         &Default::default(),
         &overrides,
+        &Default::default(),
     )
     .unwrap();
 
@@ -357,6 +362,7 @@ fn test_ref_wrappers_take_annotations_only() {
         &jsonschema_dir,
         false,
         None,
+        &Default::default(),
         &Default::default(),
         &Default::default(),
     )

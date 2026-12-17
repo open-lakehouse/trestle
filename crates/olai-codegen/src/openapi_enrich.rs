@@ -13,6 +13,10 @@ use crate::utils::last_segment;
 
 /// Run Pass 0 (gnostic ref fix), Pass 1 (validation enrichment), optionally Pass 2
 /// (path/body dedup), and Pass 3 (schema-key aliasing).
+///
+/// `path_fields_in_body_methods` lists RPCs (`package.Service.Method`) whose request body
+/// keeps the path fields; Pass 2 leaves their request schemas as they are. It is the same
+/// list the Rust client codegen reads, so the spec matches what the client sends.
 pub fn run(
     spec: &Path,
     jsonschema_dir: &Path,
@@ -20,6 +24,7 @@ pub fn run(
     descriptors: Option<&Path>,
     schema_renames: &BTreeMap<String, String>,
     schema_overrides: &HashSet<String>,
+    path_fields_in_body_methods: &HashSet<String>,
 ) -> Result<()> {
     let spec_str = fs::read_to_string(spec).map_err(|e| file_error("read", spec, e))?;
     let mut doc: YamlValue =
@@ -34,7 +39,7 @@ pub fn run(
         let fds = protobuf::descriptor::FileDescriptorSet::parse_from_bytes(&bytes)
             .map_err(|e| crate::Error::Build(format!("Failed to parse descriptors: {e}")))?;
         let metadata = parse_file_descriptor_set(&fds)?;
-        dedup_path_params(&mut doc, &metadata);
+        dedup_path_params(&mut doc, &metadata, path_fields_in_body_methods);
     }
 
     rename_schemas(&mut doc, schema_renames);
@@ -429,11 +434,25 @@ fn enrich_schema(
 
 // ── Pass 2 ────────────────────────────────────────────────────────────────────
 
-fn dedup_path_params(spec: &mut YamlValue, metadata: &CodeGenMetadata) {
+/// Remove the path-bound fields from each method's request body schema (`properties` and
+/// `required`), except for the methods in `path_fields_in_body_methods`
+/// (`package.Service.Method`), whose body keeps them.
+fn dedup_path_params(
+    spec: &mut YamlValue,
+    metadata: &CodeGenMetadata,
+    path_fields_in_body_methods: &HashSet<String>,
+) {
     let mut removed_total = 0usize;
 
     for service in metadata.services.values() {
         for method in &service.methods {
+            let full_name = format!(
+                "{}.{}.{}",
+                service.package, service.name, method.method_name
+            );
+            if path_fields_in_body_methods.contains(&full_name) {
+                continue;
+            }
             let path_params: HashSet<&str> = method
                 .http_pattern
                 .parameters
@@ -596,5 +615,123 @@ fn json_to_yaml(v: &serde_json::Value) -> YamlValue {
             }
             YamlValue::Mapping(mapping)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::google::api::HttpRule;
+    use crate::google::api::http_rule::Pattern;
+    use crate::parsing::http::HttpPattern;
+    use crate::parsing::{MethodMetadata, ServiceInfo};
+
+    fn post_method(method_name: &str, input_type: &str, template: &str) -> MethodMetadata {
+        MethodMetadata {
+            service_name: "WidgetService".to_string(),
+            method_name: method_name.to_string(),
+            input_type: format!(".example.widgets.v1.{input_type}"),
+            output_type: ".example.widgets.v1.Widget".to_string(),
+            operation: None,
+            http_rule: HttpRule {
+                pattern: Some(Pattern::Post(template.to_string())),
+                body: "*".to_string(),
+                ..Default::default()
+            },
+            http_pattern: HttpPattern::parse(template),
+            documentation: None,
+            server_streaming: false,
+            authz: None,
+        }
+    }
+
+    fn metadata() -> CodeGenMetadata {
+        let service = ServiceInfo {
+            name: "WidgetService".to_string(),
+            package: "example.widgets.v1".to_string(),
+            documentation: None,
+            methods: vec![
+                post_method(
+                    "FinalizeWidget",
+                    "FinalizeWidgetRequest",
+                    "/widgets/{full_name}/versions/{version}/finalize",
+                ),
+                post_method(
+                    "RenameWidget",
+                    "RenameWidgetRequest",
+                    "/widgets/{full_name}/versions/{version}/rename",
+                ),
+            ],
+        };
+        let mut metadata = CodeGenMetadata::default();
+        metadata
+            .services
+            .insert("example.widgets.v1.WidgetService".to_string(), service);
+        metadata
+    }
+
+    fn spec() -> YamlValue {
+        let request = "type: object\n\
+                       required: [full_name, version, note]\n\
+                       properties:\n  \
+                         full_name: {type: string}\n  \
+                         version: {type: integer}\n  \
+                         note: {type: string}\n";
+        let request: YamlValue = serde_yaml::from_str(request).unwrap();
+        let mut schemas = serde_yaml::Mapping::new();
+        schemas.insert("FinalizeWidgetRequest".into(), request.clone());
+        schemas.insert("RenameWidgetRequest".into(), request);
+        let mut components = serde_yaml::Mapping::new();
+        components.insert("schemas".into(), YamlValue::Mapping(schemas));
+        let mut doc = serde_yaml::Mapping::new();
+        doc.insert("components".into(), YamlValue::Mapping(components));
+        YamlValue::Mapping(doc)
+    }
+
+    /// The property names and `required` entries of a request schema.
+    fn fields(spec: &YamlValue, schema: &str) -> (Vec<String>, Vec<String>) {
+        let schema = &spec["components"]["schemas"][schema];
+        let props = schema["properties"]
+            .as_mapping()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str().unwrap().to_string())
+            .collect();
+        let required = schema["required"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        (props, required)
+    }
+
+    #[test]
+    fn dedup_removes_path_fields_from_request_bodies() {
+        let mut doc = spec();
+        dedup_path_params(&mut doc, &metadata(), &HashSet::new());
+
+        for schema in ["FinalizeWidgetRequest", "RenameWidgetRequest"] {
+            let (props, required) = fields(&doc, schema);
+            assert_eq!(props, ["note"], "{schema}");
+            assert_eq!(required, ["note"], "{schema}");
+        }
+    }
+
+    #[test]
+    fn dedup_keeps_path_fields_for_path_fields_in_body_methods() {
+        let mut doc = spec();
+        let keep = HashSet::from(["example.widgets.v1.WidgetService.FinalizeWidget".to_string()]);
+        dedup_path_params(&mut doc, &metadata(), &keep);
+
+        // The listed method keeps its path fields in the body ...
+        let (props, required) = fields(&doc, "FinalizeWidgetRequest");
+        assert_eq!(props, ["full_name", "version", "note"]);
+        assert_eq!(required, ["full_name", "version", "note"]);
+
+        // ... every other method still has them removed.
+        let (props, required) = fields(&doc, "RenameWidgetRequest");
+        assert_eq!(props, ["note"]);
+        assert_eq!(required, ["note"]);
     }
 }

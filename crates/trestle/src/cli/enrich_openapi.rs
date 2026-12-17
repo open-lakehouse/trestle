@@ -55,12 +55,20 @@ pub struct FileEnrichOpenApiConfig {
 pub fn run(mut args: EnrichOpenApiArgs) -> Result<()> {
     let mut schema_renames = std::collections::BTreeMap::new();
     let mut schema_overrides = std::collections::HashSet::new();
+    // `clients.rust.path_fields_in_body_methods`: these methods' request bodies keep the
+    // path fields, so the spec's dedup pass (Pass 2) must leave them in too.
+    let mut path_fields_in_body_methods = std::collections::HashSet::new();
 
     if let Some(config_path) = args.config.clone() {
         let file = crate::config::TrestleConfig::load(&config_path)?;
 
         if args.descriptors.is_none() {
             args.descriptors = Some(PathBuf::from(file.generate.descriptors));
+        }
+
+        if let Some(rust) = &file.generate.clients.rust {
+            path_fields_in_body_methods =
+                rust.path_fields_in_body_methods.iter().cloned().collect();
         }
 
         let cfg = file.enrich_openapi.unwrap_or_default();
@@ -95,6 +103,7 @@ pub fn run(mut args: EnrichOpenApiArgs) -> Result<()> {
         args.descriptors.as_deref(),
         &schema_renames,
         &schema_overrides,
+        &path_fields_in_body_methods,
     )
     .map_err(Error::from)?;
 
