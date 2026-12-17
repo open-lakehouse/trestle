@@ -370,10 +370,13 @@ must be a 0.8 or later build too.
   there is no schema step.
 - **Storage.** With `storage_bootstrap = "api"` (the default), `unitycatalog-storage` registers a
   storage credential and an external location per bucket. Which kind follows the object store:
-  - **S3-compatible** (RustFS by default): an `s3_compatible_access_key` credential with the
-    store's keys and a role, and a location at the store's endpoint with path-style access.
-    UC vends path-scoped sessions straight from RustFS's STS, with no shim.
-  - **AWS IAM role** (RustFS with `emulate_aws = true`, or `aws-s3`): an `aws_iam_role`
+  - **S3-compatible** (RustFS by default, or a hosted store at an endpoint outside
+    `amazonaws.com`): an `s3_compatible_access_key` credential with the store's keys and its
+    role, and a location at the store's endpoint with path-style access. UC vends path-scoped
+    sessions straight from the store's STS, with no shim. A hosted store without a `role_arn`
+    (no STS) is registered with its keys alone, and UC vends engines the endpoint only, or the
+    keys themselves with `static_key_vending = true` (not scoped to a path or operation).
+  - **AWS IAM role** (RustFS with `emulate_aws = true`, or `aws-s3` on Amazon S3): an `aws_iam_role`
     credential. UC calls the AWS STS and S3 hostnames, which RustFS answers in-network through
     the gateway's TLS listener and an STS shim. The session policies keep their KMS statements.
 - **Credential encryption key.** UC seals the stored storage secrets under
