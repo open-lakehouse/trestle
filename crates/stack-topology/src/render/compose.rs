@@ -18,7 +18,7 @@ use crate::catalog::module::ModuleId;
 use crate::model::placement::Vantage;
 use crate::plan::egress::{SDS_SOCKET_VAR, SECRET_SERVER_SERVICE};
 use crate::plan::{LocalSecrets, Plan};
-use crate::render::deploy::{DEPLOY_README_PATH, render_readme, render_steps};
+use crate::render::deploy::{DEPLOY_README_PATH, render_readme, render_steps_rendered};
 use crate::render::envoy::render_envoy;
 use crate::render::output::{
     CLIENT_CONTAINER_ENV_PATH, CLIENT_HOST_ENV_PATH, MaterializedOutput, OutputFile,
@@ -509,25 +509,20 @@ pub fn render_all(plan: &Plan) -> Result<Artifacts, RenderError> {
 /// rendered file a hosted resource's secret was resolved into (they can sit anywhere a
 /// template writes, e.g. a mounted config file).
 fn render_gitignore(plan: &Plan, modules: &[(ModuleId, RenderOutput)]) -> String {
-    // Inline credentials are meant to be committed with the rest (planning refuses hosted
-    // modules then, so no resolved secret is rendered anywhere).
+    let mut secret_files = files_with_secrets(plan, modules);
+    // Inline credentials are meant to be committed with the rest: only what holds a hosted
+    // resource's secret stays out.
     if plan.local_secrets == LocalSecrets::Inline {
-        return String::from(".data/\n");
+        let mut out = String::from(".data/\n");
+        if !plan.hosted.is_empty() {
+            out.push_str("secrets.env\n");
+        }
+        for path in secret_files {
+            let _ = writeln!(out, "{path}");
+        }
+        return out;
     }
     let mut out = String::from(".data/\n.env\nsecrets.env\nmodules/*/.env/\nmodules/*/secrets/\n");
-    let mut secret_files: Vec<String> = Vec::new();
-    for (id, render) in modules {
-        if plan.secret_values.appear_in(&render.fragment) {
-            secret_files.push(format!("modules/{id}/compose.yaml"));
-        }
-        secret_files.extend(
-            render
-                .files
-                .iter()
-                .filter(|f| plan.secret_values.appear_in(&f.contents))
-                .map(|f| f.path.clone()),
-        );
-    }
     // Skip what the patterns above already cover (`modules/<id>/{.env,secrets}/…`).
     secret_files.retain(|path| {
         let mut parts = path.split('/');
@@ -545,11 +540,34 @@ fn render_gitignore(plan: &Plan, modules: &[(ModuleId, RenderOutput)]) -> String
     out
 }
 
+/// Every module file a hosted resource's secret was resolved into: its compose fragment, or a
+/// config file it writes (path relative to the environment's root).
+fn files_with_secrets(plan: &Plan, modules: &[(ModuleId, RenderOutput)]) -> Vec<String> {
+    let mut files = Vec::new();
+    for (id, render) in modules {
+        if plan.secret_values.appear_in(&render.fragment) {
+            files.push(format!("modules/{id}/compose.yaml"));
+        }
+        files.extend(
+            render
+                .files
+                .iter()
+                .filter(|f| plan.secret_values.appear_in(&f.contents))
+                .map(|f| f.path.clone()),
+        );
+    }
+    files
+}
+
 /// Render `plan` for Docker Compose and flatten everything into the on-disk layout a consumer
 /// writes (see [`MaterializedOutput`] for the layout).
 pub fn materialize(plan: &Plan) -> Result<MaterializedOutput, RenderError> {
     let artifacts = render_all(plan)?;
-    let deploy = render_steps(plan, &Compose)?;
+    let deploy = render_steps_rendered(
+        plan,
+        &Compose,
+        &files_with_secrets(plan, &artifacts.modules),
+    )?;
     let mut files = vec![
         OutputFile::plain("compose.yaml", artifacts.compose),
         OutputFile {
@@ -615,7 +633,20 @@ pub fn materialize(plan: &Plan) -> Result<MaterializedOutput, RenderError> {
     files.extend(site_files(plan, &deploy));
     if plan.local_secrets == LocalSecrets::Inline {
         for file in &mut files {
-            file.sensitive = false;
+            file.sensitive = plan.secret_values.appear_in(&file.contents);
+        }
+        // Whatever still holds a hosted secret stays out of git, wherever it sits.
+        let sensitive: Vec<String> = files
+            .iter()
+            .filter(|f| f.sensitive)
+            .map(|f| f.path.clone())
+            .collect();
+        if let Some(ignore) = files.iter_mut().find(|f| f.path == ".gitignore") {
+            for path in sensitive {
+                if !ignore.contents.lines().any(|l| l == path) {
+                    let _ = writeln!(ignore.contents, "{path}");
+                }
+            }
         }
     }
 

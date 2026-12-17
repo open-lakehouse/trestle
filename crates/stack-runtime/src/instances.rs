@@ -8,9 +8,9 @@ use std::time::Duration;
 use futures::StreamExt;
 use olai_stack_state::{AttachmentId, Desired, Instance, InstanceId, Revision, SecretRef, Store};
 use olai_stack_topology::{
-    Catalog, LOCAL_CREDENTIALS, LaunchEnvError, LocalCredentials, LocalSecrets, MaterializedOutput,
-    Placement, Plan, PlanError, RenderError, RuntimePlacement, Secrets, Vantage,
-    baseline_catalog_with,
+    Catalog, Instructions, LOCAL_CREDENTIALS, LaunchEnvError, LocalCredentials, LocalSecrets,
+    MaterializedOutput, Placement, Plan, PlanError, RenderError, RuntimePlacement, Secrets,
+    Vantage, baseline_catalog_with,
 };
 use serde::Serialize;
 
@@ -473,6 +473,8 @@ impl<E: ComposeEngine> Instances<E> {
         placement.apply(&mut ctx);
         // Credentials go to Compose as process env, never inline in a file.
         ctx.local_secrets = LocalSecrets::Separate;
+        // `trestle up` runs the instance, so its guide may name trestle commands.
+        ctx.instructions = Instructions::Trestle;
         ctx.secrets = Some(secrets);
         Ok(catalog.plan(&revision.manifest().selection, &ctx)?)
     }

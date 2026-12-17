@@ -103,7 +103,10 @@ pub(super) fn settle(
             ))
         })
         .collect();
-    if ctx.local_secrets == LocalSecrets::Inline && !hosted_modules.is_empty() {
+    if ctx.local_secrets == LocalSecrets::Inline
+        && !hosted_modules.is_empty()
+        && ctx.target == TargetId::kubernetes()
+    {
         return Err(PlanError::InlineSecretsWithHosted {
             modules: hosted_modules.into_keys().collect(),
         });
@@ -189,6 +192,7 @@ pub(super) fn settle(
     });
     let mut stack_facts = StackFacts {
         target: ctx.target.clone(),
+        instructions: ctx.instructions,
         gateway_auth,
         platform: platform.clone(),
         modules: graph.nodes.iter().map(|m| m.id().clone()).collect(),
