@@ -592,12 +592,19 @@ fn config_summary(plan: &olai_stack_topology::Plan, selection: &Selection, dir: 
         .iter()
         .map(|m| m.id().to_string())
         .collect();
-    let access = match (&plan.gateway.auth, &plan.gateway.policy) {
+    // Who signs requests in: the forward-auth provider's cluster, or the OpenID Connect provider.
+    let sign_in = plan
+        .gateway
+        .auth
+        .as_ref()
+        .map(|a| a.cluster.clone())
+        .or_else(|| plan.gateway.jwt.as_ref().map(|j| j.provider.to_string()));
+    let access = match (sign_in, &plan.gateway.policy) {
         _ if !plan.has_gateway() => "none (each service on its own host port)".to_string(),
         (None, _) => "open (no sign-in)".to_string(),
-        (Some(auth), None) => format!("sign-in ({})", auth.cluster),
-        (Some(auth), Some(policy)) => {
-            format!("sign-in + policy ({}, {})", auth.cluster, policy.cluster)
+        (Some(provider), None) => format!("sign-in ({provider})"),
+        (Some(provider), Some(policy)) => {
+            format!("sign-in + policy ({provider}, {})", policy.cluster)
         }
     };
     let platform: Vec<String> = plan
@@ -811,6 +818,16 @@ fn next_steps(plan: &olai_stack_topology::Plan, dir: &Path) -> String {
         let _ = writeln!(
             out,
             "  Sign in:   demo / authelia by default  (accounts: modules/authelia/users.yml, see README.md; APIs take basic auth)"
+        );
+    } else if plan
+        .gateway
+        .jwt
+        .as_ref()
+        .is_some_and(|j| j.provider.as_str() == "authelia")
+    {
+        let _ = writeln!(
+            out,
+            "  Sign in:   demo / authelia by default  (accounts: modules/authelia/users.yml, see README.md; APIs take an Authelia access token)"
         );
     }
     if plan
