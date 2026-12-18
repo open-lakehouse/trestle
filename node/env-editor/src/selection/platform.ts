@@ -36,7 +36,7 @@ export const FEATURE_LABEL: Record<
   },
   policy: {
     title: "Policy",
-    help: "Authorize each signed-in request with a policy engine. Turns on identity.",
+    help: "A policy engine the gateway asks about each signed-in request (with identity on), and that services authorizing their own callers ask too. Needs neither the gateway nor identity.",
   },
   observability: {
     title: "Observability",
@@ -105,17 +105,17 @@ export function featureProvider(
     : choice;
 }
 
-/** Whether `feature` can be turned on in `selection`: identity and policy need
- *  the gateway. */
+/** Whether `feature` can be turned on in `selection`: identity (sign-in) needs
+ *  the gateway. Policy doesn't: services ask the engine themselves. */
 export const featureAvailable = (
   selection: Selection,
   feature: PlatformFeature,
-) => feature === "observability" || gatewayEnabled(selection);
+) => feature !== "identity" || gatewayEnabled(selection);
 
 /**
  * `selection` with `feature` set to `choice`, or off when `choice` is
- * undefined. Policy needs identity, so turning policy on turns identity on and
- * turning identity off turns policy off.
+ * undefined. The features are independent: each integration says what it
+ * needs (the gateway's policy check needs identity, and stays off without it).
  */
 export function withFeature(
   selection: Selection,
@@ -125,24 +125,18 @@ export function withFeature(
   const platform = { ...selection.platform };
   if (choice === undefined) delete platform[feature];
   else platform[feature] = choice;
-  if (feature === "policy" && choice !== undefined) platform.identity ??= true;
-  if (feature === "identity" && choice === undefined) delete platform.policy;
   return { ...selection, platform };
 }
 
 /**
- * `selection` with the gateway on or off. Turning it off turns off identity
- * and policy, which need it; the other features are kept, so turning it back
- * on restores nothing that was lost except those two.
+ * `selection` with the gateway on or off. Turning it off turns off identity,
+ * which needs it; the other features are kept, so turning it back on restores
+ * nothing that was lost except identity.
  */
 export function withGateway(selection: Selection, on: boolean): Selection {
   const { gateway: _gateway, ...rest } = selection;
   if (on) return rest;
-  const {
-    identity: _identity,
-    policy: _policy,
-    ...platform
-  } = selection.platform ?? {};
+  const { identity: _identity, ...platform } = selection.platform ?? {};
   return { ...rest, gateway: { enabled: false }, platform };
 }
 
