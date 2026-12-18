@@ -421,11 +421,16 @@ fn without_audiences_neon_auth_is_refused() {
 }
 
 #[test]
-fn policy_without_identity_is_still_refused() {
-    let err = plan(&with_identity(scenario(true), None)).unwrap_err();
+fn policy_without_identity_leaves_the_gateway_unchecked() {
+    // The decision point still serves the services that ask it; the gateway has no sign-in
+    // to decide on, so it doesn't ask.
+    let plan = plan(&with_identity(scenario(true), None)).unwrap();
+    assert!(plan.gateway.jwt.is_none() && plan.gateway.policy.is_none());
     assert!(
-        matches!(err, PlanError::PolicyRequiresIdentity { .. }),
-        "{err:?}"
+        !plan
+            .integrations
+            .iter()
+            .any(|i| i.module.as_str() == "envoy" && i.is_active())
     );
 }
 

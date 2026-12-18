@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:be7b5fbf3a36232ca8951aa3d06adf48706fdb8dff4a89eff80f9e9d9263308e"
+    "digest": "sha256:fd1624b4568ccf2fa3d458dc0da940e5302f0ccb5d5933dc6d0a5e5e1945715f"
   },
   "modules": [
     {
@@ -932,10 +932,35 @@
         {
           "name": "unitycatalog-mounts",
           "kind": "init"
+        },
+        {
+          "name": "unitycatalog-admin-token",
+          "kind": "init"
         }
       ],
       "hosted": null,
-      "api": "unity-catalog"
+      "api": "unity-catalog",
+      "integrations": [
+        {
+          "feature": "identity",
+          "protocols": [
+            "oidc-jwt"
+          ],
+          "requires": [
+            "policy"
+          ],
+          "note": "Unity Catalog verifies the identity provider's OpenID Connect tokens itself"
+        },
+        {
+          "feature": "policy",
+          "protocols": [
+            "opa-decision-http"
+          ],
+          "requires": [
+            "identity"
+          ]
+        }
+      ]
     },
     {
       "id": "unity-catalog-rs",
@@ -1424,7 +1449,7 @@
       "id": "opa",
       "model": "openPolicyAgent",
       "display_name": "Open Policy Agent",
-      "summary": "Rego authorization for every gateway request, after sign-on.",
+      "summary": "Rego authorization for gateway requests after sign-in, and for Unity Catalog's privilege checks.",
       "category": "gateway",
       "provider_of": "policy",
       "requires": [],
@@ -1480,6 +1505,11 @@
         {
           "protocol": "envoy-ext-authz-grpc",
           "endpoint": "grpc"
+        },
+        {
+          "protocol": "opa-decision-http",
+          "endpoint": "http",
+          "path": "/v1/data/uc/authz"
         }
       ],
       "integrations": [

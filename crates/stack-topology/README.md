@@ -553,9 +553,13 @@ by one provider module, and every module that can work with it does:
 ```toml
 [selection.platform]
 identity = true        # sign-in (the `auth`-role provider, Authelia); needs the gateway
-policy = "opa"         # authorization (the `policy`-role provider: `opa` or `olai-pdp`); needs identity
+policy = "opa"         # authorization (the `policy`-role provider: `opa` or `olai-pdp`)
 observability = true   # traces (the `tracing`-role provider, Jaeger)
 ```
+
+Policy needs neither the gateway nor identity. Each integration says what it needs: the
+gateway's check decides on the identity sign-in asserts, so it stays off without identity,
+while a service that authenticates its own callers still asks the engine.
 
 `true` picks the catalog's provider; a module id picks that one. `trestle env new --identity`
 / `--policy` / `--observability` set these (`--policy=opa` names a provider), and the wizard
@@ -579,9 +583,10 @@ baseline:
 
 | Module | Integrates with | Over |
 |---|---|---|
-| `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz`, OTLP/gRPC |
+| `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz` (served by `opa`), OTLP/gRPC |
 | `opa` | observability | OTLP/gRPC (`distributed_tracing`) |
 | `omnigent`, `rivers` | identity, from the gateway's `Remote-*` headers | — |
+| `unity-catalog-oss` | identity and policy, each needing the other | OpenID Connect tokens (`neon-auth`; Authelia's forward-auth is incompatible), OPA's decision API (`POST /v1/data/uc/authz`, served by `opa`) |
 | `unity-catalog-rs` | policy | olai-auth's `/v1/authorize`, served by `olai-pdp` (OPA doesn't serve it: incompatible) |
 
 Manifests before version 7 configured sign-in and policy on the gateway
@@ -616,6 +621,28 @@ Manifests before version 7 configured sign-in and policy on the gateway
   signed-in user may read and the `writers` or `admins` group may write. Check changes with
   `opa test policies/`, and roll them out with `--set opa.dry_run=true` first: every
   request is allowed and each decision is logged (`docker compose logs opa`).
+
+### Unity Catalog (OSS) and a policy engine
+
+With identity and policy on, `unity-catalog-oss` (0.8 or later) authorizes its callers
+(`server.authorization=enable`). It trusts the gateway's OpenID Connect issuer
+(`UC_SERVER_ALLOWED_ISSUERS`, `…_JWKS_URIS`, `…_AUDIENCES`): a client exchanges its token for
+one of Unity Catalog's own at `/api/1.0/unity-control/auth/tokens`, as a Unity Catalog user an
+admin added first. Every privilege check then goes to the engine over OPA's decision API
+(`server.authorization.provider=opa`), and Unity Catalog's own grants don't decide.
+
+- `opa` answers at `http://opa:8181/v1/data/uc/authz` from `policies/uc_authz.rego`, which
+  **allows everything** until you replace it. It is written once and then yours, like
+  `authz.rego`. OPA's REST API answers only that decision and `/health`
+  (`system_authz.rego`, re-rendered), so nothing on the network can read or replace policies.
+- The server's probe moves to its observability port (`/readyz` on 8090), and
+  `unitycatalog-storage` registers storage as `admin`, with a token the
+  `unitycatalog-admin-token` one-shot signs (`bin/uc-admin-token`). The server's signing key
+  stays in the `unitycatalog-conf` volume.
+- The deployment `README.md` gets a step to add users (`bin/uc … user create`).
+
+Sign-in is OpenID Connect only for now: with Authelia (forward-auth) the integrations are
+incompatible and the server stays open.
 
 ### A decision point for services: `olai-pdp`
 

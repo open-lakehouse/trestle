@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use olai_stack_topology::{PlanCtx, Selection, baseline_catalog};
+use olai_stack_topology::{Catalog, PlanCtx, Selection, baseline_catalog};
+
+mod support;
 
 fn selections() -> Vec<Selection> {
     let everything = Selection::modules([
@@ -78,6 +80,21 @@ fn selections() -> Vec<Selection> {
             "olai-pdp".into(),
         )),
     );
+    // Unity Catalog (Java) authorizing its callers: Neon Auth's sign-in, OPA's decisions.
+    let uc_authorized: Selection = toml::from_str(
+        r#"
+        modules = ["envoy", "postgres", "rustfs", "unity-catalog-oss", "headwaters"]
+
+        [platform]
+        identity = "neon-auth"
+        policy = "opa"
+
+        [hosted.headwaters]
+        vendor = "neon-function"
+        connection = { kind = "function" }
+        "#,
+    )
+    .unwrap();
     vec![
         everything,
         aistor,
@@ -88,7 +105,17 @@ fn selections() -> Vec<Selection> {
         mounts,
         egress,
         pdp,
+        uc_authorized,
     ]
+}
+
+/// What `selection` plans against: a function it hosts deploys from the release the tests pin.
+fn ctx_for(selection: &Selection, catalog: &Catalog) -> PlanCtx {
+    if selection.hosted.is_empty() {
+        PlanCtx::default()
+    } else {
+        support::on_release(PlanCtx::default(), selection, catalog)
+    }
 }
 
 fn rendered_services(fragment: &str) -> BTreeSet<String> {
@@ -106,7 +133,9 @@ fn every_rendered_container_is_a_service_or_a_declared_helper() {
     let catalog = baseline_catalog();
     let mut helpers_seen: BTreeSet<String> = BTreeSet::new();
     for selection in selections() {
-        let plan = catalog.plan(&selection, &PlanCtx::default()).unwrap();
+        let plan = catalog
+            .plan(&selection, &ctx_for(&selection, &catalog))
+            .unwrap();
         let out = plan.materialize().unwrap();
         for module in &plan.graph.nodes {
             let id = module.id();
@@ -171,7 +200,9 @@ const UNPROBED: &[&str] = &["omnigent-host", "secret-server"];
 fn every_long_running_service_has_a_health_check() {
     let catalog = baseline_catalog();
     for selection in selections() {
-        let plan = catalog.plan(&selection, &PlanCtx::default()).unwrap();
+        let plan = catalog
+            .plan(&selection, &ctx_for(&selection, &catalog))
+            .unwrap();
         for file in plan.materialize().unwrap().files {
             if !file.path.ends_with("compose.yaml") {
                 continue;

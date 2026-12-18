@@ -292,6 +292,8 @@ pub(super) fn route(
             }
             stack_facts.gateway_oidc = Some(crate::GatewayOidc {
                 provider: provider.clone(),
+                issuer: jwt.issuer.clone(),
+                jwks_uri: jwt.jwks_uri.clone(),
                 redirect_uri: format!("{origin}{}", super::gateway::OIDC_CALLBACK_PATH),
                 origin,
                 client_name: format!("trestle-{}", ctx.env_name),

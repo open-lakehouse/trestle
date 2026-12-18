@@ -267,16 +267,23 @@ fn listed_as_a_function_it_turns_no_policy_on() {
             .iter()
             .all(|f| !f.path.starts_with("modules/authelia/"))
     );
-    // Listed as a container it is still the stack's policy engine, which needs identity.
+    // Listed as a container it is the stack's policy engine, which needs no identity of its
+    // own: Unity Catalog authenticates its callers, and the gateway's check stays off.
+    let container = baseline_catalog()
+        .plan(&listed, &PlanCtx::default())
+        .unwrap();
+    assert!(
+        container
+            .graph
+            .module(&ModuleId::from("authelia"))
+            .is_none()
+    );
     assert!(matches!(
-        plan_err(&listed),
-        PlanError::PolicyRequiresIdentity { .. }
+        state(&container, "unity-catalog-rs", PlatformFeature::Policy),
+        IntegrationState::Active { .. }
     ));
-}
-
-fn plan_err(selection: &Selection) -> PlanError {
-    match plan(selection) {
-        Err(e) => e,
-        Ok(_) => panic!("expected a plan error"),
-    }
+    assert!(matches!(
+        state(&container, "envoy", PlatformFeature::Policy),
+        IntegrationState::Incompatible { .. }
+    ));
 }

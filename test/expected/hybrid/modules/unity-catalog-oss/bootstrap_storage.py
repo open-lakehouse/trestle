@@ -18,6 +18,7 @@ import urllib.request
 API = "http://unitycatalog:8080/api/2.1/unity-catalog"
 READY = pathlib.Path("/tmp/registered")
 STORAGE = "/run/secrets/storage.txt"
+HEADERS = {"Content-Type": "application/json"}
 
 
 def call(method: str, path: str, body: dict | None = None) -> int:
@@ -25,7 +26,7 @@ def call(method: str, path: str, body: dict | None = None) -> int:
         API + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=HEADERS,
     )
     try:
         with urllib.request.urlopen(request) as response:

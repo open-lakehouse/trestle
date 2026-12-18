@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 
-use crate::catalog::deploy::{DeployCtx, DeployPhase, DeployStepSpec};
+use crate::catalog::deploy::{DeployCtx, DeployPhase, DeployStepSpec, NO_INTEGRATIONS};
 use crate::catalog::module::{ModuleId, ResolvedKnobs};
 use crate::plan::{Instructions, Plan};
 use crate::projection::{graph_dto, graph_mermaid};
@@ -93,6 +93,10 @@ pub(crate) fn render_steps_rendered(
             objects,
             stack: &plan.stack_facts,
             hosted: plan.hosted.get(id).map(|r| r.step_view(objects)),
+            integrations: plan
+                .bindings
+                .get(id)
+                .map_or(&NO_INTEGRATIONS, |b| &b.integrations),
         };
         for spec in module.deploy_steps() {
             steps.extend(render_one(spec, &ctx, id.as_str(), Some(id))?);
@@ -106,6 +110,7 @@ pub(crate) fn render_steps_rendered(
         objects: &[],
         stack: &plan.stack_facts,
         hosted: None,
+        integrations: &NO_INTEGRATIONS,
     };
     // The Neon Functions, deployed from the repository the bundle carries, once for all of
     // them (each one's own step then renders empty).

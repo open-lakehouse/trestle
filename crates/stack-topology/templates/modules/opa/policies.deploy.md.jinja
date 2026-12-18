@@ -1,0 +1,17 @@
+Open Policy Agent decides with the Rego policies in `policies/`. trestle writes them once, beside
+`compose.yaml`, and never overwrites them, so they are yours to edit. Delete a file and render
+again to get the default back.
+
+- `policies/authz.rego` (package `envoy.authz`) decides every request the gateway forwards,
+  after sign-in. By default any signed-in user may read, and only `writers` and `admins` may
+  write.
+- `policies/uc_authz.rego` (package `uc.authz`) answers Unity Catalog's privilege checks
+  (`POST /v1/data/uc/authz`). By default it **allows everything**, so the catalog works out
+  of the box. Replace it with your own rules before anyone else can reach the catalog.
+
+Each has a `*_test.rego` beside it. Check your changes with `opa test policies/`, then restart the
+engine with `docker compose restart opa` so it loads them.
+{%- if knobs.dry_run == "true" %}
+
+`dry_run` is on: the gateway lets every request through and only logs the decision.
+{%- endif %}

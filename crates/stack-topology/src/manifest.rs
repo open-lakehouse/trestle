@@ -475,8 +475,8 @@ const LEGACY_PLATFORM_PROVIDERS: [(&str, PlatformFeature); 3] = [
 ///   implied sign-in too.
 /// - The baseline gateway's `auth` knob override (or its `ENVOY_AUTH` alias) turns identity on,
 ///   or with `false` keeps it off even though a provider is listed (that provider is dropped,
-///   as the gateway never consulted it). A policy engine with sign-in off stays selected, so
-///   the plan fails as it did before.
+///   as the gateway never consulted it). A policy engine with sign-in off stays selected,
+///   and the gateway's policy check stays off: it decides on the identity sign-in asserts.
 ///
 /// A feature already set keeps its provider.
 pub fn migrate_platform(selection: &mut Selection) -> bool {

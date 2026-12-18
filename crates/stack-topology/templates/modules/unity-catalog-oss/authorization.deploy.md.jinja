@@ -1,0 +1,20 @@
+{%- if integrations.identity and integrations.policy and stack.gateway_oidc -%}
+Unity Catalog authorizes its callers. It accepts only tokens it issued itself, so a client
+exchanges its `{{ stack.gateway_oidc.provider }}` token for one at
+`/api/1.0/unity-control/auth/tokens` (OAuth token exchange; Spark and the UC clients do it with
+`oauth.exchangeForUcToken=true`). It takes tokens for the audiences the gateway asks for
+(`{{ stack.gateway_oidc.audiences | join("`, `") }}`), and signs in a Unity Catalog user: the
+one whose email is the token's `email` claim, or else its `sub`. Add each user before they sign in, as the
+server's admin:
+
+```sh
+docker compose exec unitycatalog sh -c \
+  'bin/uc --auth_token "$(bin/uc-admin-token)" user create --name "Alice" --email <email or sub>'
+```
+
+Every privilege check then goes to `{{ integrations.policy.provider }}`, which decides alone:
+Unity Catalog's own grants (`permission create`) don't count. Its default policy allows
+everything. Before you replace it, keep `admin` allowed to create credentials, external
+locations and catalogs, because `unitycatalog-storage` registers storage as `admin` on every
+`up`.
+{%- endif -%}

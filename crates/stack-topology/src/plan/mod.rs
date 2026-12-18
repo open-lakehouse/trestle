@@ -821,16 +821,6 @@ pub enum PlanError {
         #[source]
         source: AddressError,
     },
-    /// The selection turns on policy without identity. The policy engine decides on the
-    /// identity sign-in asserts, so without it it could only deny everything.
-    #[error(
-        "policy engine `{module}` needs identity to decide on; set `[selection.platform] \
-         identity = true`"
-    )]
-    PolicyRequiresIdentity {
-        /// The policy provider.
-        module: ModuleId,
-    },
     /// Modules would run as Neon Functions whose deployments don't authenticate their callers
     /// ([`Provides::function_callers`](crate::Provides::function_callers)), outside a release
     /// that says how they do. A function's URL is reachable from the internet, so there is no
@@ -2593,17 +2583,32 @@ mod tests {
         assert!(p.gateway.auth.is_some() && p.gateway.policy.is_some());
     }
 
+    /// The gateway's policy integration, as `p` resolved it.
+    fn gateway_policy(p: &Plan) -> &IntegrationState {
+        &p.integrations
+            .iter()
+            .find(|i| i.module.as_str() == "envoy" && i.feature == PlatformFeature::Policy)
+            .expect("envoy integrates with policy")
+            .state
+    }
+
     #[test]
-    fn policy_without_identity_is_rejected() {
-        let err = plan_env(
+    fn policy_without_identity_leaves_the_gateway_check_off() {
+        // The engine runs, for services that authenticate their own callers; the gateway's
+        // check needs sign-in to decide on, so it stays off and says why.
+        let p = plan_env(
             &Selection::modules(["mlflow"]).with_feature(PlatformFeature::Policy),
             &baseline_catalog(),
             &PlanCtx::default(),
         )
-        .unwrap_err();
-        assert!(
-            matches!(err, PlanError::PolicyRequiresIdentity { .. }),
-            "{err:?}"
+        .unwrap();
+        assert!(graph_ids(&p).contains(&"opa".to_string()));
+        assert!(p.gateway.policy.is_none());
+        assert_eq!(
+            gateway_policy(&p),
+            &IntegrationState::Incompatible {
+                reason: "it needs its identity integration on too".into()
+            }
         );
     }
 
@@ -2672,17 +2677,20 @@ mod tests {
     }
 
     #[test]
-    fn policy_with_sign_in_explicitly_off_is_rejected() {
+    fn policy_with_sign_in_explicitly_off_leaves_the_gateway_check_off() {
         let mut selection = Selection::modules(["envoy", "opa", "mlflow"]);
         selection
             .knob_overrides
             .entry(ModuleId::from("envoy"))
             .or_default()
             .insert(ENVOY_AUTH_KNOB.into(), "false".into());
-        let err = plan_env(&selection, &baseline_catalog(), &PlanCtx::default()).unwrap_err();
+        let p = plan_env(&selection, &baseline_catalog(), &PlanCtx::default()).unwrap();
+        assert!(p.gateway.auth.is_none() && p.gateway.policy.is_none());
+        assert!(!gateway_policy(&p).eq(&IntegrationState::Disabled));
         assert!(
-            matches!(err, PlanError::PolicyRequiresIdentity { .. }),
-            "{err:?}"
+            !p.integrations
+                .iter()
+                .any(|i| i.module.as_str() == "envoy" && i.is_active())
         );
     }
 
@@ -2922,6 +2930,20 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_environment_runs_a_policy_engine() {
+        // Services ask the engine themselves, so policy needs no gateway.
+        let p = plan_env(
+            &direct(&["mlflow"]).with_feature(PlatformFeature::Policy),
+            &baseline_catalog(),
+            &PlanCtx::default(),
+        )
+        .unwrap();
+        let ids = graph_ids(&p);
+        assert!(ids.contains(&"opa".to_string()));
+        assert!(!ids.contains(&"envoy".to_string()));
+    }
+
+    #[test]
     fn a_direct_environment_rejects_what_needs_the_gateway() {
         let catalog = baseline_catalog();
         let required = |selection: Selection, ctx: PlanCtx| {
@@ -2931,6 +2953,7 @@ mod tests {
         let mut sign_in = direct(&["mlflow"]);
         sign_in.gateway.auth = true;
         required(sign_in, PlanCtx::default());
+        // The legacy gateway policy switch implied sign-in, which needs the gateway.
         let mut policy = direct(&["mlflow"]);
         policy.gateway.policy = true;
         required(policy, PlanCtx::default());

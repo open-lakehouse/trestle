@@ -68,7 +68,9 @@ use crate::model::connection::{
 use crate::model::egress::{EgressRoute, McpRoute};
 use crate::model::endpoint::{Endpoint, Rewrite, Scheme};
 use crate::model::placement::Placement;
-use crate::model::platform::{IntegrationSpec, PlatformFeature, ProtocolOffer, protocol};
+use crate::model::platform::{
+    ActiveIntegration, IntegrationSpec, PlatformFeature, ProtocolOffer, protocol,
+};
 use crate::model::role::{Role, ServiceSpec};
 use crate::plan::hosted::{
     DATABRICKS_CLOUD, HostedConnection, HostedKind, HostedResource, HostedVendor, NEON_CLOUD,
@@ -2311,6 +2313,10 @@ const UNITY_CATALOG_MOUNTS: &str = "unitycatalog-mounts";
 /// The one-shot that sets up or upgrades Unity Catalog's metadata schema before the server
 /// starts (`bin/start-uc-server --upgrade-schema`; UC 0.8 never changes it at startup).
 const UNITY_CATALOG_SCHEMA: &str = "unitycatalog-schema";
+/// The one-shot that signs an admin token with the server's key once it is up
+/// (`bin/uc-admin-token`), for `unitycatalog-storage` to register storage with when the server
+/// authorizes its callers.
+const UNITY_CATALOG_ADMIN_TOKEN: &str = "unitycatalog-admin-token";
 const UNITY_CATALOG_PORT: u16 = 8080;
 /// The key Unity Catalog (0.8 and later) seals the storage credentials' secrets under: 32
 /// random bytes, base64. Without it, registering an S3-compatible store's keys fails.
@@ -2326,10 +2332,26 @@ fn unity_catalog() -> Arc<dyn Module> {
             HelperService::init(UNITY_CATALOG_SCHEMA),
             HelperService::sidecar(UNITY_CATALOG_STORAGE),
             HelperService::init(UNITY_CATALOG_MOUNTS),
+            HelperService::init(UNITY_CATALOG_ADMIN_TOKEN),
         ],
         // Not a function: the Unity Catalog Neon Function is mangrove's server
         // (`unity-catalog-rs`).
         api: Some(UNITY_CATALOG_API.into()),
+        // With both on, the server authorizes its callers (`server.authorization=enable`): it
+        // signs in users with the identity provider's tokens, exchanged for its own, and asks
+        // the policy engine about each privilege check over OPA's decision API
+        // (`server.authorization.provider=opa`). Each needs the other: authorization without
+        // the engine would decide with UC's own grants, and the engine needs signed-in callers.
+        integrations: vec![
+            IntegrationSpec::new(PlatformFeature::Identity, &[protocol::OIDC_JWT])
+                .requiring(&[PlatformFeature::Policy])
+                .noting(
+                    "Unity Catalog verifies the identity provider's OpenID Connect tokens \
+                     itself",
+                ),
+            IntegrationSpec::new(PlatformFeature::Policy, &[protocol::OPA_DECISION_HTTP])
+                .requiring(&[PlatformFeature::Identity]),
+        ],
         // Without an object store (`embedded_metadata`) there is nothing to seal;
         // `UnityCatalog::secrets_in` drops it.
         secrets: vec![
@@ -2341,14 +2363,24 @@ fn unity_catalog() -> Arc<dyn Module> {
             )
             .minted(),
         ],
-        deploy: vec![DeployStepSpec::new(
-            "credential-key",
-            DeployPhase::Configure,
-            "Set Unity Catalog's credential encryption key",
-            include_str!(
-                "../../templates/modules/unity-catalog-oss/credential-key.deploy.md.jinja"
+        deploy: vec![
+            DeployStepSpec::new(
+                "credential-key",
+                DeployPhase::Configure,
+                "Set Unity Catalog's credential encryption key",
+                include_str!(
+                    "../../templates/modules/unity-catalog-oss/credential-key.deploy.md.jinja"
+                ),
             ),
-        )],
+            DeployStepSpec::new(
+                "authorization",
+                DeployPhase::Configure,
+                "Add Unity Catalog's users",
+                include_str!(
+                    "../../templates/modules/unity-catalog-oss/authorization.deploy.md.jinja"
+                ),
+            ),
+        ],
         ..Provides::default()
     };
     provides.client_env.insert(
@@ -2614,6 +2646,18 @@ impl UnityCatalog {
     fn registers_storage(knobs: &ResolvedKnobs) -> bool {
         !Self::embedded(knobs) && knobs.get("storage_bootstrap") == Some("api")
     }
+
+    /// Whether the server authorizes its callers, as its fragment decides: both its identity
+    /// and its policy integrations are on, and the gateway signs in with OpenID Connect, whose
+    /// issuer the server then trusts (the gateway's own identity integration can be off).
+    fn authorizes(
+        integrations: &BTreeMap<PlatformFeature, ActiveIntegration>,
+        stack: &StackFacts,
+    ) -> bool {
+        integrations.contains_key(&PlatformFeature::Identity)
+            && integrations.contains_key(&PlatformFeature::Policy)
+            && stack.gateway_oidc.is_some()
+    }
 }
 
 impl Module for UnityCatalog {
@@ -2784,9 +2828,24 @@ impl Module for UnityCatalog {
                     UNITY_CATALOG_SCHEMA => !Self::embedded(knobs),
                     UNITY_CATALOG_STORAGE => Self::registers_storage(knobs),
                     UNITY_CATALOG_MOUNTS => writable,
+                    UNITY_CATALOG_ADMIN_TOKEN => false,
                     _ => true,
                 });
         Cow::Owned(helpers.cloned().collect())
+    }
+    fn helpers_with(
+        &self,
+        knobs: &ResolvedKnobs,
+        integrations: &BTreeMap<PlatformFeature, ActiveIntegration>,
+        stack: &StackFacts,
+    ) -> Cow<'_, [HelperService]> {
+        let mut helpers = self.helpers_in(knobs).into_owned();
+        // The fragment signs an admin token for storage registration once the server
+        // authorizes its callers.
+        if Self::registers_storage(knobs) && Self::authorizes(integrations, stack) {
+            helpers.push(HelperService::init(UNITY_CATALOG_ADMIN_TOKEN));
+        }
+        Cow::Owned(helpers)
     }
     fn render_for(&self, target: &TargetId) -> Option<&RenderSpec> {
         self.0.render_for(target)
@@ -4152,21 +4211,31 @@ fn rivers() -> Arc<dyn Module> {
     })
 }
 
-/// `opa` — Open Policy Agent as the gateway's authorization engine.
+/// The OPA package Unity Catalog asks about, as the path of its decision URL.
+const UC_OPA_DECISION_PATH: &str = "/v1/data/uc/authz";
+
+/// `opa` — Open Policy Agent, the stack's authorization engine, for the gateway and for the
+/// services that authorize their own callers.
 ///
-/// Selecting it adds a gRPC `ext_authz` check to the gateway's shared listener, *after*
-/// forward-auth, so the policy decides on the identity the auth provider asserted (the
-/// `Remote-User` / `Remote-Groups` headers). Selecting it turns gateway auth on; with auth
-/// explicitly off the plan is a [`PlanError::PolicyRequiresAuth`](crate::PlanError).
+/// - **The gateway** asks it over gRPC `ext_authz` on the shared listener, *after* sign-in, so
+///   the policy decides on the identity the auth provider asserted (the `Remote-User` /
+///   `Remote-Groups` headers). Without identity the gateway doesn't ask.
+/// - **Services** such as `unity-catalog-oss` ask its REST decision API
+///   ([`protocol::OPA_DECISION_HTTP`]) at `/v1/data/uc/authz`, one privilege check at a time.
 ///
-/// The policy is operator-owned: `policies/authz.rego` (plus its tests) is written beside
-/// `compose.yaml` once and never overwritten.
+/// The policies are operator-owned, written beside `compose.yaml` once and never overwritten:
+/// `policies/authz.rego` for the gateway, and `policies/uc_authz.rego` for Unity Catalog, which
+/// allows everything until the operator replaces it (each with its tests).
 fn opa() -> Arc<dyn Module> {
     Arc::new(DataModule {
         id: ModuleId::from("opa"),
         model: Some("openPolicyAgent".into()),
         display_name: Some("Open Policy Agent".into()),
-        summary: Some("Rego authorization for every gateway request, after sign-on.".into()),
+        summary: Some(
+            "Rego authorization for gateway requests after sign-in, and for Unity Catalog's \
+             privilege checks."
+                .into(),
+        ),
         category: Some("gateway".into()),
         provider_of: Some(Role::POLICY.into()),
         // Like Authelia, located by role: Envoy depends on it at runtime, not the reverse.
@@ -4177,8 +4246,13 @@ fn opa() -> Arc<dyn Module> {
             name: "opa".into(),
             role: Role::policy(),
             placement: container("opa"),
-            // The ext_authz gRPC port; the planner builds the gateway's HTTP/2 cluster from it.
-            endpoints: vec![Endpoint::internal("grpc", Scheme::Grpc, 9191, None)],
+            endpoints: vec![
+                // The REST API, for services' decisions.
+                Endpoint::internal("http", Scheme::Http, 8181, None),
+                // The ext_authz gRPC port; the planner builds the gateway's HTTP/2 cluster
+                // from it.
+                Endpoint::internal("grpc", Scheme::Grpc, 9191, None),
+            ],
             depends_on: vec![],
             base_path: String::new(),
         }],
@@ -4188,12 +4262,22 @@ fn opa() -> Arc<dyn Module> {
                 service: "opa".into(),
                 readiness: Readiness::Healthy,
             }),
-            // Envoy's gRPC `ext_authz` API, on the plugin's port.
-            protocols: vec![ProtocolOffer::new(protocol::ENVOY_EXT_AUTHZ_GRPC, "grpc")],
+            protocols: vec![
+                // Envoy's gRPC `ext_authz` API, on the plugin's port.
+                ProtocolOffer::new(protocol::ENVOY_EXT_AUTHZ_GRPC, "grpc"),
+                // The decision API, for Unity Catalog's package.
+                ProtocolOffer::new(protocol::OPA_DECISION_HTTP, "http").at(UC_OPA_DECISION_PATH),
+            ],
             // A span per decision, over OTLP/gRPC (`distributed_tracing`).
             integrations: vec![IntegrationSpec::new(
                 PlatformFeature::Observability,
                 &[protocol::OTLP_GRPC],
+            )],
+            deploy: vec![DeployStepSpec::new(
+                "policies",
+                DeployPhase::Configure,
+                "Write your authorization policies",
+                include_str!("../../templates/modules/opa/policies.deploy.md.jinja"),
             )],
             ..Provides::default()
         },
@@ -4242,6 +4326,12 @@ fn opa() -> Arc<dyn Module> {
                     "opa_config",
                     include_str!("../../templates/modules/opa/config.yaml.jinja"),
                 ),
+                // Limits the REST API, which the stack network reaches, to decisions and health.
+                config_file(
+                    "system_authz.rego",
+                    "opa_system_authz",
+                    include_str!("../../templates/modules/opa/system_authz.rego"),
+                ),
                 operator_file(
                     "policies/authz.rego",
                     "opa_policy",
@@ -4251,6 +4341,16 @@ fn opa() -> Arc<dyn Module> {
                     "policies/authz_test.rego",
                     "opa_policy_test",
                     include_str!("../../templates/modules/opa/authz_test.rego"),
+                ),
+                operator_file(
+                    "policies/uc_authz.rego",
+                    "opa_uc_policy",
+                    include_str!("../../templates/modules/opa/uc_authz.rego"),
+                ),
+                operator_file(
+                    "policies/uc_authz_test.rego",
+                    "opa_uc_policy_test",
+                    include_str!("../../templates/modules/opa/uc_authz_test.rego"),
                 ),
             ],
         )

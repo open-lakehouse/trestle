@@ -415,8 +415,9 @@ fn the_helper_inventory_matches_the_rendered_services() {
         let plan = plan_with(&knobs).unwrap();
         let id = ModuleId::from("unity-catalog-oss");
         let module = plan.graph.module(&id).unwrap();
+        let binding = &plan.bindings[&id];
         let mut helpers: Vec<String> = module
-            .helpers_in(&plan.bindings[&id].knobs)
+            .helpers_with(&binding.knobs, &binding.integrations, &binding.stack)
             .iter()
             .map(|h| h.name.clone())
             .collect();
