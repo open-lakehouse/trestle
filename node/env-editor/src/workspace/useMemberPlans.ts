@@ -56,14 +56,18 @@ export function useMemberPlans(
 }
 
 /** Where a host-side browser reaches `plan`'s gateway, or `undefined` without
- *  one. Mirrors `Plan::gateway_url`: `https://<env>.localhost` under sign-in. */
+ *  one. Mirrors `Plan::gateway_url`: `https://<label>.localhost` under sign-in
+ *  (forward-auth or OpenID Connect), whose host the plan carries. */
 export function gatewayUrl(
   plan: PlanResult | undefined,
   envName: string,
 ): string | undefined {
   const port = plan?.gateway.listeners[0]?.host_port;
   if (port === undefined) return undefined;
-  return plan?.gateway.auth
-    ? `https://${envName}.localhost:${port}`
+  const secureHost =
+    plan?.gateway.secure_host ??
+    (plan?.gateway.auth ? `${envName}.localhost` : undefined);
+  return secureHost
+    ? `https://${secureHost}:${port}`
     : `http://localhost:${port}`;
 }
