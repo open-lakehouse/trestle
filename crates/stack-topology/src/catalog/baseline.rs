@@ -889,14 +889,36 @@ fn egress_gateway() -> Arc<dyn Module> {
     })
 }
 
-/// `authelia` — the bundled forward-auth provider, pulled in by
+/// The variables Authelia's OpenID Connect provider reads: the key its OAuth state is signed with,
+/// its clients' secrets, and the key the gateway signs its session cookies with. All minted, and
+/// passed to the containers by name (never written to the render). Not `AUTHELIA_*`: Authelia
+/// refuses environment variables with its prefix it doesn't know.
+const AUTHELIA_OIDC_HMAC_SECRET_VAR: &str = "OIDC_HMAC_SECRET";
+const AUTHELIA_GATEWAY_CLIENT_SECRET_VAR: &str = "OIDC_GATEWAY_CLIENT_SECRET";
+const AUTHELIA_SERVICE_CLIENT_SECRET_VAR: &str = "OIDC_SERVICE_CLIENT_SECRET";
+const AUTHELIA_COOKIE_KEY_VAR: &str = "OIDC_COOKIE_KEY";
+/// Authelia's OpenID Connect clients: the gateway's (authorization code) and the service one
+/// (client credentials).
+const AUTHELIA_GATEWAY_CLIENT: &str = "trestle-gateway";
+const AUTHELIA_SERVICE_CLIENT: &str = "trestle-service";
+/// The one-shot that mints the key Authelia signs its tokens with.
+const AUTHELIA_KEYS: &str = "authelia-keys";
+
+/// `authelia` — the bundled identity provider, pulled in by
 /// the [identity](crate::PlatformFeature::Identity) platform feature (it is not part of the default
 /// selection and rides in only when sign-in is on). The gateway waits for it to be healthy. Self-contained for the showcase: a file-based user
 /// database and local, on-disk storage — no external database.
 ///
-/// Its single endpoint is [`Internal`](crate::model::endpoint::RouteIntent::Internal): Envoy reaches
-/// it in-network via the `authelia` cluster on port 9091 (the `ext_authz` target), and the
-/// browser reaches its login portal through the gateway's redirect flow — so it needs no
+/// It is an OpenID Connect provider ([`OIDC_JWT`](protocol::OIDC_JWT)), which the gateway signs
+/// browsers in with: the authorization code flow, JWT access tokens (RS256, with the user's
+/// `email`, `preferred_username` and `groups`), checked on every request. Its issuer is
+/// `<gateway origin>/authelia`: the gateway routes its pages there, and holds the origin's name in
+/// the network, so services in the stack (Unity Catalog) verify the same tokens at the same URL.
+/// A second, client-credentials client signs services in. It still serves forward-auth
+/// ([`FORWARD_AUTH`](protocol::FORWARD_AUTH)) too.
+///
+/// Its single endpoint is [`Internal`](crate::model::endpoint::RouteIntent::Internal): the gateway
+/// reaches it in-network on port 9091, and browsers through the gateway, so it needs no
 /// host-published port. Two mounted files carry its config (`configuration.yml`) and the demo
 /// user database (`users.yml`); both render against the typed [`RenderCtx`](crate::RenderCtx)
 /// like every other fragment. Its deployment step tells the operator how to manage users.
@@ -911,8 +933,98 @@ fn authelia(credentials: &LocalCredentials) -> Arc<dyn Module> {
         crate::plan::EXT_AUTHZ_PATH_EXTRA.into(),
         "/authelia/api/authz/ext-authz/".into(),
     );
-    // The gateway checks every request with it (`ext_authz` over HTTP).
-    provides.protocols = vec![ProtocolOffer::new(protocol::FORWARD_AUTH, "http")];
+    // OpenID Connect first: the gateway signs in with it. Forward-auth (`ext_authz` over HTTP)
+    // stays on offer.
+    provides.protocols = vec![
+        ProtocolOffer::new(protocol::OIDC_JWT, "http"),
+        ProtocolOffer::new(protocol::FORWARD_AUTH, "http"),
+    ];
+    {
+        use crate::plan::{
+            GATEWAY_ORIGIN_REF, OIDC_AUDIENCES_EXTRA, OIDC_AUTHORIZATION_ENDPOINT_EXTRA,
+            OIDC_CLAIM_HEADERS_EXTRA, OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA,
+            OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA, OIDC_SCOPES_EXTRA,
+            OIDC_SERVICE_CLIENT_ID_EXTRA, OIDC_SERVICE_CLIENT_SECRET_VAR_EXTRA,
+            OIDC_SIGNING_ALG_EXTRA, OIDC_TOKEN_ENDPOINT_EXTRA, OIDC_USERS_CONFIG_EXTRA,
+        };
+        // Authelia serves under `/authelia` on the gateway's origin (see configuration.yml).
+        let issuer = format!("{GATEWAY_ORIGIN_REF}/authelia");
+        provides.extras.extend(
+            [
+                (OIDC_ISSUER_EXTRA, issuer.clone()),
+                (OIDC_JWKS_URI_EXTRA, format!("{issuer}/jwks.json")),
+                (
+                    OIDC_AUTHORIZATION_ENDPOINT_EXTRA,
+                    format!("{issuer}/api/oidc/authorization"),
+                ),
+                (
+                    OIDC_TOKEN_ENDPOINT_EXTRA,
+                    format!("{issuer}/api/oidc/token"),
+                ),
+                (OIDC_CLIENT_ID_EXTRA, AUTHELIA_GATEWAY_CLIENT.to_string()),
+                (
+                    OIDC_CLIENT_SECRET_VAR_EXTRA,
+                    AUTHELIA_GATEWAY_CLIENT_SECRET_VAR.to_string(),
+                ),
+                (
+                    OIDC_HMAC_SECRET_VAR_EXTRA,
+                    AUTHELIA_COOKIE_KEY_VAR.to_string(),
+                ),
+                // The tokens are for the stack: its gateway's origin.
+                (OIDC_AUDIENCES_EXTRA, GATEWAY_ORIGIN_REF.to_string()),
+                (
+                    OIDC_SCOPES_EXTRA,
+                    "openid profile email groups trestle".to_string(),
+                ),
+                // The access tokens carry the user (see configuration.yml's claims policy).
+                (
+                    OIDC_CLAIM_HEADERS_EXTRA,
+                    "Remote-User=preferred_username,Remote-Email=email,Remote-Name=name,\
+                     Remote-Groups=groups_csv"
+                        .to_string(),
+                ),
+                (OIDC_SIGNING_ALG_EXTRA, "RS256".to_string()),
+                (
+                    OIDC_SERVICE_CLIENT_ID_EXTRA,
+                    AUTHELIA_SERVICE_CLIENT.to_string(),
+                ),
+                (
+                    OIDC_SERVICE_CLIENT_SECRET_VAR_EXTRA,
+                    AUTHELIA_SERVICE_CLIENT_SECRET_VAR.to_string(),
+                ),
+                (OIDC_USERS_CONFIG_EXTRA, "authelia_users".to_string()),
+            ]
+            .map(|(k, v)| (k.to_string(), v)),
+        );
+    }
+    provides.secrets = vec![
+        DeclaredSecret::required(
+            AUTHELIA_OIDC_HMAC_SECRET_VAR,
+            "The key Authelia signs its OpenID Connect state with. Any random string, generated \
+             once and kept.",
+        )
+        .minted(),
+        DeclaredSecret::required(
+            AUTHELIA_GATEWAY_CLIENT_SECRET_VAR,
+            "The secret of the gateway's OpenID Connect client at Authelia. Any random string, \
+             generated once and kept.",
+        )
+        .minted(),
+        DeclaredSecret::required(
+            AUTHELIA_SERVICE_CLIENT_SECRET_VAR,
+            "The secret of Authelia's client-credentials client, which scripts and jobs sign in \
+             with as a service. Any random string, generated once and kept.",
+        )
+        .minted(),
+        DeclaredSecret::required(
+            AUTHELIA_COOKIE_KEY_VAR,
+            "The key the gateway signs its sign-in cookies with. Any random string, generated \
+             once and kept.",
+        )
+        .minted(),
+    ];
+    // Mints the token-signing key once, into a volume.
+    provides.helpers = vec![HelperService::init(AUTHELIA_KEYS)];
     // The gateway must not accept requests before it can check them.
     provides.ready_gate = Some(ReadyGate {
         service: "authelia".into(),
@@ -929,7 +1041,10 @@ fn authelia(credentials: &LocalCredentials) -> Arc<dyn Module> {
         id: ModuleId::from("authelia"),
         model: Some("authelia".into()),
         display_name: Some("Authelia".into()),
-        summary: Some("Forward-auth single-sign-on for the gateway (file-based).".into()),
+        summary: Some(
+            "OpenID Connect sign-in for the gateway and the stack's services (file-based users)."
+                .into(),
+        ),
         category: Some("gateway".into()),
         provider_of: Some(Role::AUTH.into()),
         // No `requires`: the gateway is located by role, not id, so an id edge would break a
@@ -1031,7 +1146,7 @@ const NEON_AUTH_COOKIE_KEY_VAR: &str = "NEON_AUTH_COOKIE_KEY";
 fn neon_auth() -> Arc<dyn Module> {
     use crate::plan::{
         OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA,
-        OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA,
+        OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA, OIDC_SIGNING_ALG_EXTRA,
         OIDC_TOKEN_ENDPOINT_EXTRA,
     };
     let base = format!("${{{NEON_AUTH_BASE_URL_VAR}}}");
@@ -1088,6 +1203,7 @@ fn neon_auth() -> Arc<dyn Module> {
                 OIDC_HMAC_SECRET_VAR_EXTRA,
                 NEON_AUTH_COOKIE_KEY_VAR.to_string(),
             ),
+            (OIDC_SIGNING_ALG_EXTRA, "EdDSA".to_string()),
         ]
         .map(|(k, v)| (k.to_string(), v)),
     );
@@ -2317,6 +2433,8 @@ const UNITY_CATALOG_SCHEMA: &str = "unitycatalog-schema";
 /// (`bin/uc-admin-token`), for `unitycatalog-storage` to register storage with when the server
 /// authorizes its callers.
 const UNITY_CATALOG_ADMIN_TOKEN: &str = "unitycatalog-admin-token";
+/// The one-shot that adds the identity provider's users to UC once it authorizes its callers.
+const UNITY_CATALOG_USERS: &str = "unitycatalog-users";
 const UNITY_CATALOG_PORT: u16 = 8080;
 /// The key Unity Catalog (0.8 and later) seals the storage credentials' secrets under: 32
 /// random bytes, base64. Without it, registering an S3-compatible store's keys fails.
@@ -2333,6 +2451,7 @@ fn unity_catalog() -> Arc<dyn Module> {
             HelperService::sidecar(UNITY_CATALOG_STORAGE),
             HelperService::init(UNITY_CATALOG_MOUNTS),
             HelperService::init(UNITY_CATALOG_ADMIN_TOKEN),
+            HelperService::init(UNITY_CATALOG_USERS),
         ],
         // Not a function: the Unity Catalog Neon Function is mangrove's server
         // (`unity-catalog-rs`).
@@ -2627,6 +2746,14 @@ fn unity_catalog() -> Arc<dyn Module> {
                         "../../templates/modules/unity-catalog-oss/bootstrap_storage.py.jinja"
                     ),
                 ),
+                // What `unitycatalog-users` runs: the identity provider's users, added to UC.
+                config_file(
+                    "bootstrap_users.py",
+                    "unitycatalog_bootstrap_users",
+                    include_str!(
+                        "../../templates/modules/unity-catalog-oss/bootstrap_users.py.jinja"
+                    ),
+                ),
             ],
         )
         .for_compose(),
@@ -2657,6 +2784,15 @@ impl UnityCatalog {
         integrations.contains_key(&PlatformFeature::Identity)
             && integrations.contains_key(&PlatformFeature::Policy)
             && stack.gateway_oidc.is_some()
+    }
+
+    /// Whether `unitycatalog-users` adds the identity provider's users (once the server
+    /// authorizes): the provider keeps its accounts in the stack, or has a service client.
+    fn seeds_users(stack: &StackFacts) -> bool {
+        stack
+            .gateway_oidc
+            .as_ref()
+            .is_some_and(|o| o.users_config.is_some() || o.service_client.is_some())
     }
 }
 
@@ -2828,7 +2964,8 @@ impl Module for UnityCatalog {
                     UNITY_CATALOG_SCHEMA => !Self::embedded(knobs),
                     UNITY_CATALOG_STORAGE => Self::registers_storage(knobs),
                     UNITY_CATALOG_MOUNTS => writable,
-                    UNITY_CATALOG_ADMIN_TOKEN => false,
+                    // Only once the server authorizes (see `helpers_with`).
+                    UNITY_CATALOG_ADMIN_TOKEN | UNITY_CATALOG_USERS => false,
                     _ => true,
                 });
         Cow::Owned(helpers.cloned().collect())
@@ -2840,10 +2977,16 @@ impl Module for UnityCatalog {
         stack: &StackFacts,
     ) -> Cow<'_, [HelperService]> {
         let mut helpers = self.helpers_in(knobs).into_owned();
-        // The fragment signs an admin token for storage registration once the server
-        // authorizes its callers.
-        if Self::registers_storage(knobs) && Self::authorizes(integrations, stack) {
-            helpers.push(HelperService::init(UNITY_CATALOG_ADMIN_TOKEN));
+        // Once the server authorizes its callers, the fragment signs an admin token to add the
+        // identity provider's users and register storage with.
+        if Self::authorizes(integrations, stack) {
+            let seeds = Self::seeds_users(stack);
+            if seeds || Self::registers_storage(knobs) {
+                helpers.push(HelperService::init(UNITY_CATALOG_ADMIN_TOKEN));
+            }
+            if seeds {
+                helpers.push(HelperService::init(UNITY_CATALOG_USERS));
+            }
         }
         Cow::Owned(helpers)
     }

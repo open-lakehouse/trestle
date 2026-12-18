@@ -332,7 +332,7 @@ fn identity_on_by_default_is_neon_auth_on_neon_and_authelia_elsewhere() {
     let on_neon = plan(&with_identity(scenario(true), Some(FeatureChoice::Default))).unwrap();
     assert_eq!(identity_provider(&on_neon).as_deref(), Some("neon-auth"));
 
-    // Local only: Authelia, as before.
+    // Local only: Authelia, signing in over OpenID Connect from inside the stack.
     let local = baseline_catalog()
         .plan(
             &Selection::modules(["mlflow"]).with_feature(PlatformFeature::Identity),
@@ -340,7 +340,13 @@ fn identity_on_by_default_is_neon_auth_on_neon_and_authelia_elsewhere() {
         )
         .unwrap();
     assert_eq!(identity_provider(&local).as_deref(), Some("authelia"));
-    assert!(local.gateway.auth.is_some() && local.gateway.jwt.is_none());
+    let jwt = local
+        .gateway
+        .jwt
+        .as_ref()
+        .expect("Authelia signs in over OIDC");
+    assert_eq!(jwt.provider.as_str(), "authelia");
+    assert!(jwt.portal.is_some() && local.gateway.auth.is_none());
 
     // A Neon bucket alone makes it a Neon environment too.
     let mut storage_only = Selection::modules(["mlflow", "neon-storage"]);
@@ -364,8 +370,15 @@ fn an_explicit_identity_provider_wins_on_neon() {
     ))
     .unwrap();
     assert_eq!(identity_provider(&authelia).as_deref(), Some("authelia"));
-    assert!(authelia.gateway.jwt.is_none() && authelia.gateway.auth.is_some());
-    assert!(authelia.stack_facts.gateway_oidc.is_none());
+    // Authelia's issuer is on the gateway, not the branch's Neon Auth.
+    let oidc = authelia
+        .stack_facts
+        .gateway_oidc
+        .as_ref()
+        .expect("OIDC sign-in");
+    assert_eq!(oidc.provider.as_str(), "authelia");
+    assert!(oidc.issuer.ends_with("/authelia"), "{}", oidc.issuer);
+    assert!(oidc.tls_trust.is_some() && authelia.gateway.auth.is_none());
 }
 
 #[test]

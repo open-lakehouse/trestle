@@ -92,11 +92,13 @@ pub use bind::ModuleBinding;
 use client_env::resolve_client_env;
 pub use gateway::{
     AuthConfig, ClusterConfig, ENVOY_AUTH_KNOB, ENVOY_AUTH_KNOB_LEGACY, EXT_AUTHZ_PATH_EXTRA,
-    GATEWAY_TLS_PORT, GatewayConfig, GatewayRoute, JwtAuthConfig, ListenerConfig,
-    OIDC_AUDIENCES_EXTRA, OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CALLBACK_PATH,
-    OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA, OIDC_HMAC_SECRET_VAR_EXTRA,
-    OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA, OIDC_SIGNOUT_PATH, OIDC_TOKEN_ENDPOINT_EXTRA,
-    PolicyConfig, SecureOrigin, TlsListenerConfig, TlsVirtualHost, TracingConfig,
+    GATEWAY_ORIGIN_REF, GATEWAY_TLS_PORT, GatewayConfig, GatewayRoute, JwtAuthConfig,
+    ListenerConfig, OIDC_AUDIENCES_EXTRA, OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CALLBACK_PATH,
+    OIDC_CLAIM_HEADERS_EXTRA, OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA,
+    OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA, OIDC_SCOPES_EXTRA,
+    OIDC_SERVICE_CLIENT_ID_EXTRA, OIDC_SERVICE_CLIENT_SECRET_VAR_EXTRA, OIDC_SIGNING_ALG_EXTRA,
+    OIDC_SIGNOUT_PATH, OIDC_TOKEN_ENDPOINT_EXTRA, OIDC_USERS_CONFIG_EXTRA, PolicyConfig,
+    PortalRoute, SecureOrigin, TlsListenerConfig, TlsVirtualHost, TracingConfig,
 };
 use hosted::SecretValues;
 pub use hosted::{
@@ -1881,8 +1883,13 @@ mod tests {
         ] {
             let p = plan_env(&selection, &baseline_catalog(), &PlanCtx::default())
                 .expect("plan succeeds");
-            let auth = p.gateway.auth.as_ref().expect("gateway auth on");
-            assert_eq!(auth.cluster, "authelia");
+            // Authelia signs in over OpenID Connect, its pages routed through the gateway.
+            let jwt = p.gateway.jwt.as_ref().expect("gateway sign-in on");
+            assert_eq!(
+                jwt.portal.as_ref().expect("in-stack portal").cluster,
+                "authelia"
+            );
+            assert!(p.gateway.auth.is_none());
         }
     }
 
@@ -2554,7 +2561,8 @@ mod tests {
         .unwrap();
         let ids = graph_ids(&p);
         assert!(ids.contains(&"authelia".to_string()) && !ids.contains(&"opa".to_string()));
-        assert_eq!(p.gateway.auth.as_ref().unwrap().cluster, "authelia");
+        let portal = p.gateway.jwt.as_ref().and_then(|j| j.portal.as_ref());
+        assert_eq!(portal.unwrap().cluster, "authelia");
         assert!(p.gateway.policy.is_none());
         // The gateway waits for the auth provider it checks every request against.
         let envoy = &p.bindings[&ModuleId::from("envoy")];
@@ -2580,7 +2588,7 @@ mod tests {
         .unwrap();
         let ids = graph_ids(&p);
         assert!(ids.contains(&"authelia".to_string()) && ids.contains(&"opa".to_string()));
-        assert!(p.gateway.auth.is_some() && p.gateway.policy.is_some());
+        assert!(p.gateway.jwt.is_some() && p.gateway.policy.is_some());
     }
 
     /// The gateway's policy integration, as `p` resolved it.

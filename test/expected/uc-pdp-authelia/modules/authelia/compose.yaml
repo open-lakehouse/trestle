@@ -1,0 +1,69 @@
+# Authelia, the stack's identity provider — contributed by the `authelia` module (pulled in
+# by the identity platform feature). Self-contained for the showcase: a file-based user
+# database and local on-disk storage, so it needs no external database.
+services:
+  authelia:
+    image: ghcr.io/authelia/authelia:4.39
+    restart: unless-stopped
+    # Reached only inside the compose network: the gateway routes its pages and OpenID Connect
+    # endpoints to it under `/authelia`. No host port is published.
+    expose:
+      - "9091"
+    configs:
+      - source: authelia_config
+        target: /config/configuration.yml
+      - source: authelia_users
+        target: /config/users.yml
+    env_file:
+      - path: ./modules/authelia/.env/authelia.env
+        format: raw
+    environment:
+      # The key its OpenID Connect state is signed with, passed through by name from whoever
+      # starts the stack; the configuration reads it through Authelia's `template` filter.
+      X_AUTHELIA_CONFIG_FILTERS: template
+      OIDC_HMAC_SECRET:
+    secrets:
+      - authelia_session_secret
+      - authelia_storage_encryption_key
+      - authelia_jwt_secret
+    volumes:
+      # Local storage (SQLite + session/regulation state) persists across `compose down`/`up`
+      # under the stack's data root, like every other stateful module.
+      - "./.data/authelia:/data"
+      # The key its tokens are signed with, and its clients' secrets' digests.
+      - authelia-keys:/keys:ro
+    depends_on:
+      authelia-keys:
+        condition: service_completed_successfully
+    healthcheck:
+      # Authelia ships its own healthcheck script (hits /api/health on the configured port).
+      test: ["CMD", "/app/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  # One-shot, on every `up`: mint the RSA key Authelia signs its tokens with (once), and hash
+  # its clients' secrets (from the environment) for Authelia, which stores only the digests.
+  # Both stay in the `authelia-keys` volume, never in the render. Restart Authelia after
+  # changing a client secret.
+  authelia-keys:
+    image: ghcr.io/authelia/authelia:4.39
+    restart: "no"
+    environment:
+      OIDC_GATEWAY_CLIENT_SECRET:
+      OIDC_SERVICE_CLIENT_SECRET:
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        umask 077
+        [ -s /keys/oidc.pem ] || authelia crypto pair rsa generate --bits 2048 --directory /keys --file.private-key oidc.pem --file.public-key oidc.pub.pem
+        digest() { authelia crypto hash generate pbkdf2 --variant sha512 --password "$$1" | sed -n 's/^Digest: //p'; }
+        digest "$$OIDC_GATEWAY_CLIENT_SECRET" > /keys/trestle-gateway.digest
+        digest "$$OIDC_SERVICE_CLIENT_SECRET" > /keys/trestle-service.digest
+    volumes:
+      - authelia-keys:/keys
+
+volumes:
+  authelia-keys:

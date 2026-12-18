@@ -1,0 +1,138 @@
+# Unity Catalog
+services:
+  # One-shot: set up or upgrade the metadata schema, then exit. From UC 0.8 the server never
+  # changes its schema and refuses to start on a database that isn't at its release's version.
+  # `--upgrade-schema` is a no-op on an up-to-date database, so this runs on every `up`. The
+  # database gate is planner-injected.
+  unitycatalog-schema:
+    image: unitycatalog/unitycatalog:v0.8.0
+    init: true
+    restart: "no"
+    command: ["./bin/start-uc-server", "--upgrade-schema"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+      - source: unitycatalog_hibernate_properties
+        target: /home/unitycatalog/etc/conf/hibernate.properties
+
+  unitycatalog:
+    image: unitycatalog/unitycatalog:v0.8.0
+    # The server ignores SIGTERM as PID 1.
+    init: true
+    restart: unless-stopped
+    # Probes answer on the observability port without a token.
+    command: ["./bin/start-uc-server", "--obs-port", "8090"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+      unitycatalog-schema:
+        condition: service_completed_successfully
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+      # Points the metadata store at the relational_db provider instead of the built-in H2.
+      - source: unitycatalog_hibernate_properties
+        target: /home/unitycatalog/etc/conf/hibernate.properties
+    environment:
+      # Seals the storage credentials' secrets UC stores (32 random bytes, base64). Passed
+      # through from the process that starts the stack, never written here.
+      UC_SERVER_CREDENTIAL_ENCRYPTION_KEY:
+      # Trust the gateway's local CA, which answers the AWS STS/S3 hostnames UC calls and the
+      # identity provider's issuer, served on the gateway's `*.localhost` origin. UC's HTTP
+      # client (Armeria) resolves every `*.localhost` name to loopback itself, so it asks the
+      # JDK, which resolves the gateway's network alias.
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Dcom.linecorp.armeria.useJdkDnsResolver=true
+      # The identity provider whose tokens the server exchanges for its own: the gateway's.
+      UC_SERVER_ALLOWED_ISSUERS: "https://uc-opa-authelia.localhost:9080/authelia"
+      UC_SERVER_ALLOWED_JWKS_URIS: "https://uc-opa-authelia.localhost:9080/authelia/jwks.json"
+      UC_SERVER_AUDIENCES: "https://uc-opa-authelia.localhost:9080"
+    volumes:
+      # Keeps the key the server signs its tokens with (generated on first start) across
+      # restarts, so tokens stay valid, and shares it with `unitycatalog-admin-token`.
+      - unitycatalog-conf:/home/unitycatalog/etc/conf
+      - gateway-certs:/certs:ro
+    expose:
+      - "8080"
+    healthcheck:
+      test:
+        ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8090/readyz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # One-shot: sign an admin token with the server's key (`bin/uc-admin-token`), once the server
+  # has created it, for the bootstrap to add users and register storage with. The server makes
+  # its own `admin`, which can't sign in with a token from the identity provider, so this is
+  # the only way in at first. It stays in the server's configuration volume, readable only by
+  # the server's user and root.
+  unitycatalog-admin-token:
+    image: unitycatalog/unitycatalog:v0.8.0
+    init: true
+    restart: "no"
+    command: ["sh", "-c", "umask 077 && ./bin/uc-admin-token > etc/conf/admin-token"]
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+    volumes:
+      - unitycatalog-conf:/home/unitycatalog/etc/conf
+    depends_on:
+      unitycatalog:
+        condition: service_healthy
+
+  # One-shot: add the identity provider's users to Unity Catalog, which signs in only users it
+  # knows. Runs on every `up`, so users added to the provider since are added too.
+  unitycatalog-users:
+    image: python:3.15-alpine
+    init: true
+    restart: "no"
+    command: ["python", "/bootstrap_users.py"]
+    configs:
+      - source: unitycatalog_bootstrap_users
+        target: /bootstrap_users.py
+      - source: authelia_users
+        target: /users.yml
+    volumes:
+      # The admin token `unitycatalog-admin-token` signed.
+      - unitycatalog-conf:/unitycatalog-conf:ro
+    depends_on:
+      unitycatalog-admin-token:
+        condition: service_completed_successfully
+
+  # Registers the object store in UC's database (a storage credential and an external location
+  # per bucket, plus `default_catalog`), so server.properties carries at most the master
+  # identity.
+  # It stays up and turns healthy once done, so `up --wait` waits for registration too.
+  unitycatalog-storage:
+    image: python:3.15-alpine
+    init: true
+    restart: "no"
+    command: ["python", "/bootstrap_storage.py"]
+    configs:
+      - source: unitycatalog_bootstrap_storage
+        target: /bootstrap_storage.py
+    secrets:
+      # What to register: it holds an S3-compatible store's keys.
+      - source: unitycatalog_storage
+        target: storage.txt
+    volumes:
+      # The admin token `unitycatalog-admin-token` signed.
+      - unitycatalog-conf:/unitycatalog-conf:ro
+    depends_on:
+      unitycatalog-admin-token:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/registered"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  unitycatalog-conf:

@@ -20,6 +20,13 @@ static_resources:
     - name: {{ l.name }}
       address:
         socket_address: { address: 0.0.0.0, port_value: {{ l.internal_port }} }
+{%- if l.origin_port %}
+      # The host port too: the identity provider's issuer is on the secure origin, which
+      # in-network callers then reach at the same URL as browsers (the gateway holds its name).
+      additional_addresses:
+        - address:
+            socket_address: { address: 0.0.0.0, port_value: {{ l.origin_port }} }
+{%- endif %}
 {%- if (l.ext_authz or l.jwt) and secure %}
       # Under forward-auth a gated listener speaks both HTTPS (host-side callers, on the
       # `*.localhost` origin the auth provider issues sessions for) and plain HTTP (in-network
@@ -94,6 +101,23 @@ static_resources:
                           typed_per_filter_config:
                             envoy.filters.http.ext_authz:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+{%- if policy %}
+                            envoy.filters.http.ext_authz.policy:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+{%- endif %}
+{%- endif %}
+{%- if l.jwt and jwt is not none and jwt.portal %}
+                        # The identity provider's own pages (sign-in, its OpenID Connect
+                        # endpoints): routed to it with the gateway's sign-in off, since they are
+                        # the sign-in. The `oauth2` filter lets the path through below.
+                        - match: { prefix: "{{ jwt.portal.prefix }}" }
+                          route:
+                            cluster: {{ jwt.portal.cluster }}
+                          typed_per_filter_config:
+                            envoy.filters.http.jwt_authn:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig
                               disabled: true
 {%- if policy %}
                             envoy.filters.http.ext_authz.policy:
@@ -253,7 +277,7 @@ static_resources:
                         forward_bearer_token: true
                         use_refresh_token: true
                         auth_type: BASIC_AUTH
-                        auth_scopes: [openid, offline_access]
+                        auth_scopes: [{{ jwt.scopes | join(", ") }}]
                         resources:
 {%- for a in jwt.audiences %}
                           - "{{ a }}"
@@ -261,6 +285,10 @@ static_resources:
                         pass_through_matcher:
                           - name: authorization
                             string_match: { prefix: "Bearer " }
+{%- if jwt.portal %}
+                          - name: ":path"
+                            string_match: { prefix: "{{ jwt.portal.prefix }}/" }
+{%- endif %}
                         deny_redirect_matcher:
                           - name: accept
                             string_match: { contains: "text/html" }
@@ -290,7 +318,12 @@ static_resources:
                               cluster: {{ jwt.jwks_cluster }}
                               timeout: 5s
                             cache_duration: 300s
+{%- if jwt.portal %}
+                            # The JWKS comes through this very listener, so it can't wait for it.
+                            async_fetch: { fast_listener: true }
+{%- else %}
                             async_fetch: { fast_listener: false }
+{%- endif %}
                             retry_policy: { num_retries: 3 }
                           claim_to_headers:
 {%- for c in jwt.claim_headers %}
@@ -392,7 +425,11 @@ static_resources:
   clusters:
 {%- for c in clusters %}
     - name: {{ c.name }}
-{%- if c.tls %}
+{%- if c.tls and c.trusted_ca %}
+      # The gateway's own listener, over TLS on its secure origin.
+      type: STATIC
+      connect_timeout: 2s
+{%- elif c.tls %}
       # Outside the stack, over TLS: verified against the system trust store.
       type: LOGICAL_DNS
       dns_lookup_family: V4_PREFERRED
@@ -425,7 +462,12 @@ static_resources:
           sni: {{ c.tls }}
           common_tls_context:
             validation_context:
+{%- if c.trusted_ca %}
+              # The gateway itself, on its secure origin: its certificate is the local CA's.
+              trusted_ca: { filename: {{ c.trusted_ca }} }
+{%- else %}
               trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+{%- endif %}
               match_typed_subject_alt_names:
                 - san_type: DNS
                   matcher: { exact: "{{ c.tls }}" }

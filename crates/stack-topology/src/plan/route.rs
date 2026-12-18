@@ -273,16 +273,24 @@ pub(super) fn route(
     // is `Internal` (no route).
     if let Some(provider) = &wired.auth {
         if super::gateway::signs_in_with_oidc(provider, catalog) {
+            let (origin, _) = facts.origin(&crate::model::placement::Vantage::Host);
+            let origin = origin.trim_end_matches('/').to_string();
             super::gateway::wire_jwt(
                 provider,
                 catalog,
+                services_of,
                 ctx.secrets.as_ref(),
                 function_audiences(ctx, stack_facts),
+                &facts,
                 &mut gateway,
             )?;
             let jwt = gateway.jwt.as_ref().expect("wire_jwt sets it");
-            let (origin, _) = facts.origin(&crate::model::placement::Vantage::Host);
-            let origin = origin.trim_end_matches('/').to_string();
+            let extra = |key: &str| {
+                catalog
+                    .get(provider)
+                    .and_then(|m| m.provides().extras.get(key))
+                    .cloned()
+            };
             // The branch's Neon Auth must trust the gateway; the release deploy adds it.
             if provider.as_str() == super::NEON_AUTH_MODULE
                 && let Some(deploy) = stack_facts.neon_deploy.as_mut()
@@ -295,8 +303,24 @@ pub(super) fn route(
                 issuer: jwt.issuer.clone(),
                 jwks_uri: jwt.jwks_uri.clone(),
                 redirect_uri: format!("{origin}{}", super::gateway::OIDC_CALLBACK_PATH),
+                // Every listener the sign-in gates returns the browser to its own origin.
+                redirect_uris: gateway
+                    .listeners
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, l)| *i == 0 || l.gated)
+                    .map(|(i, l)| {
+                        let listener_origin = match (i, &gateway.secure) {
+                            (0, _) | (_, None) => origin.clone(),
+                            (_, Some(s)) => format!("https://{}:{}", s.public_host, l.host_port),
+                        };
+                        format!("{listener_origin}{}", super::gateway::OIDC_CALLBACK_PATH)
+                    })
+                    .collect(),
+                identity_headers: jwt.claim_headers.iter().map(|(h, _)| h.clone()).collect(),
                 origin,
                 client_name: format!("trestle-{}", ctx.env_name),
+                client_id: jwt.client_id.clone(),
                 audiences: jwt.audiences.clone(),
                 client_id_var: catalog
                     .get(provider)
@@ -309,6 +333,20 @@ pub(super) fn route(
                     .map(str::to_string),
                 client_secret_var: jwt.client_secret_var.clone(),
                 hmac_secret_var: jwt.hmac_secret_var.clone(),
+                // An issuer in the stack is on the gateway's secure origin, under its local CA.
+                tls_trust: jwt
+                    .portal
+                    .as_ref()
+                    .and(gateway.secure.as_ref())
+                    .map(|s| s.trust.clone()),
+                signing_alg: extra(super::gateway::OIDC_SIGNING_ALG_EXTRA),
+                service_client: extra(super::gateway::OIDC_SERVICE_CLIENT_ID_EXTRA)
+                    .zip(extra(super::gateway::OIDC_SERVICE_CLIENT_SECRET_VAR_EXTRA))
+                    .map(|(client_id, secret_var)| crate::OidcServiceClient {
+                        client_id,
+                        secret_var,
+                    }),
+                users_config: extra(super::gateway::OIDC_USERS_CONFIG_EXTRA),
             });
         } else {
             wire_auth(provider, services_of, catalog, &mut gateway)?;

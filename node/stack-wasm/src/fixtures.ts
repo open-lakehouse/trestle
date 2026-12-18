@@ -119,7 +119,8 @@ export const FIXTURE_CATALOG: CatalogDto = {
       id: "authelia",
       model: "authelia",
       display_name: "Authelia",
-      summary: "Forward-auth single-sign-on for the gateway (file-based).",
+      summary:
+        "OpenID Connect sign-in for the gateway and the stack's services (file-based users).",
       category: "gateway",
       provider_of: "auth",
       requires: [],
@@ -140,9 +141,18 @@ export const FIXTURE_CATALOG: CatalogDto = {
           advanced: true,
         },
       ],
-      helpers: [],
+      helpers: [
+        {
+          name: "authelia-keys",
+          kind: "init",
+        },
+      ],
       hosted: null,
       protocols: [
+        {
+          protocol: "oidc-jwt",
+          endpoint: "http",
+        },
         {
           protocol: "forward-auth",
           endpoint: "http",
@@ -870,6 +880,10 @@ export const FIXTURE_CATALOG: CatalogDto = {
           name: "unitycatalog-admin-token",
           kind: "init",
         },
+        {
+          name: "unitycatalog-users",
+          kind: "init",
+        },
       ],
       hosted: null,
       api: "unity-catalog",
@@ -1552,7 +1566,8 @@ export const FIXTURE_PLAN: PlanResult = {
         model: "authelia",
         kind: "component",
         display_name: "Authelia",
-        summary: "Forward-auth single-sign-on for the gateway (file-based).",
+        summary:
+          "OpenID Connect sign-in for the gateway and the stack's services (file-based users).",
         category: "gateway",
         role: "auth",
         placement: "container:authelia",
@@ -1929,10 +1944,26 @@ export const FIXTURE_PLAN: PlanResult = {
         feature: "observability",
         protocol: "otlp-grpc",
       },
+      {
+        kind: "integrates",
+        key: "integrates:unity-catalog-oss→authelia:identity",
+        from: "unity-catalog-oss",
+        to: "authelia",
+        feature: "identity",
+        protocol: "oidc-jwt",
+      },
+      {
+        kind: "integrates",
+        key: "integrates:unity-catalog-oss→opa:policy",
+        from: "unity-catalog-oss",
+        to: "opa",
+        feature: "policy",
+        protocol: "opa-decision-http",
+      },
     ],
   },
   mermaid:
-    'flowchart LR\n    n0(["<b>Clients</b>"]):::clients\n    n1["<b>Authelia</b><br/>auth"]:::component\n    n2{{"<b>Envoy</b><br/>gateway"}}:::gateway\n    n3["<b>Jaeger</b><br/>tracing"]:::component\n    n4["<b>Open Policy Agent</b><br/>policy"]:::component\n    n5["<b>Postgres</b><br/>relational db"]:::component\n    n6["<b>RustFS</b><br/>object store"]:::component\n    n7["<b>Unity Catalog (OSS)</b><br/>data catalog"]:::component\n    n8["<b>MLflow</b><br/>experiment tracking"]:::component\n    n0 -->|":9080"| n2\n    n0 -->|":9100"| n2\n    n2 -->|"/jaeger, /v1/traces 🔒"| n3\n    n2 -->|"/api/2.1/unity-catalog, /unity-catalog 🔒"| n7\n    n2 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow 🔒"| n8\n    n2 -->|"S3 + STS"| n6\n    n2 -.->|"authn"| n1\n    n2 -.->|"authz"| n4\n    n7 -->|"PostgreSQL: unitycatalog"| n5\n    n7 -->|"S3: unity"| n6\n    n8 -->|"PostgreSQL: mlflow"| n5\n    n8 -->|"S3: mlflow"| n6\n    n8 -->|"HTTP"| n7\n    n2 -.->|"observability"| n3\n    n4 -.->|"observability"| n3\n    classDef clients fill:#f1f5f9,stroke:#64748b\n    classDef gateway fill:#ede9fe,stroke:#7c3aed\n    classDef component fill:#eff6ff,stroke:#2563eb\n    classDef external fill:#fafafa,stroke:#737373,stroke-dasharray: 4 3\n',
+    'flowchart LR\n    n0(["<b>Clients</b>"]):::clients\n    n1["<b>Authelia</b><br/>auth"]:::component\n    n2{{"<b>Envoy</b><br/>gateway"}}:::gateway\n    n3["<b>Jaeger</b><br/>tracing"]:::component\n    n4["<b>Open Policy Agent</b><br/>policy"]:::component\n    n5["<b>Postgres</b><br/>relational db"]:::component\n    n6["<b>RustFS</b><br/>object store"]:::component\n    n7["<b>Unity Catalog (OSS)</b><br/>data catalog"]:::component\n    n8["<b>MLflow</b><br/>experiment tracking"]:::component\n    n0 -->|":9080"| n2\n    n0 -->|":9100"| n2\n    n2 -->|"/jaeger, /v1/traces 🔒"| n3\n    n2 -->|"/api/2.1/unity-catalog, /unity-catalog 🔒"| n7\n    n2 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow 🔒"| n8\n    n2 -->|"S3 + STS"| n6\n    n2 -.->|"authn"| n1\n    n2 -.->|"authz"| n4\n    n7 -->|"PostgreSQL: unitycatalog"| n5\n    n7 -->|"S3: unity"| n6\n    n8 -->|"PostgreSQL: mlflow"| n5\n    n8 -->|"S3: mlflow"| n6\n    n8 -->|"HTTP"| n7\n    n2 -.->|"observability"| n3\n    n4 -.->|"observability"| n3\n    n7 -.->|"identity"| n1\n    n7 -.->|"policy"| n4\n    classDef clients fill:#f1f5f9,stroke:#64748b\n    classDef gateway fill:#ede9fe,stroke:#7c3aed\n    classDef component fill:#eff6ff,stroke:#2563eb\n    classDef external fill:#fafafa,stroke:#737373,stroke-dasharray: 4 3\n',
   services: {
     authelia: [
       {
@@ -2315,6 +2346,11 @@ export const FIXTURE_PLAN: PlanResult = {
         port: 5000,
       },
       {
+        name: "oidc_issuer",
+        host: "127.0.0.1",
+        port: 10000,
+      },
+      {
         name: "opa",
         host: "opa",
         port: 9191,
@@ -2331,10 +2367,7 @@ export const FIXTURE_PLAN: PlanResult = {
       },
     ],
     admin_port: 9901,
-    auth: {
-      cluster: "authelia",
-      portal_prefix: "/authelia",
-    },
+    auth: null,
     tls: null,
     policy: {
       cluster: "opa",
@@ -2342,6 +2375,7 @@ export const FIXTURE_PLAN: PlanResult = {
     tracing: {
       cluster: "jaeger_otlp_grpc",
     },
+    secure_host: "lakehouse.localhost",
   },
   files: FIXTURE_FILES,
   deploy: [
@@ -2352,7 +2386,7 @@ export const FIXTURE_PLAN: PlanResult = {
       id: "accounts",
       title: "Review the sign-in accounts",
       instructions:
-        "Sign-in is on (`[selection.platform] identity`): Authelia checks every API and UI route on the\ngateway's shared listener. Browsers get its login page; API clients send basic auth.\n\nThe accounts live in `modules/authelia/users.yml`. It starts with one demo account, username\n`demo` with password `authelia`. Change or remove that account before you share the\nenvironment. To add, change, or remove users:\n\n1. Edit `modules/authelia/users.yml`. Each user is one block under `users:`. Copy the `demo`\n   block, then change the name, `displayname`, `email`, `groups`, and `password`.\n2. Hash each password (Authelia stores argon2id hashes, not plain text), then paste the printed\n   `$argon2id$…` digest in as the user's `password`:\n\n   ```bash\n   docker run --rm authelia/authelia:latest \\\n     authelia crypto hash generate argon2 --password 'choose-a-password'\n   ```\n3. If the stack is already running, restart Authelia so it rereads the file:\n   `docker compose restart authelia`.\n\nThe services behind the gateway receive a user's `email` and `displayname` as the\n`Remote-Email` and `Remote-Name` headers, and `groups` as `Remote-Groups`. With policy on, the\ndefault policy lets any signed-in user read and lets the `writers` or `admins` group write.\n\n`trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive\nre-renders. To start over from the demo account, delete the file and render again.",
+        "Sign-in is on (`[selection.platform] identity`): the gateway signs browsers in with Authelia over\nOpenID Connect and checks the access token on every API and UI route of its shared listener.\nBrowsers get Authelia's login page at `https://lakehouse.localhost:9080/authelia`. API clients send an Authelia\naccess token as `Authorization: Bearer`. Scripts and jobs get one with the client-credentials grant,\nas the client `trestle-service` (its secret is\n`OIDC_SERVICE_CLIENT_SECRET`):\n\n```bash\ncurl --cacert ca.pem -u \"trestle-service:$OIDC_SERVICE_CLIENT_SECRET\" \\\n  -d grant_type=client_credentials -d scope=trestle https://lakehouse.localhost:9080/authelia/api/oidc/token\n```\n\nA service's token names no user, so a policy that asks for one (the default gateway policy\ndoes) refuses it at the gateway.\n\nThe tokens' issuer is `https://lakehouse.localhost:9080/authelia`, the same URL inside the stack as on the host: the\ngateway answers to its name there too. Services that verify the tokens themselves (Unity\nCatalog) fetch its keys from it, trusting the gateway's CA.\n\nThe accounts live in `modules/authelia/users.yml`. It starts with one demo account, username\n`demo` with password `authelia`. Change or remove that account before you share the\nenvironment. To add, change, or remove users:\n\n1. Edit `modules/authelia/users.yml`. Each user is one block under `users:`. Copy the `demo`\n   block, then change the name, `displayname`, `email`, `groups`, and `password`.\n2. Hash each password (Authelia stores argon2id hashes, not plain text), then paste the printed\n   `$argon2id$…` digest in as the user's `password`:\n\n   ```bash\n   docker run --rm authelia/authelia:latest \\\n     authelia crypto hash generate argon2 --password 'choose-a-password'\n   ```\n3. If the stack is already running, restart Authelia so it rereads the file:\n   `docker compose restart authelia`.\n\nThe services behind the gateway receive a user's name, `email`, `displayname` and `groups` as\nthe `Remote-User`, `Remote-Email`, `Remote-Name` and `Remote-Groups` headers, which the gateway sets from the claims of the token it verified. With\npolicy on, the default policy lets any signed-in user read and lets the `writers` or `admins`\ngroup write.\n\n`trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive\nre-renders. To start over from the demo account, delete the file and render again.",
     },
     {
       order: 2,
@@ -2375,6 +2409,15 @@ export const FIXTURE_PLAN: PlanResult = {
     {
       order: 4,
       phase: "configure",
+      module: "unity-catalog-oss",
+      id: "authorization",
+      title: "Add Unity Catalog's users",
+      instructions:
+        "Unity Catalog authorizes its callers. It accepts only tokens it issued itself, so a client\nexchanges its `authelia` token for one at\n`/api/1.0/unity-control/auth/tokens` (OAuth token exchange; Spark and the UC clients do it with\n`oauth.exchangeForUcToken=true`). It takes tokens for the audiences the gateway asks for\n(`https://lakehouse.localhost:9080`), and signs in a Unity Catalog user: the\none whose email is the token's `email` claim, else whose external id is its client id, else\nwhose email is its `sub`.\n\nUnity Catalog signs in only users it knows, so on every `up` the `unitycatalog-users` one-shot\nadds them as the server's admin:\n\n- every enabled account in `modules/authelia/users.yml` that has an email, by email.\n  After you add accounts there, run `docker compose up -d` (or `trestle up`) again. Removing\n  an account doesn't remove its Unity Catalog user.\n- the service client `trestle-service`, as the user\n  `trestle-service@clients.invalid` with that external id. Scripts and jobs\n  sign in as it with the client-credentials grant (its secret is\n  `OIDC_SERVICE_CLIENT_SECRET`), then exchange the token:\n\n  ```sh\n  curl --cacert ca.pem -u \"trestle-service:$OIDC_SERVICE_CLIENT_SECRET\" \\\n    -d grant_type=client_credentials -d scope=trestle https://lakehouse.localhost:9080/authelia/api/oidc/token\n  ```\n\nTo add a user the identity provider doesn't list, create it as the admin:\n\n```sh\ndocker compose exec unitycatalog sh -c \\\n  'bin/uc --auth_token \"$(bin/uc-admin-token)\" user create --name \"Alice\" --email <email or sub>'\n```\n\nThe server makes its own `admin` user at first start. It can't sign in with a token from the\nidentity provider, so the bootstrap signs an admin token with the server's key instead\n(`unitycatalog-admin-token`).\n\nEvery privilege check then goes to `opa`, which decides alone:\nUnity Catalog's own grants (`permission create`) don't count. Its default policy allows\neverything. Before you replace it, keep `admin` allowed to create credentials, external\nlocations and catalogs, because `unitycatalog-storage` registers storage as `admin` on every\n`up`.",
+    },
+    {
+      order: 5,
+      phase: "configure",
       module: "mlflow",
       id: "kek",
       title: "Set the AI Gateway's key passphrase",
@@ -2382,7 +2425,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from\n`MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose\npasses it through to the server; it is never written into this directory, and without it the\nstack doesn't start. Generate one once and keep it: keys sealed under it can't be read with\nanother.\n\n```sh\nexport MLFLOW_CRYPTO_KEK_PASSPHRASE=\"$(openssl rand -base64 32)\"\n```\n\nWith trestle's state store, keep it in the keychain instead (`<target>` is the workspace or\nenvironment, as for any `trestle var set`):\n`openssl rand -base64 32 | trestle var set <target> --secret MLFLOW_CRYPTO_KEK_PASSPHRASE`.\n\nAn environment made before the passphrase was required sealed its keys under\n`lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow\nUI and let the next start store them again.",
     },
     {
-      order: 5,
+      order: 6,
       phase: "configure",
       id: "local-credentials",
       title: "Set the services' own credentials",
@@ -2390,7 +2433,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.\n\n| Credential | Name in `secrets.env` |\n| --- | --- |\n| Postgres superuser password | `LOCAL_POSTGRES_PASSWORD` |\n| RustFS root access key | `LOCAL_RUSTFS_ACCESS_KEY` |\n| RustFS root secret key | `LOCAL_RUSTFS_SECRET_KEY` |\n| Authelia session secret | `LOCAL_AUTHELIA_SESSION_SECRET` |\n| Authelia storage encryption key | `LOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY` |\n| Authelia identity-verification JWT secret | `LOCAL_AUTHELIA_JWT_SECRET` |\n\nTo replace them with random ones, add them to `secrets.env` and render again. Rendering writes each value into every file that uses it (`.env`, `modules/*/.env/`, `modules/*/secrets/`, all git-ignored):\n\n```bash\ncat >> secrets.env <<EOF\nLOCAL_POSTGRES_PASSWORD=$(openssl rand -hex 32)\nLOCAL_RUSTFS_ACCESS_KEY=$(openssl rand -hex 10)\nLOCAL_RUSTFS_SECRET_KEY=$(openssl rand -hex 20)\nLOCAL_AUTHELIA_SESSION_SECRET=$(openssl rand -hex 32)\nLOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY=$(openssl rand -hex 32)\nLOCAL_AUTHELIA_JWT_SECRET=$(openssl rand -hex 32)\nEOF\ntrestle env render .\n```\n\nDo this before the first start. Services keep the credentials they first started with in their persisted data (under the data root, `.data/` by default), so a later change also needs that data removed, or the credential changed inside the service.",
     },
     {
-      order: 6,
+      order: 7,
       phase: "start",
       id: "up",
       title: "Start the stack",
@@ -2398,7 +2441,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Start every service and wait until each one is healthy:\n\n```bash\ndocker compose up -d --wait\n```\n\nThe gateway then serves the stack at <https://lakehouse.localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.",
     },
     {
-      order: 7,
+      order: 8,
       phase: "verify",
       module: "mlflow",
       id: "traces",
@@ -2407,7 +2450,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is\nrecorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named\n`gateway/<endpoint>` (e.g. `gateway/claude-opus-5-5`), not to `Default`: open it under\n**Experiments**, then **Traces**. The `mlflow-gateway-init` job creates every endpoint with\ntracing on, and turns it back on at each start if it was switched off.\n\nThe server logs `Failed to send trace to MLflow backend: When an mlflow-artifacts URI was\nsupplied, …` for each call. That warning is harmless: MLflow has already stored the trace's\nspans in its database and only fails to write an extra copy to artifact storage.",
     },
     {
-      order: 8,
+      order: 9,
       phase: "verify",
       id: "trust",
       title: "Trust the gateway's local certificate authority",
@@ -2452,16 +2495,17 @@ export const FIXTURE_PLAN: PlanResult = {
       module: "unity-catalog-oss",
       feature: "identity",
       provider: "authelia",
-      state: "incompatible",
-      reason:
-        "`authelia` doesn't serve oidc-jwt; Unity Catalog verifies the identity provider's OpenID Connect tokens itself",
+      state: "active",
+      protocol: "oidc-jwt",
+      endpoint: "http://authelia:9091",
     },
     {
       module: "unity-catalog-oss",
       feature: "policy",
       provider: "opa",
-      state: "incompatible",
-      reason: "it needs its identity integration on too",
+      state: "active",
+      protocol: "opa-decision-http",
+      endpoint: "http://opa:8181/v1/data/uc/authz",
     },
   ],
 };

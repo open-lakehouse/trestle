@@ -1,0 +1,301 @@
+# Envoy front-edge config, rendered from the planner's gateway config.
+# Route ordering matters: more-specific prefixes come before less-specific ones,
+# and the default app route (if any) is emitted last.
+
+static_resources:
+  # The gateway's OpenID Connect client secret and the key its session cookies are signed
+  # with, read from its environment (passed by name from whoever starts the stack), never
+  # written here.
+  secrets:
+    - name: oidc_client_secret
+      generic_secret:
+        secret: { environment_variable: OIDC_GATEWAY_CLIENT_SECRET }
+    - name: oidc_cookie_key
+      generic_secret:
+        secret: { environment_variable: OIDC_COOKIE_KEY }
+  listeners:
+    - name: gateway
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 10000 }
+      # The host port too: the identity provider's issuer is on the secure origin, which
+      # in-network callers then reach at the same URL as browsers (the gateway holds its name).
+      additional_addresses:
+        - address:
+            socket_address: { address: 0.0.0.0, port_value: 9080 }
+      # Under forward-auth a gated listener speaks both HTTPS (host-side callers, on the
+      # `*.localhost` origin the auth provider issues sessions for) and plain HTTP (in-network
+      # callers, on the dotted network alias). The TLS inspector picks the filter chain.
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      filter_chains:
+        - filter_chain_match: { transport_protocol: tls }
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_certificates:
+                  - certificate_chain: { filename: /certs/leaf.pem }
+                    private_key: { filename: /certs/leaf-key.pem }
+          filters: &shared_filters
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                codec_type: AUTO
+                stat_prefix: ingress_http
+                use_remote_address: true
+                # One line per request, `<host> <method> <path> -> <cluster> <status>`: the
+                # quickest way to see where a request went. Anchored here (Envoy rejects
+                # unknown top-level keys) and reused by every other listener.
+                access_log: &access_log
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        text_format_source:
+                          inline_string: "%REQ(:AUTHORITY)% %REQ(:METHOD)% %REQ(X-ENVOY-ORIGINAL-PATH?:PATH)% -> %UPSTREAM_CLUSTER% %RESPONSE_CODE%\n"
+                upgrade_configs:
+                  - upgrade_type: websocket
+                route_config:
+                  name: gateway_route
+                  virtual_hosts:
+                    - name: all
+                      domains: ["*"]
+                      routes:
+                        # The identity provider's own pages (sign-in, its OpenID Connect
+                        # endpoints): routed to it with the gateway's sign-in off, since they are
+                        # the sign-in. The `oauth2` filter lets the path through below.
+                        - match: { prefix: "/authelia" }
+                          route:
+                            cluster: authelia
+                          typed_per_filter_config:
+                            envoy.filters.http.jwt_authn:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig
+                              disabled: true
+                            envoy.filters.http.ext_authz.policy:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { prefix: "/api/2.1/unity-catalog" }
+                          route:
+                            cluster: unitycatalog
+                        - match: { prefix: "/unity-catalog" }
+                          route:
+                            cluster: unitycatalog
+                http_filters:
+                  # Anti-spoofing: strip any client-supplied identity headers on ingress, so they
+                  # can only come from a token the gateway verified.
+                  - name: envoy.filters.http.header_mutation
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                      mutations:
+                        request_mutations:
+                          - remove: "Remote-User"
+                          - remove: "Remote-Email"
+                          - remove: "Remote-Name"
+                          - remove: "Remote-Groups"
+                  # Browser sign-in: a request without a session is sent to the issuer's
+                  # authorization endpoint (code flow with PKCE, the audiences as resources), the
+                  # code is exchanged on the callback (HTTP Basic client auth), and the tokens
+                  # are kept in signed cookies. Each request then carries the access token as
+                  # `Authorization: Bearer`. A caller that sends a bearer itself passes straight
+                  # to the check below; one that isn't a browser is refused (401), not redirected.
+                  - name: envoy.filters.http.oauth2
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.oauth2.v3.OAuth2
+                      config:
+                        token_endpoint:
+                          cluster: oidc_issuer
+                          uri: "https://uc-pdp-authelia.localhost:9080/authelia/api/oidc/token"
+                          timeout: 5s
+                        authorization_endpoint: "https://uc-pdp-authelia.localhost:9080/authelia/api/oidc/authorization"
+                        redirect_uri: "https://%REQ(:authority)%/oauth2/callback"
+                        redirect_path_matcher:
+                          path: { exact: "/oauth2/callback" }
+                        signout_path:
+                          path: { exact: "/oauth2/signout" }
+                        forward_bearer_token: true
+                        use_refresh_token: true
+                        auth_type: BASIC_AUTH
+                        auth_scopes: [openid, profile, email, groups, trestle]
+                        resources:
+                          - "https://uc-pdp-authelia.localhost:9080"
+                        pass_through_matcher:
+                          - name: authorization
+                            string_match: { prefix: "Bearer " }
+                          - name: ":path"
+                            string_match: { prefix: "/authelia/" }
+                        deny_redirect_matcher:
+                          - name: accept
+                            string_match: { contains: "text/html" }
+                            invert_match: true
+                            treat_missing_header_as_empty: true
+                        credentials:
+                          client_id: "trestle-gateway"
+                          token_secret: { name: oidc_client_secret }
+                          hmac_secret: { name: oidc_cookie_key }
+                  # Every request's token is verified (signature against the issuer's JWKS,
+                  # `iss`, one of the audiences, expiry) and forwarded, so a service behind the
+                  # gateway can call on as the same caller. Fails closed: no valid token, 401.
+                  - name: envoy.filters.http.jwt_authn
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        oidc:
+                          issuer: "https://uc-pdp-authelia.localhost:9080/authelia"
+                          audiences:
+                            - "https://uc-pdp-authelia.localhost:9080"
+                          forward: true
+                          remote_jwks:
+                            http_uri:
+                              uri: "https://uc-pdp-authelia.localhost:9080/authelia/jwks.json"
+                              cluster: oidc_issuer
+                              timeout: 5s
+                            cache_duration: 300s
+                            # The JWKS comes through this very listener, so it can't wait for it.
+                            async_fetch: { fast_listener: true }
+                            retry_policy: { num_retries: 3 }
+                          claim_to_headers:
+                            - { header_name: "Remote-User", claim_name: "preferred_username" }
+                            - { header_name: "Remote-Email", claim_name: "email" }
+                            - { header_name: "Remote-Name", claim_name: "name" }
+                            - { header_name: "Remote-Groups", claim_name: "groups_csv" }
+                      rules:
+                        - match: { prefix: "/" }
+                          requires: { provider_name: oidc }
+                  # Authorization: once the token is verified (the identity headers set from
+                  # it), the policy engine decides whether this request may proceed. Fails
+                  # closed: if the engine is unreachable, deny.
+                  - name: envoy.filters.http.ext_authz.policy
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      stat_prefix: policy
+                      grpc_service:
+                        envoy_grpc:
+                          cluster_name: olai-pdp
+                        timeout: 0.5s
+                        # The engine's bearer for the gateway, filled in as Envoy starts.
+                        initial_metadata:
+                          - key: authorization
+                            value: "Bearer @AUTHZ_TOKEN_GATEWAY@"
+                      failure_mode_allow: false
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        # Plain HTTP from in-network callers: the same filters, without TLS.
+        - filters: *shared_filters
+    - name: dedicated_9100
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 9100 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                codec_type: AUTO
+                stat_prefix: ingress_http
+                use_remote_address: true
+                access_log: *access_log
+                upgrade_configs:
+                  - upgrade_type: websocket
+                route_config:
+                  name: dedicated_9100_route
+                  virtual_hosts:
+                    - name: all
+                      domains: ["*"]
+                      routes:
+                        - match: { prefix: "/" }
+                          route:
+                            cluster: rustfs
+                          response_headers_to_add:
+                            - header: { key: "x-amz-bucket-region", value: "us-east-1" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: authelia
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: authelia
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: authelia
+                      port_value: 9091
+    - name: oidc_issuer
+      # The gateway's own listener, over TLS on its secure origin.
+      type: STATIC
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: oidc_issuer
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 10000
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: uc-pdp-authelia.localhost
+          common_tls_context:
+            validation_context:
+              # The gateway itself, on its secure origin: its certificate is the local CA's.
+              trusted_ca: { filename: /certs/ca.pem }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: "uc-pdp-authelia.localhost" }
+    - name: olai-pdp
+      type: STRICT_DNS
+      connect_timeout: 2s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: olai-pdp
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: olai-pdp
+                      port_value: 9191
+    - name: rustfs
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: rustfs
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: rustfs
+                      port_value: 9000
+    - name: unitycatalog
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: unitycatalog
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: unitycatalog
+                      port_value: 8080
+
+admin:
+  address:
+    socket_address: { address: 0.0.0.0, port_value: 9901 }

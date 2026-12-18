@@ -1,5 +1,6 @@
 # Unity Catalog
 {%- set authorizes = integrations.identity and integrations.policy and stack.gateway_oidc %}
+{%- set seeds = authorizes and (stack.gateway_oidc.users_config or stack.gateway_oidc.service_client) %}
 services:
 {%- if connections.relational_db %}
   # One-shot: set up or upgrade the metadata schema, then exit. From UC 0.8 the server never
@@ -73,6 +74,10 @@ services:
 {%- endif %}
 {%- set obj = connections.object_store[0] if connections.object_store else none %}
 {%- set trust = obj.tls_trust if obj else none %}
+{%- set local_issuer = authorizes and stack.gateway_oidc.tls_trust %}
+{%- if not trust and local_issuer %}
+{%- set trust = stack.gateway_oidc.tls_trust %}
+{%- endif %}
 {%- if connections.object_store or trust or authorizes %}
     environment:
 {%- if connections.object_store %}
@@ -80,7 +85,13 @@ services:
       # through from the process that starts the stack, never written here.
       UC_SERVER_CREDENTIAL_ENCRYPTION_KEY:
 {%- endif %}
-{%- if trust %}
+{%- if trust and local_issuer %}
+      # Trust the gateway's local CA, which answers the AWS STS/S3 hostnames UC calls and the
+      # identity provider's issuer, served on the gateway's `*.localhost` origin. UC's HTTP
+      # client (Armeria) resolves every `*.localhost` name to loopback itself, so it asks the
+      # JDK, which resolves the gateway's network alias.
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore={{ trust.jvm_truststore }} -Djavax.net.ssl.trustStorePassword={{ trust.jvm_truststore_password }} -Dcom.linecorp.armeria.useJdkDnsResolver=true
+{%- elif trust %}
       # Trust the gateway's local CA, which answers the AWS STS/S3 hostnames UC calls.
       JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore={{ trust.jvm_truststore }} -Djavax.net.ssl.trustStorePassword={{ trust.jvm_truststore_password }}
 {%- endif %}
@@ -146,11 +157,13 @@ services:
 {%- endfor %}
 {%- endif %}
 {%- set registers = knobs.storage_bootstrap == "api" and connections.object_store %}
-{%- if registers and authorizes %}
+{%- if (registers or seeds) and authorizes %}
 
   # One-shot: sign an admin token with the server's key (`bin/uc-admin-token`), once the server
-  # has created it, for `unitycatalog-storage` to register storage with. It stays in the
-  # server's configuration volume, readable only by the server's user and root.
+  # has created it, for the bootstrap to add users and register storage with. The server makes
+  # its own `admin`, which can't sign in with a token from the identity provider, so this is
+  # the only way in at first. It stays in the server's configuration volume, readable only by
+  # the server's user and root.
   unitycatalog-admin-token:
 {%- if knobs.build %}
     build:
@@ -169,6 +182,29 @@ services:
     depends_on:
       unitycatalog:
         condition: service_healthy
+{%- endif %}
+{%- if seeds %}
+
+  # One-shot: add the identity provider's users to Unity Catalog, which signs in only users it
+  # knows. Runs on every `up`, so users added to the provider since are added too.
+  unitycatalog-users:
+    image: {{ knobs.storage_image }}
+    init: true
+    restart: "no"
+    command: ["python", "/bootstrap_users.py"]
+    configs:
+      - source: unitycatalog_bootstrap_users
+        target: /bootstrap_users.py
+{%- if stack.gateway_oidc.users_config %}
+      - source: {{ stack.gateway_oidc.users_config }}
+        target: /users.yml
+{%- endif %}
+    volumes:
+      # The admin token `unitycatalog-admin-token` signed.
+      - unitycatalog-conf:/unitycatalog-conf:ro
+    depends_on:
+      unitycatalog-admin-token:
+        condition: service_completed_successfully
 {%- endif %}
 {%- if registers %}
 

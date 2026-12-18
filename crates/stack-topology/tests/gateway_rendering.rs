@@ -5,7 +5,17 @@ use std::collections::BTreeMap;
 
 use olai_stack_topology::{ModuleId, PlanCtx, Selection, baseline_catalog, render_all};
 
+mod support;
+
 fn authenticated(port: u16) -> olai_stack_topology::Plan {
+    authenticated_in(&baseline_catalog(), port)
+}
+
+/// [`authenticated`], planned against `catalog`.
+fn authenticated_in(
+    catalog: &olai_stack_topology::Catalog,
+    port: u16,
+) -> olai_stack_topology::Plan {
     let sel = Selection {
         modules: vec![
             "envoy".into(),
@@ -19,7 +29,7 @@ fn authenticated(port: u16) -> olai_stack_topology::Plan {
         )]),
         ..Default::default()
     };
-    baseline_catalog()
+    catalog
         .plan(
             &sel,
             &PlanCtx {
@@ -65,7 +75,8 @@ fn auth_portal_url_follows_the_gateway_port() {
 
 #[test]
 fn auth_serves_the_shared_listener_over_https_and_plain_http() {
-    let p = authenticated(9080);
+    // Forward-auth's check, which the provider is told the origin is secure on.
+    let p = authenticated_in(&support::forward_auth_catalog(), 9080);
     let secure = p
         .gateway
         .secure
@@ -238,7 +249,7 @@ fn with_opa(knobs: BTreeMap<ModuleId, BTreeMap<String, String>>) -> Selection {
 
 #[test]
 fn selecting_opa_checks_every_request_after_forward_auth() {
-    let p = baseline_catalog()
+    let p = support::forward_auth_catalog()
         .plan(&with_opa(BTreeMap::new()), &PlanCtx::default())
         .expect("plan should succeed");
     // Selecting the policy engine turns gateway auth on: OPA decides on Authelia's identity.

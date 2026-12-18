@@ -43,15 +43,20 @@ services:
       PDP_TRUSTED_PORT: "8181"
       # Envoy ext_authz (gRPC) for the gateway, which presents AUTHZ_TOKEN_GATEWAY.
       PDP_EXT_AUTHZ_PORT: "9191"
-{%- if stack.gateway_oidc %}
+{%- if stack.gateway_oidc and stack.gateway_oidc.signing_alg == "EdDSA" %}
       # The gateway signs in over OpenID Connect and forwards the caller's token: verify it
-      # again against the same issuer.
+      # again against the same issuer. (Only EdDSA tokens: any other issuer's, such as
+      # Authelia's RS256 ones, the decision point takes from the identity headers the gateway
+      # sets from the token it verified.)
       PDP_EXT_AUTHZ_JWT_ISSUER: "{{ stack.gateway_oidc.issuer }}"
       PDP_EXT_AUTHZ_JWKS_URL: "{{ stack.gateway_oidc.jwks_uri }}"
       PDP_EXT_AUTHZ_JWT_AUDIENCE: "{{ stack.gateway_oidc.audiences | join(",") }}"
 {%- endif %}
       # No user source here (no Neon Auth): decide for the identities Unity Catalog and the
-      # gateway assert as bare users, which both authenticate.
+      # gateway assert as bare users, which both authenticate. The decision point resolves
+      # principals only from Neon Auth's users, never from the claims of a token the gateway or
+      # Unity Catalog verified, so this stays until it can (open-lakehouse/breakwater, a user
+      # source from verified claims and trusted callers).
       PDP_UNRESOLVED_PRINCIPALS: user
       # The operator's policies, then the image's `UnityCatalogOpa` and `Gateway` schemas.
       PDP_POLICY_DIRS: /etc/pdp/policies:/usr/share/pdp/unitycatalog-opa:/usr/share/pdp/gateway

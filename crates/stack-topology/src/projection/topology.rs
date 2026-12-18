@@ -588,8 +588,20 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
         module_of_service(host)
     };
 
-    let auth = plan.gateway.auth.as_ref();
-    let auth_module = auth.and_then(|a| module_of_cluster(&a.cluster));
+    // The identity provider in the stack and the gateway path of its sign-in pages: forward-auth's
+    // portal, or an OpenID Connect provider's, which the gateway routes the same way.
+    let auth = plan
+        .gateway
+        .auth
+        .as_ref()
+        .map(|a| (a.cluster.as_str(), a.portal_prefix.as_str()))
+        .or_else(|| {
+            let portal = plan.gateway.jwt.as_ref()?.portal.as_ref()?;
+            Some((portal.cluster.as_str(), portal.prefix.as_str()))
+        });
+    let auth_module = auth.and_then(|(cluster, _)| module_of_cluster(cluster));
+    // Whether the shared listener signs requests in, either way.
+    let signs_in = plan.gateway.auth.is_some() || plan.gateway.jwt.is_some();
     let policy_module = plan
         .gateway
         .policy
@@ -624,14 +636,14 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
                         endpoint: endpoint.id.clone(),
                         kind,
                         prefix: route.prefix.clone(),
-                        gated: shared && auth.is_some(),
+                        gated: shared && signs_in,
                     },
                 ));
             }
         }
         // The identity provider's login portal is routed by the planner, not declared as an
         // endpoint; it is open so a logged-out user can reach it.
-        if let (Some(a), Some(auth_id)) = (auth, &auth_module)
+        if let (Some((_, portal_prefix)), Some(auth_id)) = (auth, &auth_module)
             && auth_id == id
         {
             exposes.push((
@@ -640,7 +652,7 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
                     module: id.to_string(),
                     endpoint: "portal".to_string(),
                     kind: ExposedKind::Ui,
-                    prefix: a.portal_prefix.clone(),
+                    prefix: portal_prefix.to_string(),
                     gated: false,
                 },
             ));
@@ -1138,13 +1150,13 @@ pub fn graph_dto(plan: &Plan) -> GraphDto {
                 });
             }
         }
-        if let (Some(a), Some(idp)) = (auth, &auth_module) {
+        if let (Some((_, portal_prefix)), Some(idp)) = (auth, &auth_module) {
             edges.push(TopologyEdgeDto::Authenticates {
                 key: String::new(),
                 from: gw.clone(),
                 to: idp.clone(),
                 host_port: shared_port.expect("shared listener planned"),
-                portal_prefix: a.portal_prefix.clone(),
+                portal_prefix: portal_prefix.to_string(),
             });
         }
         // The policy check runs on the shared listener, after forward-auth.

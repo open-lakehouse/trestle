@@ -11,6 +11,8 @@ use olai_stack_topology::{
     RELEASE_MANIFEST_FILE, Secrets, Selection, baseline_catalog,
 };
 
+mod support;
+
 const ISSUER: &str = "https://ep-example-123456.neonauth.eu-central-1.aws.neon.tech/neondb/auth";
 
 /// The `neon-hybrid` scenario with the Java Unity Catalog server, in the stack, in place of
@@ -182,12 +184,12 @@ fn without_a_policy_engine_it_stays_open() {
 
 #[test]
 fn forward_auth_sign_in_leaves_it_open() {
-    // Authelia asserts identity in the gateway's headers, which Unity Catalog doesn't read: it
-    // verifies OpenID Connect tokens itself.
+    // A forward-auth provider asserts identity in the gateway's headers, which Unity Catalog
+    // doesn't read: it verifies OpenID Connect tokens itself.
     let selection = Selection::modules(["unity-catalog-oss"])
         .with_feature(PlatformFeature::Identity)
         .with_feature(PlatformFeature::Policy);
-    let plan = baseline_catalog()
+    let plan = support::forward_auth_catalog()
         .plan(&selection, &Default::default())
         .unwrap();
     let IntegrationState::Incompatible { reason } =
@@ -266,4 +268,102 @@ fn a_hosted_decision_point_has_no_trusted_listener() {
     );
     let out = plan.materialize().unwrap();
     assert!(file(&out, SERVER_PROPERTIES).contains("server.authorization=disable"));
+}
+
+/// Unity Catalog (OSS) with Authelia for identity and `policy` as its engine, in a local stack.
+fn with_authelia(policy: &str) -> Plan {
+    let selection = Selection::modules(["postgres", "rustfs", "unity-catalog-oss"])
+        .with_feature(PlatformFeature::Identity)
+        .with_feature(PlatformFeature::Policy);
+    let mut selection = selection;
+    selection.platform.set(
+        PlatformFeature::Policy,
+        Some(FeatureChoice::Provider(ModuleId::from(policy))),
+    );
+    baseline_catalog()
+        .plan(
+            &selection,
+            &olai_stack_topology::PlanCtx {
+                env_name: "local".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+}
+
+#[test]
+fn authelia_makes_it_authorize_in_a_local_stack() {
+    for policy in ["opa", "olai-pdp"] {
+        let plan = with_authelia(policy);
+        assert!(
+            matches!(
+                state(&plan, "unity-catalog-oss", PlatformFeature::Identity),
+                IntegrationState::Active { .. }
+            ),
+            "{policy}"
+        );
+        let out = plan.materialize().unwrap();
+        assert!(file(&out, SERVER_PROPERTIES).contains("server.authorization=enable"));
+        let compose = file(&out, COMPOSE);
+        // Authelia's issuer, on the gateway's secure origin: the same URL in the network as on
+        // the host, so the server fetches its keys where browsers sign in.
+        for line in [
+            r#"UC_SERVER_ALLOWED_ISSUERS: "https://local.localhost:9080/authelia""#,
+            r#"UC_SERVER_ALLOWED_JWKS_URIS: "https://local.localhost:9080/authelia/jwks.json""#,
+            r#"UC_SERVER_AUDIENCES: "https://local.localhost:9080""#,
+        ] {
+            assert!(compose.contains(line), "{line} in {compose}");
+        }
+        // It trusts the gateway's CA, and resolves the `*.localhost` origin through the JDK.
+        assert!(
+            compose.contains("-Djavax.net.ssl.trustStore=/certs/truststore.p12"),
+            "{compose}"
+        );
+        assert!(
+            compose.contains("-Dcom.linecorp.armeria.useJdkDnsResolver=true"),
+            "{compose}"
+        );
+        assert!(compose.contains("gateway-certs:/certs:ro"), "{compose}");
+        // Authelia's users, and its service client, are added to Unity Catalog as its admin.
+        assert!(compose.contains("unitycatalog-admin-token:"), "{compose}");
+        assert!(compose.contains("unitycatalog-users:"), "{compose}");
+        assert!(compose.contains("source: authelia_users"), "{compose}");
+        let users = file(&out, "modules/unity-catalog-oss/bootstrap_users.py");
+        assert!(
+            users.contains(r#""trestle-service@clients.invalid""#),
+            "{users}"
+        );
+        assert!(users.contains("scim2/Users"), "{users}");
+        // The deployment step says so, and how a script signs in as the service client.
+        let readme = file(&out, "README.md");
+        assert!(
+            readme.contains("the `unitycatalog-users` one-shot\nadds them"),
+            "{readme}"
+        );
+        assert!(
+            readme.contains("https://local.localhost:9080/authelia/api/oidc/token"),
+            "{readme}"
+        );
+    }
+}
+
+#[test]
+fn without_storage_it_still_adds_the_users() {
+    let selection = Selection::modules(["unity-catalog-oss"])
+        .with_feature(PlatformFeature::Identity)
+        .with_feature(PlatformFeature::Policy);
+    let mut selection = selection;
+    selection.knob_overrides.insert(
+        ModuleId::from("unity-catalog-oss"),
+        [("embedded_metadata".to_string(), "true".to_string())].into(),
+    );
+    let plan = baseline_catalog()
+        .plan(&selection, &Default::default())
+        .unwrap();
+    let out = plan.materialize().unwrap();
+    let compose = file(&out, COMPOSE);
+    // The admin token is for the users alone: there is no storage to register.
+    assert!(compose.contains("unitycatalog-admin-token:"), "{compose}");
+    assert!(compose.contains("unitycatalog-users:"), "{compose}");
+    assert!(!compose.contains("unitycatalog-storage:"), "{compose}");
 }
