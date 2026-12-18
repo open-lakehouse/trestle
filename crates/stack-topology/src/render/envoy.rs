@@ -55,6 +55,8 @@ struct TracingCtx<'a> {
 #[derive(Serialize)]
 struct PolicyCtx<'a> {
     cluster: &'a str,
+    /// The placeholder the gateway fills with its bearer as it starts.
+    bearer_placeholder: Option<String>,
 }
 
 /// The TLS listener's template context: its port, the certificate it presents, and one
@@ -161,6 +163,13 @@ struct RouteCtx<'a> {
 /// double-quoted scalar: path-safe characters pass through, anything else becomes a
 /// `\\x{HH}` escape (YAML turns the doubled backslash into the single one RE2 reads). A prefix
 /// like `/api/2.1/unity-catalog` would otherwise let its `.` match any character.
+/// The placeholder `envoy.yaml` holds for the secret in `var`, which the gateway's fragment
+/// replaces with the variable's value as Envoy starts (Envoy reads no variables itself). The
+/// fragment builds the same `@VAR@`.
+fn bearer_placeholder(var: &str) -> String {
+    format!("@{var}@")
+}
+
 fn re2_literal(literal: &str) -> String {
     literal
         .chars()
@@ -309,6 +318,7 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
         }),
         policy: gateway.policy.as_ref().map(|p| PolicyCtx {
             cluster: &p.cluster,
+            bearer_placeholder: p.bearer_var.as_deref().map(bearer_placeholder),
         }),
         tracing: gateway.tracing.as_ref().map(|t| TracingCtx {
             cluster: &t.cluster,

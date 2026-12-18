@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:fd1624b4568ccf2fa3d458dc0da940e5302f0ccb5d5933dc6d0a5e5e1945715f"
+    "digest": "sha256:b2efa4849b9adc52b06d5837419275e2676084e7085bdf9fd7959cadeb143348"
   },
   "modules": [
     {
@@ -1539,7 +1539,7 @@
           "kind": {
             "kind": "string"
           },
-          "default": "ghcr.io/open-lakehouse/pdp:0.0.2",
+          "default": "ghcr.io/open-lakehouse/pdp:0.0.3",
           "required": false,
           "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           "advanced": true
@@ -1557,6 +1557,18 @@
         {
           "protocol": "olai-authorize",
           "endpoint": "http"
+        },
+        {
+          "protocol": "opa-decision-http",
+          "endpoint": "opa",
+          "path": "/v1/data/uc/authz",
+          "in_stack": true
+        },
+        {
+          "protocol": "envoy-ext-authz-grpc",
+          "endpoint": "grpc",
+          "in_stack": true,
+          "bearer": "AUTHZ_TOKEN_GATEWAY"
         }
       ]
     }

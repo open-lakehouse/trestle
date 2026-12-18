@@ -58,8 +58,8 @@ pub const JAEGER: &str = "cr.jaegertracing.io/jaegertracing/jaeger:2.23.0";
 /// Open Policy Agent with the Envoy ext_authz plugin (the multi-arch `-static` build).
 pub const OPA: &str = "openpolicyagent/opa:1.22.4-envoy-static";
 /// breakwater's Cedar policy decision point (`pdp serve`, `migrate`, `healthcheck`), serving
-/// olai-auth's `/v1/authorize`. 0.0.2 is the newest release; 0.0.3 adds an OPA-compatible route.
-pub const OLAI_PDP: &str = "ghcr.io/open-lakehouse/pdp:0.0.2";
+/// olai-auth's `/v1/authorize`, and (from 0.0.3) OPA's decision API on a trusted listener.
+pub const OLAI_PDP: &str = "ghcr.io/open-lakehouse/pdp:0.0.3";
 /// Headwaters lineage service (migrate + serve).
 pub const HEADWATERS: &str = "ghcr.io/open-lakehouse/headwaters:0.0.12";
 /// Omnigent agent-platform server (the coordinator: web UI, REST + WebSocket API).

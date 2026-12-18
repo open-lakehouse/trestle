@@ -1132,6 +1132,10 @@ pub struct StackFacts {
     /// [`OIDC_JWT`](crate::protocol::OIDC_JWT) (set once the gateway is routed). The gateway
     /// then forwards each caller's verified token, so a service can pass it on.
     pub gateway_oidc: Option<GatewayOidc>,
+    /// The secret variable holding the bearer the gateway presents to its policy engine, when
+    /// the engine authenticates its callers (set once the gateway is routed): the gateway's
+    /// fragment passes it through by name and fills `envoy.yaml`'s placeholder with it.
+    pub gateway_policy_bearer: Option<String>,
 }
 
 /// The gateway's OpenID Connect sign-in (see [`StackFacts::gateway_oidc`]): what registering the

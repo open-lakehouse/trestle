@@ -312,6 +312,11 @@ pub(super) fn dns_label(name: &str) -> String {
 pub struct PolicyConfig {
     /// The upstream (HTTP/2) cluster the gRPC `ext_authz` check calls.
     pub cluster: String,
+    /// The secret variable holding the bearer the check presents, when the engine
+    /// authenticates its callers ([`ProtocolOffer::bearer`](crate::ProtocolOffer::bearer)).
+    /// `envoy.yaml` holds a placeholder for it, which the gateway fills from its environment
+    /// as it starts, so the secret is never written to the render.
+    pub bearer_var: Option<String>,
 }
 
 /// The gateway's in-network TLS listener for emulated public hostnames.
@@ -799,6 +804,7 @@ fn url_upstream(url: &str) -> Option<(String, u16, Option<String>)> {
 pub(super) fn wire_policy(
     provider: &ModuleId,
     services_of: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
+    bearer_var: Option<String>,
     gateway: &mut GatewayConfig,
 ) -> Result<(), PlanError> {
     let misconfigured = |reason: &str| PlanError::PolicyProviderMisconfigured {
@@ -814,7 +820,10 @@ pub(super) fn wire_policy(
         .find(|e| e.intent == RouteIntent::Internal && e.scheme == Scheme::Grpc)
         .ok_or_else(|| misconfigured("service has no Internal gRPC endpoint"))?;
     let cluster = ensure_cluster(gateway, service, endpoint)?;
-    gateway.policy = Some(PolicyConfig { cluster });
+    gateway.policy = Some(PolicyConfig {
+        cluster,
+        bearer_var,
+    });
     Ok(())
 }
 

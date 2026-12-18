@@ -317,7 +317,15 @@ pub(super) fn route(
     // Authorization: the policy engine checks every request on the shared listener after
     // forward-auth (the gateway's policy integration requires its identity one).
     if let Some(provider) = &wired.policy {
-        wire_policy(provider, services_of, &mut gateway)?;
+        let bearer_var = catalog.get(provider).and_then(|m| {
+            m.provides()
+                .protocols
+                .iter()
+                .find(|o| o.protocol == crate::protocol::ENVOY_EXT_AUTHZ_GRPC)
+                .and_then(|o| o.bearer.clone())
+        });
+        stack_facts.gateway_policy_bearer = bearer_var.clone();
+        wire_policy(provider, services_of, bearer_var, &mut gateway)?;
     }
     // Tracing: the gateway exports a span for every request it forwards.
     if let Some(tracing) = &wired.tracing {

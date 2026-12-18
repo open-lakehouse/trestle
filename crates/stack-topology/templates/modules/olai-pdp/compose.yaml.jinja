@@ -1,5 +1,7 @@
-# olai-pdp: breakwater's Cedar policy decision point (olai-auth's `POST /v1/authorize`).
-# Services that authorize their own callers ask it directly on the network; the gateway doesn't.
+# olai-pdp: breakwater's Cedar policy decision point. Services that authorize their own callers
+# ask it directly on the network, over olai-auth's `POST /v1/authorize` (with a bearer) or OPA's
+# decision API on the trusted listener (Unity Catalog, which sends no credential). The gateway
+# asks it over Envoy's gRPC ext_authz, with its own bearer.
 services:
   # One-shot: apply olai-auth's `authz` schema, then exit. `serve` never migrates.
   olai-pdp-migrate:
@@ -33,15 +35,40 @@ services:
         format: raw
     environment:
       PDP_PORT: "8080"
-      PDP_CALLERS: "UNITYCATALOG=UnityCatalog"
-      PDP_POLICY_DIRS: /etc/pdp/policies
-      # Unity Catalog's bearer, passed through by name from whoever launches the stack.
+      PDP_CALLERS: "UNITYCATALOG=UnityCatalog,UCJAVA=UnityCatalogOpa,GATEWAY=Gateway"
+      # The trusted listener: OPA's decision API for `UCJAVA`, with no credential. The stack
+      # network is the boundary, so only services in the stack reach it.
+      PDP_TRUSTED_CALLER: "UCJAVA"
+      PDP_TRUSTED_HOST: "0.0.0.0"
+      PDP_TRUSTED_PORT: "8181"
+      # Envoy ext_authz (gRPC) for the gateway, which presents AUTHZ_TOKEN_GATEWAY.
+      PDP_EXT_AUTHZ_PORT: "9191"
+{%- if stack.gateway_oidc %}
+      # The gateway signs in over OpenID Connect and forwards the caller's token: verify it
+      # again against the same issuer.
+      PDP_EXT_AUTHZ_JWT_ISSUER: "{{ stack.gateway_oidc.issuer }}"
+      PDP_EXT_AUTHZ_JWKS_URL: "{{ stack.gateway_oidc.jwks_uri }}"
+      PDP_EXT_AUTHZ_JWT_AUDIENCE: "{{ stack.gateway_oidc.audiences | join(",") }}"
+{%- endif %}
+      # No user source here (no Neon Auth): decide for the identities Unity Catalog and the
+      # gateway assert as bare users, which both authenticate.
+      PDP_UNRESOLVED_PRINCIPALS: user
+      # The operator's policies, then the image's `UnityCatalogOpa` and `Gateway` schemas.
+      PDP_POLICY_DIRS: /etc/pdp/policies:/usr/share/pdp/unitycatalog-opa:/usr/share/pdp/gateway
+      # The callers' bearers, passed through by name from whoever launches the stack.
       AUTHZ_TOKEN_UNITYCATALOG:
+      AUTHZ_TOKEN_GATEWAY:
     configs:
       - source: olai_pdp_policy
         target: /etc/pdp/policies/olai-pdp.cedar
+      - source: olai_pdp_uc_opa_policy
+        target: /etc/pdp/policies/uc-opa.cedar
+      - source: olai_pdp_gateway_policy
+        target: /etc/pdp/policies/gateway.cedar
     expose:
       - "8080"
+      - "8181"
+      - "9191"
 {%- if published_ports %}
     ports:
 {%- for p in published_ports %}

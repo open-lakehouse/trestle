@@ -4363,13 +4363,37 @@ fn opa() -> Arc<dyn Module> {
 const OLAI_PDP_CALLERS: &str = "UNITYCATALOG=UnityCatalog";
 /// The bearer Unity Catalog presents to `olai-pdp`, which both read.
 const OLAI_PDP_UNITY_CATALOG_TOKEN: &str = "AUTHZ_TOKEN_UNITYCATALOG";
+/// The bearer the gateway presents to `olai-pdp` in its ext_authz gRPC metadata.
+const OLAI_PDP_GATEWAY_TOKEN: &str = "AUTHZ_TOKEN_GATEWAY";
+/// The port of `olai-pdp`'s Envoy ext_authz (gRPC) listener.
+const OLAI_PDP_EXT_AUTHZ_PORT: u16 = 9191;
 /// The port `olai-pdp` serves on.
 const OLAI_PDP_PORT: u16 = 8080;
+/// The port of `olai-pdp`'s trusted listener: OPA's decision API, for a caller that sends no
+/// credential (Unity Catalog's Java server).
+const OLAI_PDP_TRUSTED_PORT: u16 = 8181;
 
-/// `olai-pdp` — breakwater's Cedar policy decision point, serving olai-auth's PDP wire API
-/// (`POST /v1/authorize`, [`protocol::OLAI_AUTHORIZE`]) to the services that ask it, such as
-/// `unity-catalog-rs`'s authorizer. Unlike `opa`, the gateway doesn't call it: a service checks
-/// each request itself, for a caller it authenticated.
+/// `olai-pdp` — breakwater's Cedar policy decision point, serving the services that ask it:
+/// olai-auth's PDP wire API (`POST /v1/authorize`, [`protocol::OLAI_AUTHORIZE`]) for
+/// `unity-catalog-rs`'s authorizer, and OPA's decision API ([`protocol::OPA_DECISION_HTTP`]) for
+/// `unity-catalog-oss`. Unlike `opa`, the gateway doesn't call it: a service checks each request
+/// itself, for a caller it authenticated.
+///
+/// The OPA route runs on a trusted listener (`:8181`), because Unity Catalog's Java server sends
+/// no credential: the listener takes none and decides every request as `UCJAVA`, in the
+/// privilege-level `UnityCatalogOpa` namespace. The stack network is its boundary, so it is
+/// offered only [in the stack](ProtocolOffer::in_stack). Its policy is the operator-owned
+/// `policies/olai-pdp-uc.cedar`, which allows every check until the operator replaces it.
+///
+/// **The gateway** asks it over Envoy's gRPC `ext_authz` (`:9191`), as the `GATEWAY` caller in
+/// the `Gateway` namespace, presenting the minted `AUTHZ_TOKEN_GATEWAY` in the call's metadata
+/// ([`ProtocolOffer::bearer`]). Its policy is `policies/olai-pdp-gateway.cedar`, which allows
+/// every signed-in request until replaced. With the gateway signing in over OpenID Connect, the
+/// decision point verifies the forwarded token again.
+///
+/// In the stack it decides for principals no user source knows
+/// (`PDP_UNRESOLVED_PRINCIPALS=user`), as bare users the policies match by id: it has no Neon
+/// Auth, and its callers (Unity Catalog, the gateway) authenticate their users.
 ///
 /// - **In the stack** it is a container on the network (`http://olai-pdp:8080`). A one-shot
 ///   `pdp migrate` applies olai-auth's `authz` schema (grants, service accounts, memberships)
@@ -4407,12 +4431,12 @@ fn olai_pdp() -> Arc<dyn Module> {
             role: Role::policy(),
             placement: container("olai-pdp"),
             // In-network only: services ask it directly, never through the gateway.
-            endpoints: vec![Endpoint::internal(
-                "http",
-                Scheme::Http,
-                OLAI_PDP_PORT,
-                None,
-            )],
+            endpoints: vec![
+                Endpoint::internal("http", Scheme::Http, OLAI_PDP_PORT, None),
+                Endpoint::internal("opa", Scheme::Http, OLAI_PDP_TRUSTED_PORT, None),
+                // The planner builds the gateway's HTTP/2 cluster from it.
+                Endpoint::internal("grpc", Scheme::Grpc, OLAI_PDP_EXT_AUTHZ_PORT, None),
+            ],
             depends_on: vec![],
             base_path: String::new(),
         }],
@@ -4422,12 +4446,28 @@ fn olai_pdp() -> Arc<dyn Module> {
                 readiness: Readiness::Healthy,
             }),
             helpers: vec![HelperService::init("olai-pdp-migrate")],
-            // olai-auth's client appends `/v1/authorize` to the decision point's base URL.
-            protocols: vec![ProtocolOffer::new(protocol::OLAI_AUTHORIZE, "http")],
+            protocols: vec![
+                // olai-auth's client appends `/v1/authorize` to the decision point's base URL.
+                ProtocolOffer::new(protocol::OLAI_AUTHORIZE, "http"),
+                // The trusted listener, which only the stack network may reach.
+                ProtocolOffer::new(protocol::OPA_DECISION_HTTP, "opa")
+                    .at(UC_OPA_DECISION_PATH)
+                    .in_stack(),
+                // Envoy's gRPC `ext_authz`, for the gateway in the stack.
+                ProtocolOffer::new(protocol::ENVOY_EXT_AUTHZ_GRPC, "grpc")
+                    .in_stack()
+                    .with_bearer(OLAI_PDP_GATEWAY_TOKEN),
+            ],
             secrets: vec![
                 DeclaredSecret::required(
                     OLAI_PDP_UNITY_CATALOG_TOKEN,
                     "The bearer Unity Catalog presents to the policy decision point. Any random \
+                     string, generated once and kept.",
+                )
+                .minted(),
+                DeclaredSecret::required(
+                    OLAI_PDP_GATEWAY_TOKEN,
+                    "The bearer the gateway presents to the policy decision point. Any random \
                      string, generated once and kept.",
                 )
                 .minted(),
@@ -4437,6 +4477,12 @@ fn olai_pdp() -> Arc<dyn Module> {
             function_callers: Some(crate::distribution::Callers::Token),
             function_env: [("PDP_CALLERS".to_string(), OLAI_PDP_CALLERS.to_string())].into(),
             function_secrets: vec![OLAI_PDP_UNITY_CATALOG_TOKEN.into()],
+            deploy: vec![DeployStepSpec::new(
+                "policies",
+                DeployPhase::Configure,
+                "Write the decision point's policies",
+                include_str!("../../templates/modules/olai-pdp/policies.deploy.md.jinja"),
+            )],
             ..Provides::default()
         },
         knobs: vec![string_knob(
@@ -4457,6 +4503,16 @@ fn olai_pdp() -> Arc<dyn Module> {
                     "policies/olai-pdp.cedar",
                     "olai_pdp_policy",
                     include_str!("../../templates/modules/olai-pdp/policies.cedar"),
+                ),
+                operator_file(
+                    "policies/olai-pdp-uc.cedar",
+                    "olai_pdp_uc_opa_policy",
+                    include_str!("../../templates/modules/olai-pdp/uc-opa.cedar"),
+                ),
+                operator_file(
+                    "policies/olai-pdp-gateway.cedar",
+                    "olai_pdp_gateway_policy",
+                    include_str!("../../templates/modules/olai-pdp/gateway.cedar"),
                 ),
             ],
         )

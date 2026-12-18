@@ -80,10 +80,10 @@ fn both_in_the_stack_reach_each_other_on_the_network() {
             endpoint: Some("http://olai-pdp:8080".into()),
         }
     );
-    // The gateway speaks Envoy's ext_authz, which the decision point doesn't serve.
+    // The gateway asks it too, over Envoy's ext_authz.
     assert!(matches!(
         state(&plan, "envoy", PlatformFeature::Policy),
-        IntegrationState::Incompatible { .. }
+        IntegrationState::Active { protocol, .. } if protocol == protocol::ENVOY_EXT_AUTHZ_GRPC
     ));
     // The decision point gets a database of its own, migrated before it serves.
     assert!(
@@ -106,7 +106,15 @@ fn both_in_the_stack_reach_each_other_on_the_network() {
     );
     assert_eq!(
         services["olai-pdp"]["image"],
-        "ghcr.io/open-lakehouse/pdp:0.0.2"
+        "ghcr.io/open-lakehouse/pdp:0.0.3"
+    );
+    // OPA's decision API on the trusted listener, for Unity Catalog's Java server.
+    let env = &services["olai-pdp"]["environment"];
+    assert_eq!(env["PDP_TRUSTED_CALLER"], "UCJAVA");
+    assert_eq!(env["PDP_TRUSTED_PORT"], "8181");
+    assert_eq!(
+        env["PDP_CALLERS"],
+        "UNITYCATALOG=UnityCatalog,UCJAVA=UnityCatalogOpa,GATEWAY=Gateway"
     );
     assert!(file(&out, "modules/olai-pdp/.env/olai-pdp.env").starts_with("PDP_DATABASE_URL="));
     // Its caller's bearer is a minted secret, never rendered.
@@ -286,4 +294,78 @@ fn listed_as_a_function_it_turns_no_policy_on() {
         state(&container, "envoy", PlatformFeature::Policy),
         IntegrationState::Incompatible { .. }
     ));
+}
+
+#[test]
+fn the_gateway_presents_its_bearer_without_writing_it() {
+    let plan = plan(&selection()).unwrap();
+    let policy = plan
+        .gateway
+        .policy
+        .as_ref()
+        .expect("the gateway checks requests");
+    assert_eq!(policy.bearer_var.as_deref(), Some("AUTHZ_TOKEN_GATEWAY"));
+    let cluster = plan
+        .gateway
+        .clusters
+        .iter()
+        .find(|c| c.name == policy.cluster)
+        .unwrap();
+    assert_eq!((cluster.host.as_str(), cluster.port), ("olai-pdp", 9191));
+    assert!(cluster.http2);
+
+    let out = plan.materialize().unwrap();
+    let envoy = file(&out, "modules/envoy/envoy.yaml");
+    assert!(
+        envoy.contains("value: \"Bearer @AUTHZ_TOKEN_GATEWAY@\""),
+        "{envoy}"
+    );
+    // The gateway fills the placeholder from its environment as it starts.
+    let fragment: serde_yaml::Value =
+        serde_yaml::from_str(file(&out, "modules/envoy/compose.yaml")).unwrap();
+    let envoy_service = &fragment["services"]["envoy"];
+    assert!(
+        envoy_service["environment"]
+            .as_mapping()
+            .unwrap()
+            .contains_key("AUTHZ_TOKEN_GATEWAY")
+    );
+    let command = envoy_service["command"][2].as_str().unwrap();
+    assert!(command.contains("@AUTHZ_TOKEN_GATEWAY@"), "{command}");
+    assert!(
+        command.contains("exec envoy -c /tmp/envoy.yaml"),
+        "{command}"
+    );
+    // The decision point takes the gateway as a caller of its own namespace.
+    let pdp: serde_yaml::Value =
+        serde_yaml::from_str(file(&out, "modules/olai-pdp/compose.yaml")).unwrap();
+    let env = &pdp["services"]["olai-pdp"]["environment"];
+    assert_eq!(env["PDP_EXT_AUTHZ_PORT"], "9191");
+    assert_eq!(env["PDP_UNRESOLVED_PRINCIPALS"], "user");
+    assert!(
+        env.as_mapping()
+            .unwrap()
+            .contains_key("AUTHZ_TOKEN_GATEWAY")
+    );
+    let gateway_policy = out
+        .files
+        .iter()
+        .find(|f| f.path == "policies/olai-pdp-gateway.cedar")
+        .unwrap();
+    assert!(gateway_policy.preserve);
+}
+
+#[test]
+fn a_hosted_decision_point_leaves_the_gateway_unchecked() {
+    // Its ext_authz listener is in the stack only.
+    let listed = as_function(selection(), "olai-pdp");
+    let plan = plan_released(&listed).unwrap();
+    assert_eq!(
+        state(&plan, "envoy", PlatformFeature::Policy),
+        IntegrationState::Incompatible {
+            reason: "`olai-pdp` serves envoy-ext-authz-grpc only in the stack, and it is hosted"
+                .into()
+        }
+    );
+    assert!(plan.gateway.policy.is_none());
 }
