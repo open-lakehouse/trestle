@@ -193,3 +193,35 @@ fn diagram_prints_the_environment_as_mermaid() {
         format!("```mermaid\n{text}```\n")
     );
 }
+
+#[test]
+fn policy_needs_neither_the_gateway_nor_sign_in() {
+    // Services ask the engine themselves, so `--policy` turns on nothing else.
+    let tmp = tempfile::tempdir().unwrap();
+    let env = tmp.path().join("env");
+    trestle(&[
+        "env",
+        "new",
+        "demo",
+        "--out-dir",
+        env.to_str().unwrap(),
+        "--select",
+        "postgres",
+        "--no-gateway",
+        "--policy",
+        "--non-interactive",
+    ]);
+    let manifest: toml::Table =
+        toml::from_str(&fs::read_to_string(env.join("env.toml")).unwrap()).unwrap();
+    let platform = &manifest["selection"]["platform"];
+    assert_eq!(platform["policy"].as_bool(), Some(true), "{platform:?}");
+    assert!(platform.get("identity").is_none(), "{platform:?}");
+    let plan = json(&fs::read(env.join("plan.json")).unwrap());
+    let ids: Vec<&str> = plan["graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"opa") && !ids.contains(&"envoy"), "{ids:?}");
+}
