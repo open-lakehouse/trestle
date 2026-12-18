@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.52](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.51...olai-trestle-v0.0.52) - 2026-12-18
+
+### Added
+
+- turn policy on without the gateway or sign-in (#606)
+
+### Fixed
+
+- count OpenID Connect sign-in in env summaries (#611)
+
 ## [0.0.50](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.49...olai-trestle-v0.0.50) - 2026-12-17
 
 ### Fixed

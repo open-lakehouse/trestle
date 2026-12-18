@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.17...env-editor-v0.0.18) - 2026-12-18
+
+### Added
+
+- turn policy on without the gateway or identity (#607)
+
+### Fixed
+
+- take the gateway URL's secure host from the plan (#613)
+- draw clients reaching hosted services directly (#603)
+
 ## [0.0.17](https://github.com/open-lakehouse/trestle/compare/env-editor-v0.0.16...env-editor-v0.0.17) - 2026-12-17
 
 ### Added
