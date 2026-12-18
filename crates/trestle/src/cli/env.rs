@@ -111,9 +111,11 @@ pub struct EnvNewArgs {
     )]
     pub identity: Option<String>,
 
-    /// Turn on the policy platform feature: the gateway authorizes every signed-in request
-    /// with it (bundled OPA: a Rego policy). Implies `--identity`. Optionally names the
-    /// provider (`--policy=opa`).
+    /// Turn on the policy platform feature: an authorization engine (bundled OPA: Rego
+    /// policies) for the gateway, which asks it about every signed-in request (with
+    /// `--identity`), and for services that authorize their own callers (Unity Catalog).
+    /// Needs neither the gateway nor `--identity`. Optionally names the provider
+    /// (`--policy=olai-pdp`).
     #[clap(
         long,
         value_name = "PROVIDER",
@@ -137,7 +139,7 @@ pub struct EnvNewArgs {
 
     /// Run without a gateway: publish each service on its own host port (e.g. Unity
     /// Catalog at `localhost:8080`). For bare deployments of a service and its backends.
-    #[clap(long, conflicts_with_all = ["identity", "policy"])]
+    #[clap(long, conflicts_with = "identity")]
     pub no_gateway: bool,
 
     /// Knob override, `module.key=value` (e.g. `--set postgres.image=postgres:17`).
@@ -355,10 +357,6 @@ pub(super) fn new_env(
         if let Some(flag) = flag {
             selection.platform.set(feature, Some(feature_choice(flag)));
         }
-    }
-    // A policy decides on the identity sign-in asserts.
-    if selection.platform.policy.is_some() && selection.platform.identity.is_none() {
-        selection.platform.identity = Some(FeatureChoice::Default);
     }
     let access_preset = args.identity.is_some()
         || args.policy.is_some()
@@ -815,10 +813,14 @@ fn next_steps(plan: &olai_stack_topology::Plan, dir: &Path) -> String {
             "  Sign in:   demo / authelia by default  (accounts: modules/authelia/users.yml, see README.md; APIs take basic auth)"
         );
     }
-    if plan.gateway.policy.is_some() {
+    if plan
+        .stack_facts
+        .platform
+        .contains_key(&PlatformFeature::Policy)
+    {
         let _ = writeln!(
             out,
-            "  Policy:    policies/authz.rego  (yours to edit; check with `opa test policies/`)"
+            "  Policy:    policies/  (yours to edit, see README.md; the defaults are placeholders)"
         );
     }
     let _ = writeln!(
@@ -1294,17 +1296,17 @@ mod wizard {
             GatewaySettings::DIRECT
         };
         for feature in PlatformFeature::ALL {
-            let needs_gateway = feature != PlatformFeature::Observability;
-            let needs_identity = feature == PlatformFeature::Policy;
-            if (needs_gateway && !gateway)
-                || (needs_identity && selection.platform.identity.is_none())
-            {
+            // Sign-in is the gateway's; services ask the policy engine themselves.
+            if feature == PlatformFeature::Identity && !gateway {
                 selection.platform.set(feature, None);
                 continue;
             }
             let (prompt, hint) = match feature {
                 PlatformFeature::Identity => ("Sign-in?", "the gateway requires single-sign-on"),
-                PlatformFeature::Policy => ("Policy?", "authorize each signed-in request"),
+                PlatformFeature::Policy => (
+                    "Policy?",
+                    "an authorization engine for the gateway and capable services",
+                ),
                 PlatformFeature::Observability => {
                     ("Tracing?", "the gateway and capable services export traces")
                 }
@@ -1632,7 +1634,18 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("modules/authelia/users.yml"), "{text}");
-        assert!(text.contains("policies/authz.rego"), "{text}");
+        assert!(text.contains("Policy:    policies/"), "{text}");
+
+        // Policy points at its files with or without the gateway's check.
+        let services_only = baseline_catalog()
+            .plan(
+                &Selection::modules(["postgres", "mlflow"]).with_feature(PlatformFeature::Policy),
+                &PlanCtx::default(),
+            )
+            .unwrap();
+        let text = next_steps(&services_only, std::path::Path::new("lh"));
+        assert!(text.contains("Policy:    policies/"), "{text}");
+        assert!(!text.contains("Sign in"), "{text}");
     }
 
     #[test]
