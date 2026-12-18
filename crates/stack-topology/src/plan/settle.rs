@@ -244,6 +244,7 @@ pub(super) fn settle(
         neon_deploy: None,
         databricks_bundle: None,
         gateway_oidc: None,
+        gateway_policy_bearer: None,
         apps: hosted
             .resources
             .iter()

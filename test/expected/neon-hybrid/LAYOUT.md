@@ -24,7 +24,7 @@
 | `hosted-postgres` | `db` | `relational_db` | external `tcp://ep-example-123456-pooler.eu-central-1.aws.neon.tech:5432` | sql:5432 |
 | `mlflow` | `mlflow` | `experiment_tracking` | container `mlflow` | tracking:5000, tracking_v3:5000, tracking_v4:5000, otel:5000, ai_gateway:5000, ui:5000 |
 | `neon-storage` | `s3` | `object_store` | external `https://br-example-123456.storage.eu-central-1.aws.neon.tech` | s3:443 |
-| `olai-pdp` | `olai-pdp` | `policy` | external `https://br-example-123456-authz.compute.eu-central-1.aws.neon.tech` | http:8080, opa:8181 |
+| `olai-pdp` | `olai-pdp` | `policy` | external `https://br-example-123456-authz.compute.eu-central-1.aws.neon.tech` | http:8080, opa:8181, grpc:9191 |
 | `omnigent` | `omnigent` | `agent_platform` | container `omnigent` | ui:8000 |
 | `unity-catalog-rs` | `unitycatalog` | `data_catalog` | external `https://br-example-123456-unitycatalog.compute.eu-central-1.aws.neon.tech` | rest:8080 |
 

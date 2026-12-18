@@ -143,6 +143,8 @@ export interface ProtocolOffer {
   path?: string;
   /** Served only where the provider runs in the stack, not where it is hosted. */
   in_stack?: boolean;
+  /** The secret variable holding the bearer an integrating module presents. */
+  bearer?: string;
 }
 
 /** A platform feature a module can integrate with (mirrors `IntegrationSpec`). */

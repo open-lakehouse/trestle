@@ -1625,6 +1625,12 @@
                 "in_stack": true,
                 "path": "/v1/data/uc/authz",
                 "protocol": "opa-decision-http"
+              },
+              {
+                "bearer": "AUTHZ_TOKEN_GATEWAY",
+                "endpoint": "grpc",
+                "in_stack": true,
+                "protocol": "envoy-ext-authz-grpc"
               }
             ],
             "provider_of": "policy",

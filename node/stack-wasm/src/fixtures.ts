@@ -1440,6 +1440,12 @@ export const FIXTURE_CATALOG: CatalogDto = {
           path: "/v1/data/uc/authz",
           in_stack: true,
         },
+        {
+          protocol: "envoy-ext-authz-grpc",
+          endpoint: "grpc",
+          in_stack: true,
+          bearer: "AUTHZ_TOKEN_GATEWAY",
+        },
       ],
     },
   ],

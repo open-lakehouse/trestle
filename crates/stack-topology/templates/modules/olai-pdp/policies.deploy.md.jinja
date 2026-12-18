@@ -15,10 +15,15 @@ back.
   it **allows everything**, so the catalog works out of the box. Replace it with your own rules
   before anyone else can reach the catalog. The image's reference policies, which grant what
   `authz.grants` holds, apply alongside it.
+- `policies/olai-pdp-gateway.cedar` answers the gateway's check of every request it forwards
+  (Envoy ext_authz, `:9191`) in the `Gateway` namespace. By default it **allows every signed-in
+  request**; a request with no identity is denied.
 
-Before any policy runs, the decision point looks the caller up as a Neon Auth user, by
-`external_id` or verified email. A caller it can't find is denied, and so is every check without
-a Neon Auth user source. That includes `admin`, which `unity-catalog-oss` registers storage as.
+The decision point has no user source here, so it decides for the identities its callers assert
+as bare users (`PDP_UNRESOLVED_PRINCIPALS=user`). A policy matches one by its id, the asserted
+`external_id`, else its email: `permit (principal == Lakehouse::User::"admin", action, resource);`
+keeps `unity-catalog-oss`'s storage registration working once you replace the placeholder.
+Nothing proves such a user exists, so only the stack's own services can call it.
 
 The server validates every policy strictly when it starts, and a policy that doesn't validate
 never serves. Restart it with `docker compose restart olai-pdp` to load your changes, and check

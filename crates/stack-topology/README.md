@@ -583,7 +583,7 @@ baseline:
 
 | Module | Integrates with | Over |
 |---|---|---|
-| `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz` (served by `opa`), OTLP/gRPC |
+| `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz` (served by `opa`, and by `olai-pdp` in the stack), OTLP/gRPC |
 | `opa` | observability | OTLP/gRPC (`distributed_tracing`) |
 | `omnigent`, `rivers` | identity, from the gateway's `Remote-*` headers | — |
 | `unity-catalog-oss` | identity and policy, each needing the other | OpenID Connect tokens (`neon-auth`; Authelia's forward-auth is incompatible), OPA's decision API (`POST /v1/data/uc/authz`, served by `opa` and by `olai-pdp` in the stack) |
@@ -648,9 +648,9 @@ incompatible and the server stays open.
 
 `olai-pdp` is breakwater's Cedar policy decision point
 (`ghcr.io/open-lakehouse/pdp`), serving olai-auth's `POST /v1/authorize` and OPA's
-decision API. Unlike `opa`, the gateway doesn't call it. A service that authorizes
-its own callers asks it directly, with `policy = "olai-pdp"`: `unity-catalog-rs` over
-`/v1/authorize`, and `unity-catalog-oss` over OPA's decision API.
+decision API, and, in the stack, Envoy's gRPC `ext_authz`. With `policy = "olai-pdp"`,
+`unity-catalog-rs` asks it over `/v1/authorize`, `unity-catalog-oss` over OPA's decision
+API, and the gateway over `ext_authz`.
 
 - **In the stack** it runs as `http://olai-pdp:8080` on its own `authz`
   database, which a one-shot `pdp migrate` prepares. It decides with breakwater's
@@ -664,8 +664,16 @@ its own callers asks it directly, with `policy = "olai-pdp"`: `unity-catalog-rs`
   privilege-level `UnityCatalogOpa` namespace, with `policies/olai-pdp-uc.cedar`. That file
   allows everything until you replace it. The stack network is the listener's boundary, so
   the offer is stack-only (`ProtocolOffer::in_stack`): a hosted `olai-pdp` doesn't serve it.
-  The decision point still resolves each caller to a Neon Auth user first and denies one it
-  can't find.
+- **The gateway** asks it over `ext_authz` on `olai-pdp:9191`, as the `GATEWAY` caller in the
+  image's `Gateway` namespace, with `policies/olai-pdp-gateway.cedar` (allows every signed-in
+  request until you replace it). It presents the minted `AUTHZ_TOKEN_GATEWAY` in the call's
+  metadata (`ProtocolOffer::bearer`). `envoy.yaml` holds only a placeholder
+  (`@AUTHZ_TOKEN_GATEWAY@`), which the gateway's start command fills from its environment, so
+  the secret is never written to the render. With OpenID Connect sign-in the decision point
+  verifies the forwarded token again (`PDP_EXT_AUTHZ_JWT_*`).
+- **Principals.** In the stack there is no Neon Auth user source, so the decision point decides
+  for the identities its callers assert as bare users (`PDP_UNRESOLVED_PRINCIPALS=user`),
+  matched by id: `Lakehouse::User::"admin"` is Unity Catalog's admin.
 - **As a Neon Function** (slug `authz`, `${AUTHZ_FUNCTION_URL}`), its deployment
   brings the policies, and the token is a named function secret.
 - **Reachability.** A function can't call a container. A `unity-catalog-rs`

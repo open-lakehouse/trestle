@@ -210,6 +210,12 @@ static_resources:
                         envoy_grpc:
                           cluster_name: {{ policy.cluster }}
                         timeout: 0.5s
+{%- if policy.bearer_placeholder %}
+                        # The engine's bearer for the gateway, filled in as Envoy starts.
+                        initial_metadata:
+                          - key: authorization
+                            value: "Bearer {{ policy.bearer_placeholder }}"
+{%- endif %}
                       failure_mode_allow: false
 {%- endif %}
 {%- endif %}
@@ -306,6 +312,12 @@ static_resources:
                         envoy_grpc:
                           cluster_name: {{ policy.cluster }}
                         timeout: 0.5s
+{%- if policy.bearer_placeholder %}
+                        # The engine's bearer for the gateway, filled in as Envoy starts.
+                        initial_metadata:
+                          - key: authorization
+                            value: "Bearer {{ policy.bearer_placeholder }}"
+{%- endif %}
                       failure_mode_allow: false
 {%- endif %}
 {%- endif %}

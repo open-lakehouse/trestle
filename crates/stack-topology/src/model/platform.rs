@@ -209,6 +209,11 @@ pub struct ProtocolOffer {
     /// that takes no credential and trusts the stack network to admit only its callers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_stack: bool,
+    /// The secret variable holding the bearer an integrating module presents with each call,
+    /// when the provider authenticates its callers: a value the stack mints and passes to both
+    /// sides by name (the gateway sends it in its `ext_authz` gRPC metadata).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearer: Option<String>,
 }
 
 impl ProtocolOffer {
@@ -219,6 +224,7 @@ impl ProtocolOffer {
             endpoint: endpoint.into(),
             path: String::new(),
             in_stack: false,
+            bearer: None,
         }
     }
 
@@ -231,6 +237,12 @@ impl ProtocolOffer {
     /// This offer, served only in the stack (see [`in_stack`](Self::in_stack)).
     pub fn in_stack(mut self) -> Self {
         self.in_stack = true;
+        self
+    }
+
+    /// This offer, for callers that present the bearer in `var` (see [`bearer`](Self::bearer)).
+    pub fn with_bearer(mut self, var: &str) -> Self {
+        self.bearer = Some(var.into());
         self
     }
 }

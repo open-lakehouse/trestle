@@ -99,6 +99,10 @@
               "in_stack": {
                 "description": "Served only where the provider runs in the stack, not where it is hosted.",
                 "type": "boolean"
+              },
+              "bearer": {
+                "description": "The secret variable holding the bearer an integrating module presents with each call.",
+                "type": "string"
               }
             }
           }

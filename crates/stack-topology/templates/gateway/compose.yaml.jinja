@@ -6,9 +6,27 @@ services:
     configs:
       - source: envoy_config
         target: /etc/envoy/envoy.yaml
+{%- set bearer = stack.gateway_policy_bearer %}
+{%- if bearer %}
+    # The policy engine's bearer isn't written to envoy.yaml: Envoy reads no variables, so the
+    # shell fills the placeholder from the environment into a copy, then starts Envoy on it.
+    command:
+      - "bash"
+      - "-c"
+      - >-
+        config="$$(< /etc/envoy/envoy.yaml)"
+        && printf '%s' "$${config//@{{ bearer }}@/"$${{ '{' }}{{ bearer }}:?{{ bearer }} is not set}"}" > /tmp/envoy.yaml
+        && exec envoy -c /tmp/envoy.yaml --log-level warn
+{%- else %}
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
-{%- if unresolved_upstreams or stack.gateway_oidc %}
+{%- endif %}
+{%- if unresolved_upstreams or stack.gateway_oidc or bearer %}
     environment:
+{%- endif %}
+{%- if bearer %}
+      # The policy engine's bearer for the gateway, passed through by name from whoever starts
+      # the stack.
+      {{ bearer }}:
 {%- endif %}
 {%- if stack.gateway_oidc %}
       # Its OpenID Connect client's secret and its session cookies' key, passed through by name
