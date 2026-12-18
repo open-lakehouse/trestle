@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:b2efa4849b9adc52b06d5837419275e2676084e7085bdf9fd7959cadeb143348"
+    "digest": "sha256:a0747348d37cf4cfa8483b6887ee2d96b216b78ffe8d1e6092d93f9df0223543"
   },
   "recipe": {
     "digest": "sha256:4c6eac7dd507ec78fc5f529540292c54f5fc2711ec2a9f426b46fb6dffc6eac2"
@@ -48,7 +48,7 @@
         "model": "authelia",
         "kind": "component",
         "display_name": "Authelia",
-        "summary": "Forward-auth single-sign-on for the gateway (file-based).",
+        "summary": "OpenID Connect sign-in for the gateway and the stack's services (file-based users).",
         "category": "gateway",
         "role": "auth",
         "placement": "container:authelia",
@@ -489,6 +489,11 @@
       "name": "authelia",
       "component": "authelia",
       "kind": "service"
+    },
+    {
+      "name": "authelia-keys",
+      "component": "authelia",
+      "kind": "init"
     },
     {
       "name": "egress-gateway",
@@ -981,6 +986,11 @@
         "port": 5000
       },
       {
+        "name": "oidc_issuer",
+        "host": "127.0.0.1",
+        "port": 10000
+      },
+      {
         "name": "omnigent",
         "host": "omnigent",
         "port": 8000
@@ -1002,17 +1012,15 @@
       }
     ],
     "admin_port": 9901,
-    "auth": {
-      "cluster": "authelia",
-      "portal_prefix": "/authelia"
-    },
+    "auth": null,
     "tls": null,
     "policy": {
       "cluster": "opa"
     },
     "tracing": {
       "cluster": "jaeger_otlp_grpc"
-    }
+    },
+    "secure_host": "platform.localhost"
   },
   "client": {
     "host": {
@@ -1122,6 +1130,30 @@
     {
       "name": "NEON_AI_GATEWAY_TOKEN",
       "help": "A Neon credential with the `ai_gateway:invoke` scope on the environment's branch."
+    },
+    {
+      "name": "OIDC_COOKIE_KEY",
+      "required": true,
+      "minted": true,
+      "help": "The key the gateway signs its sign-in cookies with. Any random string, generated once and kept."
+    },
+    {
+      "name": "OIDC_GATEWAY_CLIENT_SECRET",
+      "required": true,
+      "minted": true,
+      "help": "The secret of the gateway's OpenID Connect client at Authelia. Any random string, generated once and kept."
+    },
+    {
+      "name": "OIDC_HMAC_SECRET",
+      "required": true,
+      "minted": true,
+      "help": "The key Authelia signs its OpenID Connect state with. Any random string, generated once and kept."
+    },
+    {
+      "name": "OIDC_SERVICE_CLIENT_SECRET",
+      "required": true,
+      "minted": true,
+      "help": "The secret of Authelia's client-credentials client, which scripts and jobs sign in with as a service. Any random string, generated once and kept."
     },
     {
       "name": "OPENAI_API_KEY",
@@ -1334,7 +1366,7 @@
       "module": "authelia",
       "id": "accounts",
       "title": "Review the sign-in accounts",
-      "instructions": "Sign-in is on (`[selection.platform] identity`): Authelia checks every API and UI route on the\ngateway's shared listener. Browsers get its login page; API clients send basic auth.\n\nThe accounts live in `modules/authelia/users.yml`. It starts with one demo account, username\n`demo` with password `authelia`. Change or remove that account before you share the\nenvironment. To add, change, or remove users:\n\n1. Edit `modules/authelia/users.yml`. Each user is one block under `users:`. Copy the `demo`\n   block, then change the name, `displayname`, `email`, `groups`, and `password`.\n2. Hash each password (Authelia stores argon2id hashes, not plain text), then paste the printed\n   `$argon2id$…` digest in as the user's `password`:\n\n   ```bash\n   docker run --rm authelia/authelia:latest \\\n     authelia crypto hash generate argon2 --password 'choose-a-password'\n   ```\n3. If the stack is already running, restart Authelia so it rereads the file:\n   `docker compose restart authelia`.\n\nThe services behind the gateway receive a user's `email` and `displayname` as the\n`Remote-Email` and `Remote-Name` headers, and `groups` as `Remote-Groups`. With policy on, the\ndefault policy lets any signed-in user read and lets the `writers` or `admins` group write.\n\n`trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive\nre-renders. To start over from the demo account, delete the file and render again."
+      "instructions": "Sign-in is on (`[selection.platform] identity`): the gateway signs browsers in with Authelia over\nOpenID Connect and checks the access token on every API and UI route of its shared listener.\nBrowsers get Authelia's login page at `https://platform.localhost:9080/authelia`. API clients send an Authelia\naccess token as `Authorization: Bearer`. Scripts and jobs get one with the client-credentials grant,\nas the client `trestle-service` (its secret is\n`OIDC_SERVICE_CLIENT_SECRET`):\n\n```bash\ncurl --cacert ca.pem -u \"trestle-service:$OIDC_SERVICE_CLIENT_SECRET\" \\\n  -d grant_type=client_credentials -d scope=trestle https://platform.localhost:9080/authelia/api/oidc/token\n```\n\nA service's token names no user, so a policy that asks for one (the default gateway policy\ndoes) refuses it at the gateway.\n\nThe tokens' issuer is `https://platform.localhost:9080/authelia`, the same URL inside the stack as on the host: the\ngateway answers to its name there too. Services that verify the tokens themselves (Unity\nCatalog) fetch its keys from it, trusting the gateway's CA.\n\nThe accounts live in `modules/authelia/users.yml`. It starts with one demo account, username\n`demo` with password `authelia`. Change or remove that account before you share the\nenvironment. To add, change, or remove users:\n\n1. Edit `modules/authelia/users.yml`. Each user is one block under `users:`. Copy the `demo`\n   block, then change the name, `displayname`, `email`, `groups`, and `password`.\n2. Hash each password (Authelia stores argon2id hashes, not plain text), then paste the printed\n   `$argon2id$…` digest in as the user's `password`:\n\n   ```bash\n   docker run --rm authelia/authelia:latest \\\n     authelia crypto hash generate argon2 --password 'choose-a-password'\n   ```\n3. If the stack is already running, restart Authelia so it rereads the file:\n   `docker compose restart authelia`.\n\nThe services behind the gateway receive a user's name, `email`, `displayname` and `groups` as\nthe `Remote-User`, `Remote-Email`, `Remote-Name` and `Remote-Groups` headers, which the gateway sets from the claims of the token it verified. With\npolicy on, the default policy lets any signed-in user read and lets the `writers` or `admins`\ngroup write.\n\n`trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive\nre-renders. To start over from the demo account, delete the file and render again."
     },
     {
       "order": 2,

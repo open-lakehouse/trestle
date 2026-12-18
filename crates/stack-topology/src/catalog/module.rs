@@ -1154,10 +1154,18 @@ pub struct GatewayOidc {
     pub origin: String,
     /// Where the provider sends the browser back to, on the gateway.
     pub redirect_uri: String,
+    /// Every callback the provider must accept: [`redirect_uri`](Self::redirect_uri), then
+    /// one per dedicated listener the sign-in gates (each on its own port).
+    pub redirect_uris: Vec<String>,
+    /// The identity headers the gateway sets from each verified token (`Remote-User`, and
+    /// `Remote-Email` and the like when the provider's tokens carry those claims).
+    pub identity_headers: Vec<String>,
     /// The name the gateway's client is registered under: one client per environment.
     pub client_name: String,
     /// The audiences tokens carry, which the gateway asks for and checks.
     pub audiences: Vec<String>,
+    /// The gateway's client id, or the `${VAR}` reference it is read from.
+    pub client_id: String,
     /// The variable the client id is read from, when it is one `${VAR}`.
     pub client_id_var: Option<String>,
     /// The variable holding the client's secret, passed to the gateway by name.
@@ -1165,6 +1173,29 @@ pub struct GatewayOidc {
     /// The variable holding the key the gateway signs its session cookies with, passed to it by
     /// name.
     pub hmac_secret_var: String,
+    /// The trust a service needs to reach the issuer, when it runs in the stack: it is then
+    /// served on the gateway's secure origin, whose certificate the gateway's local CA signs.
+    /// The gateway holds that origin's name as a network alias, so the issuer is the same URL
+    /// in the network as on the host.
+    pub tls_trust: Option<crate::model::connection::TlsTrust>,
+    /// The algorithm the provider signs its tokens with (`EdDSA`, `RS256`, …), when it says,
+    /// so a service that would verify them again knows whether it can.
+    pub signing_alg: Option<String>,
+    /// The provider's client for the client-credentials grant, when it has one: what scripts,
+    /// jobs and the stack's bootstrap sign in with as a service.
+    pub service_client: Option<OidcServiceClient>,
+    /// The compose config holding the provider's file-based accounts, when it keeps them in
+    /// the stack (see [`OIDC_USERS_CONFIG_EXTRA`](crate::OIDC_USERS_CONFIG_EXTRA)).
+    pub users_config: Option<String>,
+}
+
+/// An identity provider's client-credentials client (see [`GatewayOidc::service_client`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OidcServiceClient {
+    /// Its client id: a service's tokens carry it as `client_id` / `azp`.
+    pub client_id: String,
+    /// The variable holding its secret.
+    pub secret_var: String,
 }
 
 /// A module hosted as a Databricks App (see [`StackFacts::apps`]).

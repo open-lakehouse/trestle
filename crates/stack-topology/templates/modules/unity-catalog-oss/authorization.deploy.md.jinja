@@ -1,16 +1,48 @@
-{%- if integrations.identity and integrations.policy and stack.gateway_oidc -%}
+{%- set oidc = stack.gateway_oidc -%}
+{%- if integrations.identity and integrations.policy and oidc -%}
 Unity Catalog authorizes its callers. It accepts only tokens it issued itself, so a client
-exchanges its `{{ stack.gateway_oidc.provider }}` token for one at
+exchanges its `{{ oidc.provider }}` token for one at
 `/api/1.0/unity-control/auth/tokens` (OAuth token exchange; Spark and the UC clients do it with
 `oauth.exchangeForUcToken=true`). It takes tokens for the audiences the gateway asks for
-(`{{ stack.gateway_oidc.audiences | join("`, `") }}`), and signs in a Unity Catalog user: the
-one whose email is the token's `email` claim, or else its `sub`. Add each user before they sign in, as the
-server's admin:
+(`{{ oidc.audiences | join("`, `") }}`), and signs in a Unity Catalog user: the
+one whose email is the token's `email` claim, else whose external id is its client id, else
+whose email is its `sub`.
+{%- if oidc.users_config or oidc.service_client %}
+
+Unity Catalog signs in only users it knows, so on every `up` the `unitycatalog-users` one-shot
+adds them as the server's admin:
+{%- if oidc.users_config %}
+
+- every enabled account in `modules/{{ oidc.provider }}/users.yml` that has an email, by email.
+  After you add accounts there, run `docker compose up -d` (or `trestle up`) again. Removing
+  an account doesn't remove its Unity Catalog user.
+{%- endif %}
+{%- if oidc.service_client %}
+- the service client `{{ oidc.service_client.client_id }}`, as the user
+  `{{ oidc.service_client.client_id }}@clients.invalid` with that external id. Scripts and jobs
+  sign in as it with the client-credentials grant (its secret is
+  `{{ oidc.service_client.secret_var }}`), then exchange the token:
+
+  ```sh
+  curl --cacert ca.pem -u "{{ oidc.service_client.client_id }}:${{ oidc.service_client.secret_var }}" \
+    -d grant_type=client_credentials -d scope=trestle {{ oidc.issuer }}/api/oidc/token
+  ```
+{%- endif %}
+
+To add a user the identity provider doesn't list, create it as the admin:
+{%- else %}
+
+Add each user before they sign in, as the server's admin:
+{%- endif %}
 
 ```sh
 docker compose exec unitycatalog sh -c \
   'bin/uc --auth_token "$(bin/uc-admin-token)" user create --name "Alice" --email <email or sub>'
 ```
+
+The server makes its own `admin` user at first start. It can't sign in with a token from the
+identity provider, so the bootstrap signs an admin token with the server's key instead
+(`unitycatalog-admin-token`).
 
 Every privilege check then goes to `{{ integrations.policy.provider }}`, which decides alone:
 Unity Catalog's own grants (`permission create`) don't count. Its default policy allows

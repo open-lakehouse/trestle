@@ -78,3 +78,65 @@ pub fn on_release(mut ctx: PlanCtx, selection: &Selection, catalog: &Catalog) ->
     });
     ctx
 }
+
+/// The baseline catalog with a forward-auth identity provider in `authelia`'s place: the same
+/// id, service and port, and `ext_authz` path, but no OpenID Connect, so the gateway signs in
+/// with forward-auth (`ext_authz`, the `Remote-*` headers). Its fragment renders nothing.
+pub fn forward_auth_catalog() -> Catalog {
+    use olai_stack_topology::{
+        DataModule, EXT_AUTHZ_PATH_EXTRA, Endpoint, ModuleId, Placement, ProtocolOffer, Provides,
+        Readiness, ReadyGate, RenderSpec, Rewrite, RouteIntent, RouteOptions, Scheme, ServiceSpec,
+        protocol,
+    };
+    let mut provides = Provides::default();
+    provides.extras.insert(
+        EXT_AUTHZ_PATH_EXTRA.into(),
+        "/authelia/api/authz/ext-authz/".into(),
+    );
+    provides.protocols = vec![ProtocolOffer::new(protocol::FORWARD_AUTH, "http")];
+    provides.ready_gate = Some(ReadyGate {
+        service: "authelia".into(),
+        readiness: Readiness::Healthy,
+    });
+    let mut catalog = olai_stack_topology::baseline_catalog();
+    catalog.insert(std::sync::Arc::new(DataModule {
+        id: ModuleId::from("authelia"),
+        model: Some("authelia".into()),
+        display_name: Some("Forward-auth".into()),
+        summary: None,
+        category: Some("gateway".into()),
+        provider_of: Some(Role::AUTH.into()),
+        requires: vec![],
+        conflicts_with: vec![],
+        needs: vec![],
+        service_specs: vec![ServiceSpec {
+            name: "authelia".into(),
+            role: Role::auth(),
+            placement: Placement::Container {
+                service: "authelia".into(),
+            },
+            endpoints: vec![Endpoint {
+                id: "http".into(),
+                scheme: Scheme::Http,
+                internal_port: 9091,
+                host_port: None,
+                intent: RouteIntent::Internal,
+                path: String::new(),
+                mount_prefix: None,
+                rewrite: Rewrite::Inherit,
+                route: RouteOptions::default(),
+                shared_host: None,
+            }],
+            depends_on: vec![],
+            base_path: String::new(),
+        }],
+        provides,
+        knobs: vec![],
+        renders: RenderSpec {
+            fragment: String::new(),
+            files: vec![],
+        }
+        .for_compose(),
+    }));
+    catalog
+}

@@ -110,9 +110,9 @@ pub use catalog::module::{
     ClientNotebook, ClientValue, ConnectionBinding, DataModule, DeclaredSecret, EdgeAuth,
     ExtraResource, GatewayOidc, GatewayTls, HelperKind, HelperService, HostedFunction,
     ImpersonatedHost, KeyImport, Knob, KnobKind, KnobRejection, MeshNetwork, Module, ModuleId,
-    OutsideService, PortDecl, PortMapping, Provides, PythonClient, Readiness, ReadyGate, RenderCtx,
-    RenderSpec, ResolvedKnobs, ResourceDemand, SdsSecret, StackFacts, TemplateError, UrlPart,
-    is_model_ref,
+    OidcServiceClient, OutsideService, PortDecl, PortMapping, Provides, PythonClient, Readiness,
+    ReadyGate, RenderCtx, RenderSpec, ResolvedKnobs, ResourceDemand, SdsSecret, StackFacts,
+    TemplateError, UrlPart, is_model_ref,
 };
 pub use catalog::{
     Catalog, DATA_ROOT_DEFAULT, DATA_ROOT_VAR, HOST_PORT_VAR_PREFIX, baseline_catalog,
@@ -125,17 +125,19 @@ pub use plan::routing::{AssignedRoute, Listener, RoutePlan};
 pub use plan::{
     AWS_CLOUD, AZURE_CLOUD, AppUpstream, AuthConfig, ClientSelection, ClusterConfig,
     DATABRICKS_CLOUD, DatabricksRequirements, ENVOY_AUTH_KNOB, ENVOY_AUTH_KNOB_LEGACY,
-    EXT_AUTHZ_PATH_EXTRA, FunctionRequirement, GatewayConfig, GatewayRoute, GatewaySettings,
-    HostedConnection, HostedKind, HostedResource, HostedStepView, HostedVendor, Instructions,
-    Integration, IntegrationState, JwtAuthConfig, KubernetesCtx, ListenerConfig, LocalSecrets,
-    ModuleBinding, NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD, NeonRequirements, OIDC_AUDIENCES_EXTRA,
-    OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CALLBACK_PATH, OIDC_CLIENT_ID_EXTRA,
-    OIDC_CLIENT_SECRET_VAR_EXTRA, OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA,
-    OIDC_JWKS_URI_EXTRA, OIDC_SIGNOUT_PATH, OIDC_TOKEN_ENDPOINT_EXTRA,
-    PYTHON_CLIENT_BASE_DEPENDENCIES, Plan, PlanCtx, PlanError, PolicyConfig, PythonWorkspace,
-    ReachEdge, Secrets, SecureOrigin, Selection, SiteRequirements, TlsListenerConfig,
-    TlsVirtualHost, TracingConfig, app_url_var, cloud_display_name, function_url_var,
-    is_valid_resource_name, on_neon, resource_name_rule,
+    EXT_AUTHZ_PATH_EXTRA, FunctionRequirement, GATEWAY_ORIGIN_REF, GatewayConfig, GatewayRoute,
+    GatewaySettings, HostedConnection, HostedKind, HostedResource, HostedStepView, HostedVendor,
+    Instructions, Integration, IntegrationState, JwtAuthConfig, KubernetesCtx, ListenerConfig,
+    LocalSecrets, ModuleBinding, NEON_AI_GATEWAY_TOKEN_VAR, NEON_CLOUD, NeonRequirements,
+    OIDC_AUDIENCES_EXTRA, OIDC_AUTHORIZATION_ENDPOINT_EXTRA, OIDC_CALLBACK_PATH,
+    OIDC_CLAIM_HEADERS_EXTRA, OIDC_CLIENT_ID_EXTRA, OIDC_CLIENT_SECRET_VAR_EXTRA,
+    OIDC_HMAC_SECRET_VAR_EXTRA, OIDC_ISSUER_EXTRA, OIDC_JWKS_URI_EXTRA, OIDC_SCOPES_EXTRA,
+    OIDC_SERVICE_CLIENT_ID_EXTRA, OIDC_SERVICE_CLIENT_SECRET_VAR_EXTRA, OIDC_SIGNING_ALG_EXTRA,
+    OIDC_SIGNOUT_PATH, OIDC_TOKEN_ENDPOINT_EXTRA, OIDC_USERS_CONFIG_EXTRA,
+    PYTHON_CLIENT_BASE_DEPENDENCIES, Plan, PlanCtx, PlanError, PolicyConfig, PortalRoute,
+    PythonWorkspace, ReachEdge, Secrets, SecureOrigin, Selection, SiteRequirements,
+    TlsListenerConfig, TlsVirtualHost, TracingConfig, app_url_var, cloud_display_name,
+    function_url_var, is_valid_resource_name, on_neon, resource_name_rule,
 };
 
 pub use render::compose::{

@@ -20,10 +20,10 @@ flowchart LR
         n8["<b>Unity Catalog (Rust)</b><br/>data catalog"]:::external
     end
     n0 -->|":9080"| n1
-    n1 -->|"/lineage, /api/v1/lineage"| n2
-    n1 -->|"/omnigent"| n4
-    n1 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow"| n6
-    n1 -->|"/api/2.1/unity-catalog"| n8
+    n1 -->|"/lineage, /api/v1/lineage 🔒"| n2
+    n1 -->|"/omnigent 🔒"| n4
+    n1 -->|"/api/2.0/mlflow, /api/3.0/mlflow, /api/4.0/mlflow, /api/2.0/otel, /ai-gateway, /mlflow 🔒"| n6
+    n1 -->|"/api/2.1/unity-catalog 🔒"| n8
     n0 -->|"HTTP"| n2
     n0 -->|"S3"| n5
     n0 -->|"HTTP"| n8

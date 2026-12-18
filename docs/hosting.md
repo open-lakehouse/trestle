@@ -221,9 +221,9 @@ Two rules carry over from the networks design ([multi-env.md](multi-env.md#netwo
 ### Identity on Neon
 
 An environment that runs partly on Neon signs users in with its branch's Neon
-Auth (`neon-auth`, #509), the identity its functions check. Authelia's identity
-(the `Remote-*` headers its forward-auth asserts) means nothing to a function,
-and nothing on Neon can call back into a local Authelia.
+Auth (`neon-auth`, #509), the identity its functions check. Authelia's tokens
+come from an issuer on the stack's own origin (`https://<env>.localhost`), which
+no function can reach to verify them, so they mean nothing on Neon.
 
 - **Selection.** `[selection.platform] identity = true` picks `neon-auth` when a
   module is hosted by a Neon vendor (`neon`, `neon-function`), and Authelia

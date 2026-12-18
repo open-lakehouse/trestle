@@ -327,8 +327,9 @@ pub(super) fn bind(
         let mut unresolved_upstreams = Vec::new();
         let (published_ports, admin_port, tls, mesh, aliases) = if is_gateway {
             unresolved_upstreams = unresolved_vars(gateway);
-            // Under sign-in the gateway gates requests on the auth provider, so it waits for it.
-            if gateway.auth.is_some()
+            // Under sign-in the gateway gates requests on the auth provider, or serves the
+            // provider's sign-in and keys itself (one in the stack), so it waits for it.
+            if (gateway.auth.is_some() || gateway.jwt.as_ref().is_some_and(|j| j.portal.is_some()))
                 && let Some(gate) = auth_provider.and_then(|p| provider_ready_gate(catalog, p))
             {
                 dependencies.push(gate);
@@ -495,9 +496,18 @@ fn gateway_render_tls(gateway: &GatewayConfig) -> Option<GatewayTls> {
         (None, None) => return None,
     };
     let emulated = gateway.tls.iter().flat_map(|t| t.hosts.iter().cloned());
+    // An identity provider in the stack is served on the secure origin, so in-network callers
+    // reach its issuer by the origin's own name too.
+    let issuer_host = gateway
+        .jwt
+        .as_ref()
+        .and_then(|j| j.portal.as_ref())
+        .and(gateway.secure.as_ref())
+        .map(|s| s.public_host.clone());
     let hosts: BTreeSet<String> = emulated
         .clone()
         .chain(gateway.secure.iter().map(|s| s.internal_host.clone()))
+        .chain(issuer_host)
         .collect();
     let cert_hosts: BTreeSet<String> = emulated
         .chain(gateway.secure.iter().map(|s| s.public_host.clone()))

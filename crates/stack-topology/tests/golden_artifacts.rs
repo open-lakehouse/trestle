@@ -11,6 +11,8 @@
 //! Fixtures under `tests/fixtures/default/` are captured output for the default lakehouse
 //! selection, with RustFS as the S3 store (the fixture's include list names `rustfs`).
 
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use olai_stack_topology::{AppUpstream, Catalog, PlanCtx, Selection, baseline_catalog, render_all};
@@ -1616,7 +1618,7 @@ mod auth {
 
     #[test]
     fn auth_on_gates_only_the_shared_listener() {
-        let p = baseline_catalog()
+        let p = crate::support::forward_auth_catalog()
             .plan(&auth_on_selection(), &PlanCtx::default())
             .unwrap();
         let arts = render_all(&p).unwrap();
@@ -1696,7 +1698,7 @@ mod auth {
 
     #[test]
     fn auth_on_strips_client_identity_headers_and_allows_them_from_authelia() {
-        let p = baseline_catalog()
+        let p = crate::support::forward_auth_catalog()
             .plan(&auth_on_selection(), &PlanCtx::default())
             .unwrap();
         let arts = render_all(&p).unwrap();
@@ -1863,7 +1865,8 @@ mod auth {
             envoy_frag.fragment
         );
         // In-network, the dotted alias names the shared listener, and RustFS (as itself) has
-        // its one plain-HTTP endpoint name; the sign-in host never resolves to the gateway.
+        // its one plain-HTTP endpoint name. Authelia's issuer is on the sign-in host, so that
+        // resolves to the gateway too: services verify its tokens at the URL browsers use.
         let aliases_of = |envoy: &Value| -> Vec<String> {
             envoy["networks"]["default"]["aliases"]
                 .as_sequence()
@@ -1882,7 +1885,11 @@ mod auth {
         };
         assert_eq!(
             aliases_of(envoy),
-            ["lakehouse.internal", "s3.lakehouse.localhost"]
+            [
+                "lakehouse.internal",
+                "lakehouse.localhost",
+                "s3.lakehouse.localhost"
+            ]
         );
         // The certificate covers the host-side sign-in name only.
         assert_eq!(cert_hosts_of(&envoy_doc), ["lakehouse.localhost"]);
@@ -1914,7 +1921,7 @@ mod auth {
             "{aliases:?}"
         );
         assert!(
-            !aliases.iter().any(|a| a == "lakehouse.localhost"),
+            aliases.iter().any(|a| a == "lakehouse.localhost"),
             "{aliases:?}"
         );
         let cert_hosts = cert_hosts_of(&doc);

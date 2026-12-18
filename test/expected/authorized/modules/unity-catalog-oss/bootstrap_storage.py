@@ -18,7 +18,13 @@ import urllib.request
 API = "http://unitycatalog:8080/api/2.1/unity-catalog"
 READY = pathlib.Path("/tmp/registered")
 STORAGE = "/run/secrets/storage.txt"
-HEADERS = {"Content-Type": "application/json"}
+# The server authorizes its callers: register as its admin, with the token
+# `unitycatalog-admin-token` signed.
+HEADERS = {
+    "Content-Type": "application/json",
+    "Authorization": "Bearer "
+    + pathlib.Path("/unitycatalog-conf/admin-token").read_text().strip(),
+}
 
 
 def call(method: str, path: str, body: dict | None = None) -> int:

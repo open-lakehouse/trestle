@@ -527,6 +527,9 @@ export interface GatewayDto {
   policy?: PolicyDto | null;
   /** The gateway's trace export, when its observability integration is on. */
   tracing?: { cluster: string };
+  /** The shared listener's HTTPS host (`<label>.localhost`), whenever the gateway signs
+   *  requests in (forward-auth or OpenID Connect). */
+  secure_host?: string;
 }
 
 /** One materialized file from a plan (mirrors `OutputFileDto`). */

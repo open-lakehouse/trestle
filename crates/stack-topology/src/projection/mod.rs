@@ -248,6 +248,11 @@ pub struct GatewayDto {
     /// The gateway's trace export, present only when its observability integration is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracing: Option<TracingDto>,
+    /// The host name of the shared listener's HTTPS origin (`<label>.localhost`), present
+    /// whenever the gateway signs requests in (forward-auth or OpenID Connect): a host-side
+    /// browser then reaches it at `https://<secure_host>:<port>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secure_host: Option<String>,
 }
 
 /// The gateway's trace export, projected from [`TracingConfig`](crate::TracingConfig).
@@ -428,6 +433,7 @@ fn gateway_dto(gateway: &GatewayConfig) -> GatewayDto {
             })
             .collect(),
         admin_port: gateway.admin_port,
+        secure_host: gateway.secure.as_ref().map(|s| s.public_host.clone()),
         auth: gateway.auth.as_ref().map(|a| AuthDto {
             cluster: a.cluster.clone(),
             portal_prefix: a.portal_prefix.clone(),

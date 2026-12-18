@@ -7,8 +7,12 @@ set -euo pipefail
 cd "$CERT_DIR"
 
 if [[ ! -f ca.pem || ! -f ca-key.pem || ! -f truststore.p12 ]]; then
+  # A proper CA (basic constraints and key usage), which strict verifiers (Python 3.13 and
+  # later) require.
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-    -subj "/CN=trestle local CA" -keyout ca-key.pem -out ca.pem
+    -subj "/CN=trestle local CA" -keyout ca-key.pem -out ca.pem \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign"
   rm -f truststore.p12 leaf.pem leaf.san
   cp "$JAVA_HOME/lib/security/cacerts" truststore.p12
   keytool -importcert -noprompt -alias trestle-local-ca -file ca.pem \

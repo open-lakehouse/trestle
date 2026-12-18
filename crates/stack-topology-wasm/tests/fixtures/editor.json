@@ -205,7 +205,12 @@
             "category": "gateway",
             "conflicts_with": [],
             "display_name": "Authelia",
-            "helpers": [],
+            "helpers": [
+              {
+                "kind": "init",
+                "name": "authelia-keys"
+              }
+            ],
             "hosted": null,
             "id": "authelia",
             "knobs": [
@@ -228,6 +233,10 @@
             "protocols": [
               {
                 "endpoint": "http",
+                "protocol": "oidc-jwt"
+              },
+              {
+                "endpoint": "http",
                 "protocol": "forward-auth"
               }
             ],
@@ -235,7 +244,7 @@
             "requires": [],
             "resource_kinds": [],
             "resource_nouns": [],
-            "summary": "Forward-auth single-sign-on for the gateway (file-based)."
+            "summary": "OpenID Connect sign-in for the gateway and the stack's services (file-based users)."
           },
           {
             "category": "gateway",
@@ -858,6 +867,10 @@
               {
                 "kind": "init",
                 "name": "unitycatalog-admin-token"
+              },
+              {
+                "kind": "init",
+                "name": "unitycatalog-users"
               }
             ],
             "hosted": null,

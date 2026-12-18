@@ -31,6 +31,8 @@ flowchart LR
     n8 -->|"PostgreSQL: mlflow"| n4
     n8 -->|"S3: mlflow"| n6
     n8 -->|"HTTP"| n7
+    n7 -.->|"identity"| n1
+    n7 -.->|"policy"| n3
     classDef clients fill:#f1f5f9,stroke:#64748b
     classDef gateway fill:#ede9fe,stroke:#7c3aed
     classDef component fill:#eff6ff,stroke:#2563eb
@@ -41,8 +43,24 @@ flowchart LR
 
 ### 1. Review the sign-in accounts (`authelia`)
 
-Sign-in is on (`[selection.platform] identity`): Authelia checks every API and UI route on the
-gateway's shared listener. Browsers get its login page; API clients send basic auth.
+Sign-in is on (`[selection.platform] identity`): the gateway signs browsers in with Authelia over
+OpenID Connect and checks the access token on every API and UI route of its shared listener.
+Browsers get Authelia's login page at `https://authorized.localhost:9080/authelia`. API clients send an Authelia
+access token as `Authorization: Bearer`. Scripts and jobs get one with the client-credentials grant,
+as the client `trestle-service` (its secret is
+`OIDC_SERVICE_CLIENT_SECRET`):
+
+```bash
+curl --cacert ca.pem -u "trestle-service:$OIDC_SERVICE_CLIENT_SECRET" \
+  -d grant_type=client_credentials -d scope=trestle https://authorized.localhost:9080/authelia/api/oidc/token
+```
+
+A service's token names no user, so a policy that asks for one (the default gateway policy
+does) refuses it at the gateway.
+
+The tokens' issuer is `https://authorized.localhost:9080/authelia`, the same URL inside the stack as on the host: the
+gateway answers to its name there too. Services that verify the tokens themselves (Unity
+Catalog) fetch its keys from it, trusting the gateway's CA.
 
 The accounts live in `modules/authelia/users.yml`. It starts with one demo account, username
 `demo` with password `authelia`. Change or remove that account before you share the
@@ -60,9 +78,10 @@ environment. To add, change, or remove users:
 3. If the stack is already running, restart Authelia so it rereads the file:
    `docker compose restart authelia`.
 
-The services behind the gateway receive a user's `email` and `displayname` as the
-`Remote-Email` and `Remote-Name` headers, and `groups` as `Remote-Groups`. With policy on, the
-default policy lets any signed-in user read and lets the `writers` or `admins` group write.
+The services behind the gateway receive a user's name, `email`, `displayname` and `groups` as
+the `Remote-User`, `Remote-Email`, `Remote-Name` and `Remote-Groups` headers, which the gateway sets from the claims of the token it verified. With
+policy on, the default policy lets any signed-in user read and lets the `writers` or `admins`
+group write.
 
 `trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive
 re-renders. To start over from the demo account, delete the file and render again.
@@ -100,7 +119,50 @@ export UC_SERVER_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 own (`<target>` is the workspace or environment, as for any `trestle var set`):
 `openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.
 
-### 4. Set the AI Gateway's key passphrase (`mlflow`)
+### 4. Add Unity Catalog's users (`unity-catalog-oss`)
+
+Unity Catalog authorizes its callers. It accepts only tokens it issued itself, so a client
+exchanges its `authelia` token for one at
+`/api/1.0/unity-control/auth/tokens` (OAuth token exchange; Spark and the UC clients do it with
+`oauth.exchangeForUcToken=true`). It takes tokens for the audiences the gateway asks for
+(`https://authorized.localhost:9080`), and signs in a Unity Catalog user: the
+one whose email is the token's `email` claim, else whose external id is its client id, else
+whose email is its `sub`.
+
+Unity Catalog signs in only users it knows, so on every `up` the `unitycatalog-users` one-shot
+adds them as the server's admin:
+
+- every enabled account in `modules/authelia/users.yml` that has an email, by email.
+  After you add accounts there, run `docker compose up -d` (or `trestle up`) again. Removing
+  an account doesn't remove its Unity Catalog user.
+- the service client `trestle-service`, as the user
+  `trestle-service@clients.invalid` with that external id. Scripts and jobs
+  sign in as it with the client-credentials grant (its secret is
+  `OIDC_SERVICE_CLIENT_SECRET`), then exchange the token:
+
+  ```sh
+  curl --cacert ca.pem -u "trestle-service:$OIDC_SERVICE_CLIENT_SECRET" \
+    -d grant_type=client_credentials -d scope=trestle https://authorized.localhost:9080/authelia/api/oidc/token
+  ```
+
+To add a user the identity provider doesn't list, create it as the admin:
+
+```sh
+docker compose exec unitycatalog sh -c \
+  'bin/uc --auth_token "$(bin/uc-admin-token)" user create --name "Alice" --email <email or sub>'
+```
+
+The server makes its own `admin` user at first start. It can't sign in with a token from the
+identity provider, so the bootstrap signs an admin token with the server's key instead
+(`unitycatalog-admin-token`).
+
+Every privilege check then goes to `opa`, which decides alone:
+Unity Catalog's own grants (`permission create`) don't count. Its default policy allows
+everything. Before you replace it, keep `admin` allowed to create credentials, external
+locations and catalogs, because `unitycatalog-storage` registers storage as `admin` on every
+`up`.
+
+### 5. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -120,7 +182,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 5. Set the services' own credentials
+### 6. Set the services' own credentials
 
 The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.
 
@@ -151,7 +213,7 @@ Do this before the first start. Services keep the credentials they first started
 
 ## Start
 
-### 6. Start the stack
+### 7. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -163,7 +225,7 @@ The gateway then serves the stack at <https://authorized.localhost:9080>. [LAYOU
 
 ## Verify
 
-### 7. Find the AI Gateway's traces (`mlflow`)
+### 8. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named
@@ -175,7 +237,7 @@ The server logs `Failed to send trace to MLflow backend: When an mlflow-artifact
 supplied, …` for each call. That warning is harmless: MLflow has already stored the trace's
 spans in its database and only fails to write an extra copy to artifact storage.
 
-### 8. Trust the gateway's local certificate authority
+### 9. Trust the gateway's local certificate authority
 
 The gateway serves HTTPS with a certificate from a CA minted for this environment. Copy it out, then add it to your browser or pass it to `curl --cacert`:
 

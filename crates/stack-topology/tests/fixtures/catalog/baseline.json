@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:b2efa4849b9adc52b06d5837419275e2676084e7085bdf9fd7959cadeb143348"
+    "digest": "sha256:a0747348d37cf4cfa8483b6887ee2d96b216b78ffe8d1e6092d93f9df0223543"
   },
   "modules": [
     {
@@ -138,7 +138,7 @@
       "id": "authelia",
       "model": "authelia",
       "display_name": "Authelia",
-      "summary": "Forward-auth single-sign-on for the gateway (file-based).",
+      "summary": "OpenID Connect sign-in for the gateway and the stack's services (file-based users).",
       "category": "gateway",
       "provider_of": "auth",
       "requires": [],
@@ -161,9 +161,18 @@
           "advanced": true
         }
       ],
-      "helpers": [],
+      "helpers": [
+        {
+          "name": "authelia-keys",
+          "kind": "init"
+        }
+      ],
       "hosted": null,
       "protocols": [
+        {
+          "protocol": "oidc-jwt",
+          "endpoint": "http"
+        },
         {
           "protocol": "forward-auth",
           "endpoint": "http"
@@ -935,6 +944,10 @@
         },
         {
           "name": "unitycatalog-admin-token",
+          "kind": "init"
+        },
+        {
+          "name": "unitycatalog-users",
           "kind": "init"
         }
       ],

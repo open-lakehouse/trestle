@@ -1,8 +1,16 @@
 # Authelia configuration — rendered by the `authelia` module. A minimal, self-contained
 # showcase setup: file-based users, local SQLite storage, single-factor (password) auth.
-# Authelia's authz endpoints return the authenticated identity as Remote-User / Remote-Email /
-# Remote-Name / Remote-Groups headers, which Envoy injects onto the upstream request (see the
-# gateway's ext_authz filter). Not hardened for production.
+#
+# Authelia is the stack's OpenID Connect provider: the gateway signs browsers in with it and
+# checks the JWT access tokens it issues on every request; services in the stack verify the same
+# tokens against the same issuer, `https://authenticated.localhost:9080/authelia`. It still answers forward-auth
+# (`/authelia/api/authz/ext-authz/`, the `Remote-*` headers) for anything that uses it.
+#
+# Read through Authelia's `template` filter (X_AUTHELIA_CONFIG_FILTERS), which expands every
+# double-brace action, comments included: the `env` and `secret` ones below take a minted
+# secret from the environment, and the signing key and the clients' secrets' digests from the
+# `authelia-keys` volume, when Authelia starts, so none is written here. Not hardened for
+# production.
 
 theme: light
 
@@ -40,9 +48,9 @@ session:
     # both for a real hostname.
     - domain: authenticated.localhost
       authelia_url: https://authenticated.localhost:9080/authelia
-    # In-network API callers, who reach the gateway over plain HTTP at its dotted network alias
-    # (the gateway reports them as `https`). They send credentials, so no browser ever follows
-    # this portal URL; it only needs to be a valid one.
+    # In-network forward-auth callers, who reach the gateway over plain HTTP at its dotted
+    # network alias (the gateway reports them as `https`). They send credentials, so no browser
+    # ever follows this portal URL; it only needs to be a valid one.
     - domain: authenticated.internal
       authelia_url: https://authenticated.internal/authelia
 
@@ -56,3 +64,69 @@ storage:
 notifier:
   filesystem:
     filename: /data/notification.txt
+
+definitions:
+  user_attributes:
+    groups_csv:
+      expression: 'groups.join(",")'
+
+identity_providers:
+  oidc:
+    # Signs the provider's OAuth state (codes, refresh tokens); minted, from the environment.
+    hmac_secret: '{{ env "OIDC_HMAC_SECRET" }}'
+    # The key the tokens are signed with (RS256), minted once into its volume by
+    # `authelia-keys`. Its public half is served at `/authelia/jwks.json`.
+    jwks:
+      - key_id: trestle
+        algorithm: RS256
+        use: sig
+        key: {{ secret "/keys/oidc.pem" | mindent 10 "|" | msquote }}
+    # JWT access tokens carry who the caller is, so the gateway and the services behind it
+    # (Unity Catalog, the policy engine) read the user straight from a verified token.
+    claims_policies:
+      trestle:
+        access_token: [email, email_verified, preferred_username, name, groups, groups_csv]
+        # `groups`, comma-joined: a header carries a string, so this is the claim the
+        # gateway sets `Remote-Groups` from (it would base64 a JSON list).
+        custom_claims:
+          groups_csv:
+            attribute: groups_csv
+    # The scope that releases `groups_csv`, which the gateway asks for.
+    scopes:
+      trestle:
+        claims: [groups_csv]
+    clients:
+      # The gateway: the authorization code flow, its callback on the gateway's origin.
+      - client_id: trestle-gateway
+        client_name: Trestle gateway
+        # The digest `authelia-keys` made of the minted secret the gateway presents.
+        client_secret: '{{ secret "/keys/trestle-gateway.digest" }}'
+        public: false
+        authorization_policy: one_factor
+        consent_mode: implicit
+        redirect_uris:
+          - https://authenticated.localhost:9080/oauth2/callback
+        scopes: [openid, profile, email, groups, trestle]
+        grant_types: [authorization_code]
+        response_types: [code]
+        token_endpoint_auth_method: client_secret_basic
+        # Every token is for the stack, whether or not the gateway asks for it.
+        audience:
+          - https://authenticated.localhost:9080
+        requested_audience_mode: implicit
+        claims_policy: trestle
+        access_token_signed_response_alg: RS256
+      # Services (scripts, jobs, the stack's bootstrap): the client-credentials grant. Its tokens
+      # carry the client id as `client_id` / `azp`, the identity Unity Catalog maps to a user.
+      - client_id: trestle-service
+        client_name: Trestle services
+        client_secret: '{{ secret "/keys/trestle-service.digest" }}'
+        public: false
+        authorization_policy: one_factor
+        scopes: [trestle]
+        grant_types: [client_credentials]
+        token_endpoint_auth_method: client_secret_basic
+        audience:
+          - https://authenticated.localhost:9080
+        requested_audience_mode: implicit
+        access_token_signed_response_alg: RS256

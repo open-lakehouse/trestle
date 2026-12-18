@@ -37,6 +37,8 @@ configs:
     file: ./modules/postgres/init-databases.sh
   unitycatalog_bootstrap_storage:
     file: ./modules/unity-catalog-oss/bootstrap_storage.py
+  unitycatalog_bootstrap_users:
+    file: ./modules/unity-catalog-oss/bootstrap_users.py
 
 secrets:
   authelia_jwt_secret:

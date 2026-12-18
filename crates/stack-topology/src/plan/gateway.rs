@@ -27,6 +27,10 @@ pub struct ClusterConfig {
     /// against the system trust store and sends the upstream's own host as `Host`. `None` is
     /// plaintext, as to every in-stack service.
     pub tls: Option<String>,
+    /// The CA file [`tls`](Self::tls) is verified against instead of the system trust store:
+    /// the gateway's own local CA, when the cluster is the gateway itself (an identity provider
+    /// in the stack, reached at the gateway's secure origin).
+    pub trusted_ca: Option<String>,
 }
 
 /// One route on a gateway listener.
@@ -99,6 +103,31 @@ pub const OIDC_HMAC_SECRET_VAR_EXTRA: &str = "oidc_hmac_secret_var";
 /// See [`OIDC_ISSUER_EXTRA`]: audiences the gateway accepts and asks tokens for, beyond the
 /// functions' (comma-separated).
 pub const OIDC_AUDIENCES_EXTRA: &str = "oidc_audiences";
+/// See [`OIDC_ISSUER_EXTRA`]: the identity headers the gateway sets from a verified token's
+/// claims, as comma-separated `Header=claim` pairs (`Remote-User=preferred_username,…`).
+/// Without it, `Remote-User` is the token's `sub`.
+pub const OIDC_CLAIM_HEADERS_EXTRA: &str = "oidc_claim_headers";
+
+/// See [`OIDC_ISSUER_EXTRA`]: the scopes the gateway's sign-in asks for, space-separated.
+/// Without it, `openid offline_access`.
+pub const OIDC_SCOPES_EXTRA: &str = "oidc_scopes";
+/// See [`OIDC_ISSUER_EXTRA`]: the algorithm the provider signs its tokens with (`EdDSA`,
+/// `RS256`, …), so a service that verifies them again knows whether it can.
+pub const OIDC_SIGNING_ALG_EXTRA: &str = "oidc_signing_alg";
+/// See [`OIDC_ISSUER_EXTRA`]: the id of a confidential client for the client-credentials grant,
+/// which scripts, jobs and the stack's own bootstrap sign in with as a service.
+pub const OIDC_SERVICE_CLIENT_ID_EXTRA: &str = "oidc_service_client_id";
+/// See [`OIDC_SERVICE_CLIENT_ID_EXTRA`]: the variable holding that client's secret.
+pub const OIDC_SERVICE_CLIENT_SECRET_VAR_EXTRA: &str = "oidc_service_client_secret_var";
+/// See [`OIDC_ISSUER_EXTRA`]: the compose config holding the provider's file-based accounts (a
+/// `users:` map whose entries carry `displayname`, `email` and `disabled`), so a service can
+/// add the same users to its own directory.
+pub const OIDC_USERS_CONFIG_EXTRA: &str = "oidc_users_config";
+
+/// What an `oidc_*` extra of an identity provider that runs in the stack writes for the
+/// gateway's secure origin (`https://<label>.localhost:<port>`), so its issuer is the URL browsers
+/// and containers both reach it at. The planner fills it in before resolving `${VAR}`s.
+pub const GATEWAY_ORIGIN_REF: &str = "${GATEWAY_URL}";
 
 /// Where the gateway's OpenID Connect sign-in returns the browser to.
 pub const OIDC_CALLBACK_PATH: &str = "/oauth2/callback";
@@ -203,6 +232,20 @@ pub struct JwtAuthConfig {
     pub strip_headers: Vec<String>,
     /// The identity headers set from the verified claims: (header, claim).
     pub claim_headers: Vec<(String, String)>,
+    /// The scopes the sign-in asks for.
+    pub scopes: Vec<String>,
+    /// When the provider runs in the stack: its sign-in pages, routed through the gateway with
+    /// no sign-in of their own (they are the sign-in).
+    pub portal: Option<PortalRoute>,
+}
+
+/// An in-stack identity provider's pages on the gateway (see [`JwtAuthConfig::portal`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortalRoute {
+    /// The gateway path they are served under (`/<service>`).
+    pub prefix: String,
+    /// The provider's cluster.
+    pub cluster: String,
 }
 
 /// The structured gateway configuration the planner emits — what a consumer turns
@@ -494,6 +537,7 @@ pub(super) fn ensure_named_cluster(
         port,
         http2,
         tls: None,
+        trusted_ca: None,
     });
     Ok(())
 }
@@ -608,6 +652,7 @@ pub(super) fn wire_app_upstream(
         port: app.port,
         http2: false,
         tls: None,
+        trusted_ca: None,
     });
     shared_routes.push(GatewayRoute {
         prefix: "/".into(),
@@ -684,31 +729,46 @@ pub(super) fn signs_in_with_oidc(provider: &ModuleId, catalog: &Catalog) -> bool
 }
 
 /// Wire OpenID Connect sign-in onto the gateway for the auth `provider` (see
-/// [`JwtAuthConfig`]): its endpoints from the provider's `oidc_*` extras (each `${VAR}`
-/// resolved from `secrets` where supplied), a TLS cluster for each host they are on, and
-/// `audiences` plus the provider's own [`OIDC_AUDIENCES_EXTRA`]. No audience is a
+/// [`JwtAuthConfig`]): its endpoints from the provider's `oidc_*` extras (each
+/// [`GATEWAY_ORIGIN_REF`] replaced with the gateway's host-side origin (from `facts`), then each
+/// `${VAR}` resolved from
+/// `secrets` where supplied), a TLS cluster for each host they are on, and `audiences` plus the
+/// provider's own [`OIDC_AUDIENCES_EXTRA`]. No audience is a
 /// [`PlanError::AuthProviderMisconfigured`]: the gateway would accept any of the issuer's
 /// tokens.
+///
+/// A provider that runs in the stack (it has a service) is reached through the gateway's own
+/// secure origin, so its issuer is one URL for browsers and containers alike: its pages are
+/// routed at `/<service>` ([`JwtAuthConfig::portal`]), and an endpoint on the secure origin is
+/// fetched over a cluster to the gateway's own listener, verified against its local CA.
 pub(super) fn wire_jwt(
     provider: &ModuleId,
     catalog: &Catalog,
+    services_of: &BTreeMap<ModuleId, Vec<ServiceSpec>>,
     secrets: Option<&super::Secrets>,
     audiences: Vec<String>,
+    facts: &super::GatewayFacts,
     gateway: &mut GatewayConfig,
 ) -> Result<(), PlanError> {
     let misconfigured = |reason: String| PlanError::AuthProviderMisconfigured {
         module: provider.clone(),
         reason,
     };
+    let (origin, _) = facts.origin(&crate::model::placement::Vantage::Host);
+    let origin = origin.trim_end_matches('/');
+    let internal_port = facts.internal_port;
     let extras = &catalog
         .get(provider)
         .ok_or_else(|| misconfigured("is not in the catalog".into()))?
         .provides()
         .extras;
+    let resolve = |value: &str| {
+        super::hosted::resolve_refs(&value.replace(GATEWAY_ORIGIN_REF, origin), secrets)
+    };
     let extra = |key: &str| {
         extras
             .get(key)
-            .map(|v| super::hosted::resolve_refs(v, secrets))
+            .map(|v| resolve(v))
             .ok_or_else(|| misconfigured(format!("does not declare the `{key}` extra")))
     };
     let issuer = extra(OIDC_ISSUER_EXTRA)?;
@@ -724,7 +784,7 @@ pub(super) fn wire_jwt(
             own.split(',')
                 .map(str::trim)
                 .filter(|a| !a.is_empty())
-                .map(|a| super::hosted::resolve_refs(a, secrets)),
+                .map(resolve),
         );
     }
     audiences.sort();
@@ -736,19 +796,86 @@ pub(super) fn wire_jwt(
                 .into(),
         ));
     }
+    let claim_headers = match extras.get(OIDC_CLAIM_HEADERS_EXTRA) {
+        Some(pairs) => pairs
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|pair| {
+                pair.split_once('=')
+                    .map(|(h, c)| (h.trim().to_string(), c.trim().to_string()))
+                    .ok_or_else(|| {
+                        misconfigured(format!(
+                            "its `{OIDC_CLAIM_HEADERS_EXTRA}` entry `{pair}` is not `Header=claim`"
+                        ))
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        // An access token need carry no more than the user's `sub` (no e-mail or name), so
+        // that is the identity the gateway asserts.
+        None => vec![("Remote-User".into(), "sub".into())],
+    };
+    if let Some((header, _)) = claim_headers.iter().find(|(h, _)| {
+        !AUTH_IDENTITY_HEADERS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(h))
+    }) {
+        // Only the stripped headers are safe to set: any other a client could send itself.
+        return Err(misconfigured(format!(
+            "sets `{header}` from a claim, which is not one of the identity headers the gateway \
+             strips ({})",
+            AUTH_IDENTITY_HEADERS.join(", ")
+        )));
+    }
+
+    // In the stack: the provider's pages on the gateway, and its endpoints on the gateway's own
+    // secure origin reached over the gateway itself.
+    let in_stack = services_of.get(provider).and_then(|s| s.first());
+    let portal = match in_stack {
+        Some(service) => {
+            let endpoint = service
+                .endpoints
+                .iter()
+                .find(|e| e.intent == RouteIntent::Internal)
+                .ok_or_else(|| misconfigured("service has no Internal endpoint".into()))?;
+            if gateway.secure.is_none() {
+                return Err(misconfigured(
+                    "runs in the stack, but the gateway has no secure origin to serve it on".into(),
+                ));
+            }
+            let cluster = ensure_cluster(gateway, service, endpoint)?;
+            Some(PortalRoute {
+                prefix: format!("/{}", service.name),
+                cluster,
+            })
+        }
+        None => None,
+    };
+    let own_host = portal
+        .as_ref()
+        .and(gateway.secure.as_ref())
+        .map(|s| (s.public_host.clone(), s.trust.ca_pem.clone()));
+
     let mut cluster_for = |what: &str, url: &str, name: &str| -> Result<String, PlanError> {
         let (host, port, tls) = url_upstream(url)
             .ok_or_else(|| misconfigured(format!("its {what} `{url}` is not an https URL")))?;
-        if let Some(existing) = gateway
-            .clusters
-            .iter()
-            .find(|c| c.host == host && c.port == port && c.tls == tls)
-        {
+        // The gateway's own origin: connect to its listener directly (in the container), with
+        // the origin's name and its local CA.
+        let (host, port, trusted_ca) = match &own_host {
+            Some((own, ca)) if *own == host => {
+                ("127.0.0.1".to_string(), internal_port, Some(ca.clone()))
+            }
+            _ => (host, port, None),
+        };
+        if let Some(existing) = gateway.clusters.iter().find(|c| {
+            c.host == host && c.port == port && c.tls == tls && c.trusted_ca == trusted_ca
+        }) {
             return Ok(existing.name.clone());
         }
         ensure_named_cluster(gateway, name, host, port, false)?;
         if let Some(c) = gateway.clusters.iter_mut().find(|c| c.name == name) {
             c.tls = tls;
+            c.trusted_ca = trusted_ca;
         }
         Ok(name.to_string())
     };
@@ -770,9 +897,14 @@ pub(super) fn wire_jwt(
             .iter()
             .map(|h| (*h).to_string())
             .collect(),
-        // An access token carries the user's `sub` alone (no e-mail or name), so that is the
-        // identity the gateway asserts.
-        claim_headers: vec![("Remote-User".into(), "sub".into())],
+        claim_headers,
+        scopes: extras
+            .get(OIDC_SCOPES_EXTRA)
+            .map_or("openid offline_access", String::as_str)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect(),
+        portal,
     });
     Ok(())
 }

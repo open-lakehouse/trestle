@@ -36,8 +36,24 @@ flowchart LR
 
 ### 1. Review the sign-in accounts (`authelia`)
 
-Sign-in is on (`[selection.platform] identity`): Authelia checks every API and UI route on the
-gateway's shared listener. Browsers get its login page; API clients send basic auth.
+Sign-in is on (`[selection.platform] identity`): the gateway signs browsers in with Authelia over
+OpenID Connect and checks the access token on every API and UI route of its shared listener.
+Browsers get Authelia's login page at `https://authenticated.localhost:9080/authelia`. API clients send an Authelia
+access token as `Authorization: Bearer`. Scripts and jobs get one with the client-credentials grant,
+as the client `trestle-service` (its secret is
+`OIDC_SERVICE_CLIENT_SECRET`):
+
+```bash
+curl --cacert ca.pem -u "trestle-service:$OIDC_SERVICE_CLIENT_SECRET" \
+  -d grant_type=client_credentials -d scope=trestle https://authenticated.localhost:9080/authelia/api/oidc/token
+```
+
+A service's token names no user, so a policy that asks for one (the default gateway policy
+does) refuses it at the gateway.
+
+The tokens' issuer is `https://authenticated.localhost:9080/authelia`, the same URL inside the stack as on the host: the
+gateway answers to its name there too. Services that verify the tokens themselves (Unity
+Catalog) fetch its keys from it, trusting the gateway's CA.
 
 The accounts live in `modules/authelia/users.yml`. It starts with one demo account, username
 `demo` with password `authelia`. Change or remove that account before you share the
@@ -55,9 +71,10 @@ environment. To add, change, or remove users:
 3. If the stack is already running, restart Authelia so it rereads the file:
    `docker compose restart authelia`.
 
-The services behind the gateway receive a user's `email` and `displayname` as the
-`Remote-Email` and `Remote-Name` headers, and `groups` as `Remote-Groups`. With policy on, the
-default policy lets any signed-in user read and lets the `writers` or `admins` group write.
+The services behind the gateway receive a user's name, `email`, `displayname` and `groups` as
+the `Remote-User`, `Remote-Email`, `Remote-Name` and `Remote-Groups` headers, which the gateway sets from the claims of the token it verified. With
+policy on, the default policy lets any signed-in user read and lets the `writers` or `admins`
+group write.
 
 `trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive
 re-renders. To start over from the demo account, delete the file and render again.

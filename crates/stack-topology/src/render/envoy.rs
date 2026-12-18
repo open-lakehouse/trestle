@@ -108,10 +108,19 @@ struct JwtCtx<'a> {
     client_secret_var: &'a str,
     hmac_secret_var: &'a str,
     audiences: &'a [String],
+    scopes: &'a [String],
     strip_headers: &'a [String],
     claim_headers: Vec<ClaimHeaderCtx<'a>>,
     callback_path: &'static str,
     signout_path: &'static str,
+    /// An in-stack provider's pages (see [`JwtAuthConfig::portal`](crate::JwtAuthConfig)).
+    portal: Option<PortalCtx<'a>>,
+}
+
+#[derive(Serialize)]
+struct PortalCtx<'a> {
+    prefix: &'a str,
+    cluster: &'a str,
 }
 
 #[derive(Serialize)]
@@ -125,6 +134,10 @@ struct ClaimHeaderCtx<'a> {
 struct ListenerCtx<'a> {
     name: String,
     internal_port: u16,
+    /// A second port the listener binds in the container: the host port, when an identity
+    /// provider in the stack serves its issuer on the gateway's secure origin, so in-network
+    /// callers reach that origin at the very URL browsers do.
+    origin_port: Option<u16>,
     routes: Vec<RouteCtx<'a>>,
     /// Whether this listener gates its routes behind the `ext_authz` filter (and strips the
     /// trusted identity headers on ingress). Only the shared listener — the one carrying the
@@ -191,6 +204,8 @@ struct ClusterCtx<'a> {
     http2: bool,
     /// The TLS server name of an external upstream (see [`ClusterConfig::tls`]).
     tls: Option<&'a str>,
+    /// The CA it is verified against, when not the system store.
+    trusted_ca: Option<&'a str>,
 }
 
 /// Render the Envoy bootstrap config for the plan's gateway.
@@ -232,6 +247,11 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
                 format!("dedicated_{}", l.host_port)
             },
             internal_port: l.internal_port,
+            origin_port: (i == 0
+                && l.host_port != l.internal_port
+                && gateway.secure.is_some()
+                && gateway.jwt.as_ref().is_some_and(|j| j.portal.is_some()))
+            .then_some(l.host_port),
             routes: l
                 .routes
                 .iter()
@@ -267,6 +287,7 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
         listeners.push(ListenerCtx {
             name: "gateway".to_string(),
             internal_port: 10000,
+            origin_port: None,
             routes: Vec::new(),
             ext_authz: gateway.auth.is_some(),
             jwt: gateway.jwt.is_some(),
@@ -282,6 +303,7 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
             port: c.port,
             http2: c.http2,
             tls: c.tls.as_deref(),
+            trusted_ca: c.trusted_ca.as_deref(),
         })
         .collect();
 
@@ -307,6 +329,7 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
             client_secret_var: &j.client_secret_var,
             hmac_secret_var: &j.hmac_secret_var,
             audiences: &j.audiences,
+            scopes: &j.scopes,
             strip_headers: &j.strip_headers,
             claim_headers: j
                 .claim_headers
@@ -315,6 +338,10 @@ pub fn render_envoy(gateway: &GatewayConfig) -> String {
                 .collect(),
             callback_path: crate::OIDC_CALLBACK_PATH,
             signout_path: crate::OIDC_SIGNOUT_PATH,
+            portal: j.portal.as_ref().map(|p| PortalCtx {
+                prefix: &p.prefix,
+                cluster: &p.cluster,
+            }),
         }),
         policy: gateway.policy.as_ref().map(|p| PolicyCtx {
             cluster: &p.cluster,

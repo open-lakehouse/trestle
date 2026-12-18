@@ -68,12 +68,19 @@ fn envoy_listener(p: &Plan, port: u16) -> serde_yaml::Value {
         .clone()
 }
 
-fn has_ext_authz(listener: &serde_yaml::Value) -> bool {
+/// Whether `listener` signs requests in: forward-auth's `ext_authz`, or OpenID Connect's
+/// `jwt_authn` (Authelia's sign-in).
+fn has_sign_in(listener: &serde_yaml::Value) -> bool {
     listener["filter_chains"][0]["filters"][0]["typed_config"]["http_filters"]
         .as_sequence()
         .unwrap()
         .iter()
-        .any(|f| f["name"].as_str() == Some("envoy.filters.http.ext_authz"))
+        .any(|f| {
+            matches!(
+                f["name"].as_str(),
+                Some("envoy.filters.http.ext_authz" | "envoy.filters.http.jwt_authn")
+            )
+        })
 }
 
 #[test]
@@ -111,7 +118,7 @@ fn the_ui_gets_its_own_open_listener_without_auth() {
     assert_eq!(ui.routes[0].prefix, "/");
     assert!(ui.routes[0].options.streaming);
     assert!(ui.gated);
-    assert!(!has_ext_authz(&envoy_listener(&p, ui.internal_port)));
+    assert!(!has_sign_in(&envoy_listener(&p, ui.internal_port)));
 
     assert_eq!(
         p.client_env(Vantage::Host).get("RIVERS_URL"),
@@ -125,7 +132,7 @@ fn under_gateway_auth_the_ui_listener_is_signed_in_and_trusts_the_identity() {
     let p = plan(true);
     let ui = listener(&p, "rivers");
     let envoy = envoy_listener(&p, ui.internal_port);
-    assert!(has_ext_authz(&envoy));
+    assert!(has_sign_in(&envoy));
     // Like the shared listener: TLS for host-side browsers, plain HTTP in-network.
     let chains = envoy["filter_chains"].as_sequence().unwrap();
     assert_eq!(chains.len(), 2);
@@ -156,14 +163,14 @@ fn an_ungated_dedicated_listener_stays_open_under_auth() {
     let p = plan_in(&["rivers", "puppygraph"], true);
     let graph = listener(&p, "puppygraph");
     assert!(!graph.gated);
-    assert!(!has_ext_authz(&envoy_listener(&p, graph.internal_port)));
+    assert!(!has_sign_in(&envoy_listener(&p, graph.internal_port)));
     assert!(
         p.client_env(Vantage::Host)
             .get("PUPPYGRAPH_URL")
             .unwrap()
             .starts_with("http://localhost:")
     );
-    assert!(has_ext_authz(&envoy_listener(
+    assert!(has_sign_in(&envoy_listener(
         &p,
         listener(&p, "rivers").internal_port
     )));

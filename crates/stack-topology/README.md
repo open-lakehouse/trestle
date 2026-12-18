@@ -543,7 +543,7 @@ and scheduled and run by its Rust core. It fills the `orchestration` role.
 - **Endpoints.** The web UI only serves at `/`, so it has its own gateway listener
   (`RIVERS_URL`). With gateway auth on, that listener is behind sign-in (on the same
   `https://<env>.localhost` origin, at its own port) and Rivers runs in forward-auth mode,
-  taking the user from the gateway's `Remote-*` headers.
+  taking the user from the `Remote-*` headers the gateway sets from the verified token.
 
 ## Platform features: identity, policy, observability
 
@@ -583,10 +583,10 @@ baseline:
 
 | Module | Integrates with | Over |
 |---|---|---|
-| `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz` (served by `opa`, and by `olai-pdp` in the stack), OTLP/gRPC |
+| `envoy` (the gateway) | identity, policy (needs identity), observability | OpenID Connect (`authelia`, `neon-auth`) or forward-auth, Envoy gRPC `ext_authz` (served by `opa`, and by `olai-pdp` in the stack), OTLP/gRPC |
 | `opa` | observability | OTLP/gRPC (`distributed_tracing`) |
 | `omnigent`, `rivers` | identity, from the gateway's `Remote-*` headers | — |
-| `unity-catalog-oss` | identity and policy, each needing the other | OpenID Connect tokens (`neon-auth`; Authelia's forward-auth is incompatible), OPA's decision API (`POST /v1/data/uc/authz`, served by `opa` and by `olai-pdp` in the stack) |
+| `unity-catalog-oss` | identity and policy, each needing the other | OpenID Connect tokens (`authelia`, `neon-auth`; forward-auth is incompatible), OPA's decision API (`POST /v1/data/uc/authz`, served by `opa` and by `olai-pdp` in the stack) |
 | `unity-catalog-rs` | policy | olai-auth's `/v1/authorize`, served by `olai-pdp` (OPA doesn't serve it: incompatible) |
 
 Manifests before version 7 configured sign-in and policy on the gateway
@@ -596,10 +596,24 @@ Manifests before version 7 configured sign-in and policy on the gateway
 
 ### Identity and policy at the gateway
 
-- **Authentication**: identity fronts every
-  API and UI route on the shared listener with Authelia forward-auth. Authelia's
-  asserted identity reaches upstreams as `Remote-User` / `Remote-Email` / `Remote-Name` /
-  `Remote-Groups`. Client-supplied copies are stripped before any check runs.
+- **Authentication**: identity fronts every API and UI route on the shared listener with
+  OpenID Connect. With Authelia (the default outside Neon) the gateway runs the
+  authorization code flow against it (Envoy's `oauth2` filter, session cookies) and verifies
+  every request's JWT access token (`jwt_authn`: signature, `iss`, `aud`, expiry). API
+  clients send an Authelia access token as `Authorization: Bearer`; scripts and jobs get one
+  from Authelia's client-credentials client (`trestle-service`). The verified claims reach
+  upstreams as `Remote-User` (`preferred_username`) / `Remote-Email` / `Remote-Name` /
+  `Remote-Groups` (comma-joined). Client-supplied copies are stripped before any check runs.
+  Authelia still serves forward-auth (`ext_authz`, the same headers) to a provider-agnostic
+  gateway that asks for it.
+- **Authelia as the issuer**: its issuer is `https://<env>.localhost:<port>/authelia`. The
+  gateway routes its pages and endpoints there (sign-in off on that route), holds
+  `<env>.localhost` as a network alias, and also listens on the host port in the container,
+  so services in the stack fetch its discovery document and keys at the URL browsers use,
+  trusting the gateway's CA. Its signing key and its clients' secret digests are minted
+  into the `authelia-keys` volume by a one-shot; `OIDC_HMAC_SECRET`,
+  `OIDC_GATEWAY_CLIENT_SECRET`, `OIDC_SERVICE_CLIENT_SECRET` and `OIDC_COOKIE_KEY` are
+  minted once per environment and passed by name, never written to the render.
 - **Managing users**: with identity on, accounts live in `modules/authelia/users.yml`, and a step
   in the environment's deployment `README.md` explains how to edit them: add a block per user with an
   argon2id password hash, then `docker compose restart authelia`. The file starts with one
@@ -608,7 +622,8 @@ Manifests before version 7 configured sign-in and policy on the gateway
   Environments rendered before the file moved had it at the root; the next render moves that
   copy into place.
 - **HTTPS under auth**: Authelia only issues sessions for a dotted cookie domain on a secure
-  origin, so with auth on the shared listener serves `https://<env>.localhost:<port>` from
+  origin (and OpenID Connect needs HTTPS), so with auth on the shared listener serves
+  `https://<env>.localhost:<port>` from
   the host (browsers resolve `*.localhost` to loopback; no `/etc/hosts` entry needed). The
   certificate comes from the gateway's local CA. Fetch it with
   `docker compose cp gateway-certs:/certs/ca.pem .` and trust it in your browser, or pass
@@ -625,24 +640,34 @@ Manifests before version 7 configured sign-in and policy on the gateway
 ### Unity Catalog (OSS) and a policy engine
 
 With identity and policy on, `unity-catalog-oss` (0.8 or later) authorizes its callers
-(`server.authorization=enable`). It trusts the gateway's OpenID Connect issuer
-(`UC_SERVER_ALLOWED_ISSUERS`, `…_JWKS_URIS`, `…_AUDIENCES`): a client exchanges its token for
-one of Unity Catalog's own at `/api/1.0/unity-control/auth/tokens`, as a Unity Catalog user an
-admin added first. Every privilege check then goes to the engine over OPA's decision API
-(`server.authorization.provider=opa`), and Unity Catalog's own grants don't decide.
+(`server.authorization=enable`), with Authelia in a local stack or Neon Auth on a branch. It
+trusts the gateway's OpenID Connect issuer (`UC_SERVER_ALLOWED_ISSUERS`, `…_JWKS_URIS`,
+`…_AUDIENCES`): a client exchanges its token for one of Unity Catalog's own at
+`/api/1.0/unity-control/auth/tokens`, as a Unity Catalog user that already exists (by the
+token's `email`, else its client id as the user's external id). Every privilege check then
+goes to the engine over OPA's decision API (`server.authorization.provider=opa`), and Unity
+Catalog's own grants don't decide.
 
 - `opa` answers at `http://opa:8181/v1/data/uc/authz` from `policies/uc_authz.rego`, which
   **allows everything** until you replace it. It is written once and then yours, like
   `authz.rego`. OPA's REST API answers only that decision and `/health`
   (`system_authz.rego`, re-rendered), so nothing on the network can read or replace policies.
-- The server's probe moves to its observability port (`/readyz` on 8090), and
-  `unitycatalog-storage` registers storage as `admin`, with a token the
-  `unitycatalog-admin-token` one-shot signs (`bin/uc-admin-token`). The server's signing key
-  stays in the `unitycatalog-conf` volume.
-- The deployment `README.md` gets a step to add users (`bin/uc … user create`).
+- The server's probe moves to its observability port (`/readyz` on 8090). The server makes
+  its own `admin`, which can't sign in with an identity provider's token, so the bootstrap
+  signs in as it with a token the `unitycatalog-admin-token` one-shot signs
+  (`bin/uc-admin-token`): `unitycatalog-storage` registers storage, and `unitycatalog-users`
+  adds the identity provider's users. The server's signing key stays in the
+  `unitycatalog-conf` volume.
+- With Authelia, `unitycatalog-users` adds every enabled account in
+  `modules/authelia/users.yml` (by email) and the service client (external id
+  `trestle-service`) on every `up`. The server trusts the gateway's CA and resolves the
+  `*.localhost` issuer through the JDK (its HTTP client would resolve it to loopback). With
+  Neon Auth the deployment `README.md` gets a step to add users (`bin/uc … user create`).
+- Through the gateway a caller presents the identity provider's token, which Unity Catalog
+  doesn't accept: call it with a Unity Catalog token in the network (or as a function).
 
-Sign-in is OpenID Connect only for now: with Authelia (forward-auth) the integrations are
-incompatible and the server stays open.
+A forward-auth provider asserts identity only in headers, which Unity Catalog doesn't read:
+with one, the integrations are incompatible and the server stays open.
 
 ### A decision point for services: `olai-pdp`
 
@@ -669,11 +694,16 @@ API, and the gateway over `ext_authz`.
   request until you replace it). It presents the minted `AUTHZ_TOKEN_GATEWAY` in the call's
   metadata (`ProtocolOffer::bearer`). `envoy.yaml` holds only a placeholder
   (`@AUTHZ_TOKEN_GATEWAY@`), which the gateway's start command fills from its environment, so
-  the secret is never written to the render. With OpenID Connect sign-in the decision point
-  verifies the forwarded token again (`PDP_EXT_AUTHZ_JWT_*`).
+  the secret is never written to the render. With Neon Auth's EdDSA tokens the decision
+  point verifies the forwarded token again (`PDP_EXT_AUTHZ_JWT_*`). It verifies EdDSA only,
+  so with Authelia's RS256 tokens it takes the identity headers the gateway set from the
+  token it verified.
 - **Principals.** In the stack there is no Neon Auth user source, so the decision point decides
   for the identities its callers assert as bare users (`PDP_UNRESOLVED_PRINCIPALS=user`),
-  matched by id: `Lakehouse::User::"admin"` is Unity Catalog's admin.
+  matched by id: `Lakehouse::User::"admin"` is Unity Catalog's admin, `"demo"` Authelia's demo
+  user at the gateway, `"trestle-service"` its service client in Unity Catalog. It resolves
+  principals only from Neon Auth's users, not from verified token claims or a trusted
+  caller's assertion, so the setting stays until breakwater's decision point can.
 - **As a Neon Function** (slug `authz`, `${AUTHZ_FUNCTION_URL}`), its deployment
   brings the policies, and the token is a named function secret.
 - **Reachability.** A function can't call a container. A `unity-catalog-rs`
@@ -684,7 +714,8 @@ API, and the gateway over `ext_authz`.
 
 Dedicated listeners are not gated by default: resource backends (object stores) and UIs with
 their own login (PuppyGraph) stay open. An endpoint opts in with `RouteOptions::gated`
-(`rivers` does): its listener then gets the same forward-auth and HTTPS as the shared one.
+(`rivers` does): its listener then gets the same sign-in and HTTPS as the shared one, and
+its origin is one of the gateway client's callbacks.
 
 ## Environments without a gateway
 
