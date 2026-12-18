@@ -15,7 +15,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 use crate::catalog::module::{ModuleId, ResolvedKnobs, StackFacts, TemplateError};
+use crate::model::platform::{ActiveIntegration, PlatformFeature};
 use crate::plan::hosted::HostedStepView;
 use crate::target::TargetId;
 
@@ -140,8 +143,9 @@ pub struct RenderedStep {
 
 /// What a [`DeployStepSpec`]'s templates read, as MiniJinja globals: `env_name`, `target`,
 /// `module` (absent for a target's step), `knobs`, `objects` (the resource names the module
-/// provisions), `stack` (see [`StackFacts`]), and `hosted` (a hosted provider's
-/// [`HostedStepView`]).
+/// provisions), `stack` (see [`StackFacts`]), `hosted` (a hosted provider's
+/// [`HostedStepView`]), and `integrations` (the module's active platform-feature
+/// integrations, as its templates read them: `{% if integrations.policy %}`).
 ///
 /// Unlike a module's [`RenderCtx`](crate::RenderCtx) it carries no connections: those hold
 /// resolved secrets, and a step must never contain one.
@@ -165,7 +169,13 @@ pub struct DeployCtx<'a> {
     pub stack: &'a StackFacts,
     /// A hosted provider's resource, as steps see it.
     pub hosted: Option<HostedStepView>,
+    /// The module's active platform-feature integrations, by feature (empty for a target's
+    /// step).
+    pub integrations: &'a BTreeMap<PlatformFeature, ActiveIntegration>,
 }
+
+/// No integrations, for a step that has none (see [`DeployCtx::integrations`]).
+pub(crate) static NO_INTEGRATIONS: BTreeMap<PlatformFeature, ActiveIntegration> = BTreeMap::new();
 
 /// The `shell` template filter: `value` as one shell word. A value holding a `${VAR}`
 /// reference is double-quoted with `"`, `\` and `` ` `` escaped, so the shell expands the
@@ -209,6 +219,7 @@ mod tests {
             objects: &["a".into(), "b".into()],
             stack: &StackFacts::default(),
             hosted: None,
+            integrations: &NO_INTEGRATIONS,
         };
         let step = DeployStepSpec::new(
             "x",

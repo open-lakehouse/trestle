@@ -213,8 +213,12 @@ fn check_one_provider_per_feature(
 }
 
 /// Run the augment phase (see the [module docs](self)) on a
-/// [normalized](normalize_platform) selection. Errors with [`PlanError::PolicyRequiresIdentity`]
-/// when policy is on without identity.
+/// [normalized](normalize_platform) selection.
+///
+/// Policy needs neither identity nor the gateway here: each module's integration says what it
+/// needs ([`IntegrationSpec::requires`](crate::IntegrationSpec::requires)), so the gateway's
+/// check stays off without sign-in while a service that authenticates its own callers still
+/// asks the engine.
 ///
 /// With the gateway off, `emulating` still adds it: some module in the graph emulates public
 /// hostnames, which only the gateway's in-network TLS listener answers (see
@@ -229,14 +233,6 @@ pub(super) fn augment<'a>(
     injecting: bool,
 ) -> Result<Augmented<'a>, PlanError> {
     let platform = platform_providers(selection, catalog)?;
-    if let (Some(module), None) = (
-        platform.get(&PlatformFeature::Policy),
-        platform.get(&PlatformFeature::Identity),
-    ) {
-        return Err(PlanError::PolicyRequiresIdentity {
-            module: module.clone(),
-        });
-    }
     check_one_provider_per_feature(selection, &platform, catalog)?;
     if !selection.gateway.enabled {
         require_no_gateway_features(selection, &platform, catalog, ctx)?;
@@ -283,8 +279,8 @@ pub(super) fn augment<'a>(
 }
 
 /// Reject a gateway-less selection that asks for something only the gateway provides: identity
-/// or policy, an app upstream (the gateway's catch-all), or a `gateway`-role module selected
-/// explicitly. Emulated public hostnames are only known once the graph is resolved, so the route
+/// (sign-in), an app upstream (the gateway's catch-all), or a `gateway`-role module selected
+/// explicitly. Policy isn't one: services ask the engine themselves. Emulated public hostnames are only known once the graph is resolved, so the route
 /// phase checks those.
 fn require_no_gateway_features(
     selection: &Selection,
@@ -300,10 +296,8 @@ fn require_no_gateway_features(
     {
         return required(format!("selecting the gateway module `{module}`"));
     }
-    for feature in [PlatformFeature::Identity, PlatformFeature::Policy] {
-        if platform.contains_key(&feature) {
-            return required(feature.to_string());
-        }
+    if platform.contains_key(&PlatformFeature::Identity) {
+        return required(PlatformFeature::Identity.to_string());
     }
     if ctx.app.is_some() {
         return required("an app upstream".into());

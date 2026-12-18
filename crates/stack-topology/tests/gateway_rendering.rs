@@ -305,21 +305,20 @@ fn selecting_opa_checks_every_request_after_forward_auth() {
 }
 
 #[test]
-fn opa_with_auth_explicitly_off_is_rejected() {
+fn opa_with_auth_explicitly_off_leaves_the_gateway_unchecked() {
+    // The gateway decides on the identity sign-in asserts: without sign-in it doesn't ask the
+    // engine, which still runs for the services that do.
     let knobs = BTreeMap::from([(
         ModuleId::from("envoy"),
         BTreeMap::from([("auth".to_string(), "false".to_string())]),
     )]);
-    let err = baseline_catalog()
+    let p = baseline_catalog()
         .plan(&with_opa(knobs), &PlanCtx::default())
-        .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            olai_stack_topology::PlanError::PolicyRequiresIdentity { .. }
-        ),
-        "{err}"
-    );
+        .unwrap();
+    assert!(p.graph.module(&ModuleId::from("opa")).is_some());
+    assert!(p.gateway.policy.is_none());
+    let envoy = render_all(&p).unwrap().envoy;
+    assert!(!envoy.contains("ext_authz.policy"), "{envoy}");
 }
 
 #[test]

@@ -67,7 +67,23 @@ default policy lets any signed-in user read and lets the `writers` or `admins` g
 `trestle env render` writes `users.yml` only when it doesn't exist yet, so your edits survive
 re-renders. To start over from the demo account, delete the file and render again.
 
-### 2. Set Unity Catalog's credential encryption key (`unity-catalog-oss`)
+### 2. Write your authorization policies (`opa`)
+
+Open Policy Agent decides with the Rego policies in `policies/`. trestle writes them once, beside
+`compose.yaml`, and never overwrites them, so they are yours to edit. Delete a file and render
+again to get the default back.
+
+- `policies/authz.rego` (package `envoy.authz`) decides every request the gateway forwards,
+  after sign-in. By default any signed-in user may read, and only `writers` and `admins` may
+  write.
+- `policies/uc_authz.rego` (package `uc.authz`) answers Unity Catalog's privilege checks
+  (`POST /v1/data/uc/authz`). By default it **allows everything**, so the catalog works out
+  of the box. Replace it with your own rules before anyone else can reach the catalog.
+
+Each has a `*_test.rego` beside it. Check your changes with `opa test policies/`, then restart the
+engine with `docker compose restart opa` so it loads them.
+
+### 3. Set Unity Catalog's credential encryption key (`unity-catalog-oss`)
 
 Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's
 keys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the
@@ -84,7 +100,7 @@ export UC_SERVER_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 own (`<target>` is the workspace or environment, as for any `trestle var set`):
 `openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.
 
-### 3. Set the AI Gateway's key passphrase (`mlflow`)
+### 4. Set the AI Gateway's key passphrase (`mlflow`)
 
 MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from
 `MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose
@@ -104,7 +120,7 @@ An environment made before the passphrase was required sealed its keys under
 `lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow
 UI and let the next start store them again.
 
-### 4. Set the services' own credentials
+### 5. Set the services' own credentials
 
 The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.
 
@@ -135,7 +151,7 @@ Do this before the first start. Services keep the credentials they first started
 
 ## Start
 
-### 5. Start the stack
+### 6. Start the stack
 
 Start every service and wait until each one is healthy:
 
@@ -147,7 +163,7 @@ The gateway then serves the stack at <https://authorized.localhost:9080>. [LAYOU
 
 ## Verify
 
-### 6. Find the AI Gateway's traces (`mlflow`)
+### 7. Find the AI Gateway's traces (`mlflow`)
 
 Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is
 recorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named
@@ -159,7 +175,7 @@ The server logs `Failed to send trace to MLflow backend: When an mlflow-artifact
 supplied, …` for each call. That warning is harmless: MLflow has already stored the trace's
 spans in its database and only fails to write an extra copy to artifact storage.
 
-### 7. Trust the gateway's local certificate authority
+### 8. Trust the gateway's local certificate authority
 
 The gateway serves HTTPS with a certificate from a CA minted for this environment. Copy it out, then add it to your browser or pass it to `curl --cacert`:
 

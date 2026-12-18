@@ -19,6 +19,17 @@ import urllib.request
 API = "http://unitycatalog:8080/api/2.1/unity-catalog"
 READY = pathlib.Path("/tmp/registered")
 STORAGE = "/run/secrets/storage.txt"
+{%- if integrations.identity and integrations.policy and stack.gateway_oidc %}
+# The server authorizes its callers: register as its admin, with the token
+# `unitycatalog-admin-token` signed.
+HEADERS = {
+    "Content-Type": "application/json",
+    "Authorization": "Bearer "
+    + pathlib.Path("/unitycatalog-conf/admin-token").read_text().strip(),
+}
+{%- else %}
+HEADERS = {"Content-Type": "application/json"}
+{%- endif %}
 
 
 def call(method: str, path: str, body: dict | None = None) -> int:
@@ -26,7 +37,7 @@ def call(method: str, path: str, body: dict | None = None) -> int:
         API + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=HEADERS,
     )
     try:
         with urllib.request.urlopen(request) as response:

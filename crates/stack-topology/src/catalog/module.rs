@@ -1140,6 +1140,11 @@ pub struct StackFacts {
 pub struct GatewayOidc {
     /// The identity provider.
     pub provider: ModuleId,
+    /// The provider's issuer (its tokens' `iss`), so a service can verify the same tokens: a
+    /// `${VAR}` reference until the plan has secrets.
+    pub issuer: String,
+    /// The JWKS the provider's tokens verify against, like [`issuer`](Self::issuer).
+    pub jwks_uri: String,
     /// The origin browsers reach the gateway at (`https://<env>.localhost:<port>`), which the
     /// provider must trust.
     pub origin: String,
@@ -1494,6 +1499,19 @@ pub trait Module: Send + Sync {
     fn helpers_in(&self, knobs: &ResolvedKnobs) -> Cow<'_, [HelperService]> {
         let _ = knobs;
         Cow::Borrowed(&self.provides().helpers)
+    }
+    /// The helper containers this module renders with the resolved `knobs`, its active
+    /// platform-feature `integrations` and the `stack` facts, as its fragment sees them.
+    /// Defaults to [`helpers_in`](Self::helpers_in); a module overrides it when an integration
+    /// turns a helper on or off.
+    fn helpers_with(
+        &self,
+        knobs: &ResolvedKnobs,
+        integrations: &BTreeMap<crate::PlatformFeature, crate::ActiveIntegration>,
+        stack: &StackFacts,
+    ) -> Cow<'_, [HelperService]> {
+        let _ = (integrations, stack);
+        self.helpers_in(knobs)
     }
     /// The public hostnames this module emulates with the resolved `knobs`. Defaults to
     /// [`Provides::impersonated_hosts`]; a module overrides it when a knob turns the emulation

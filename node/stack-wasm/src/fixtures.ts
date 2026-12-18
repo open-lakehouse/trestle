@@ -866,9 +866,26 @@ export const FIXTURE_CATALOG: CatalogDto = {
           name: "unitycatalog-mounts",
           kind: "init",
         },
+        {
+          name: "unitycatalog-admin-token",
+          kind: "init",
+        },
       ],
       hosted: null,
       api: "unity-catalog",
+      integrations: [
+        {
+          feature: "identity",
+          protocols: ["oidc-jwt"],
+          requires: ["policy"],
+          note: "Unity Catalog verifies the identity provider's OpenID Connect tokens itself",
+        },
+        {
+          feature: "policy",
+          protocols: ["opa-decision-http"],
+          requires: ["identity"],
+        },
+      ],
     },
     {
       id: "unity-catalog-rs",
@@ -1315,7 +1332,8 @@ export const FIXTURE_CATALOG: CatalogDto = {
       id: "opa",
       model: "openPolicyAgent",
       display_name: "Open Policy Agent",
-      summary: "Rego authorization for every gateway request, after sign-on.",
+      summary:
+        "Rego authorization for gateway requests after sign-in, and for Unity Catalog's privilege checks.",
       category: "gateway",
       provider_of: "policy",
       requires: [],
@@ -1364,6 +1382,11 @@ export const FIXTURE_CATALOG: CatalogDto = {
         {
           protocol: "envoy-ext-authz-grpc",
           endpoint: "grpc",
+        },
+        {
+          protocol: "opa-decision-http",
+          endpoint: "http",
+          path: "/v1/data/uc/authz",
         },
       ],
       integrations: [
@@ -1661,7 +1684,8 @@ export const FIXTURE_PLAN: PlanResult = {
         model: "openPolicyAgent",
         kind: "component",
         display_name: "Open Policy Agent",
-        summary: "Rego authorization for every gateway request, after sign-on.",
+        summary:
+          "Rego authorization for gateway requests after sign-in, and for Unity Catalog's privilege checks.",
         category: "gateway",
         role: "policy",
         placement: "container:opa",
@@ -2078,6 +2102,15 @@ export const FIXTURE_PLAN: PlanResult = {
         },
         endpoints: [
           {
+            id: "http",
+            scheme: "http",
+            internal_port: 8181,
+            intent: {
+              kind: "internal",
+            },
+            rewrite: "inherit",
+          },
+          {
             id: "grpc",
             scheme: "grpc",
             internal_port: 9191,
@@ -2312,6 +2345,15 @@ export const FIXTURE_PLAN: PlanResult = {
     {
       order: 2,
       phase: "configure",
+      module: "opa",
+      id: "policies",
+      title: "Write your authorization policies",
+      instructions:
+        "Open Policy Agent decides with the Rego policies in `policies/`. trestle writes them once, beside\n`compose.yaml`, and never overwrites them, so they are yours to edit. Delete a file and render\nagain to get the default back.\n\n- `policies/authz.rego` (package `envoy.authz`) decides every request the gateway forwards,\n  after sign-in. By default any signed-in user may read, and only `writers` and `admins` may\n  write.\n- `policies/uc_authz.rego` (package `uc.authz`) answers Unity Catalog's privilege checks\n  (`POST /v1/data/uc/authz`). By default it **allows everything**, so the catalog works out\n  of the box. Replace it with your own rules before anyone else can reach the catalog.\n\nEach has a `*_test.rego` beside it. Check your changes with `opa test policies/`, then restart the\nengine with `docker compose restart opa` so it loads them.",
+    },
+    {
+      order: 3,
+      phase: "configure",
       module: "unity-catalog-oss",
       id: "credential-key",
       title: "Set Unity Catalog's credential encryption key",
@@ -2319,7 +2361,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Unity Catalog seals the secrets of the storage credentials it stores (an S3-compatible store's\nkeys) with a key read from `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` in the environment of the\nprocess that starts the stack. Compose passes it through to the server, and it is never written\ninto this directory. When the server registers an S3-compatible store, the stack doesn't start\nwithout it. The key is 32 random bytes, base64. Generate one once and keep it: secrets sealed\nunder one can't be read with another.\n\n```sh\nexport UC_SERVER_CREDENTIAL_ENCRYPTION_KEY=\"$(openssl rand -base64 32)\"\n```\n\n`trestle up` generates one the first time and keeps it in this machine's keychain. To set your\nown (`<target>` is the workspace or environment, as for any `trestle var set`):\n`openssl rand -base64 32 | trestle var set <target> --secret UC_SERVER_CREDENTIAL_ENCRYPTION_KEY`.",
     },
     {
-      order: 3,
+      order: 4,
       phase: "configure",
       module: "mlflow",
       id: "kek",
@@ -2328,7 +2370,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "MLflow seals the provider keys and tokens its AI Gateway stores with a passphrase, read from\n`MLFLOW_CRYPTO_KEK_PASSPHRASE` in the environment of the process that starts the stack. Compose\npasses it through to the server; it is never written into this directory, and without it the\nstack doesn't start. Generate one once and keep it: keys sealed under it can't be read with\nanother.\n\n```sh\nexport MLFLOW_CRYPTO_KEK_PASSPHRASE=\"$(openssl rand -base64 32)\"\n```\n\nWith trestle's state store, keep it in the keychain instead (`<target>` is the workspace or\nenvironment, as for any `trestle var set`):\n`openssl rand -base64 32 | trestle var set <target> --secret MLFLOW_CRYPTO_KEK_PASSPHRASE`.\n\nAn environment made before the passphrase was required sealed its keys under\n`lakehouse-dev-kek`: set that value to keep them, or delete the gateway's secrets in the MLflow\nUI and let the next start store them again.",
     },
     {
-      order: 4,
+      order: 5,
       phase: "configure",
       id: "local-credentials",
       title: "Set the services' own credentials",
@@ -2336,7 +2378,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "The services the stack runs use these credentials. Unless `secrets.env` sets them, they are fixed development values, the same in every environment.\n\n| Credential | Name in `secrets.env` |\n| --- | --- |\n| Postgres superuser password | `LOCAL_POSTGRES_PASSWORD` |\n| RustFS root access key | `LOCAL_RUSTFS_ACCESS_KEY` |\n| RustFS root secret key | `LOCAL_RUSTFS_SECRET_KEY` |\n| Authelia session secret | `LOCAL_AUTHELIA_SESSION_SECRET` |\n| Authelia storage encryption key | `LOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY` |\n| Authelia identity-verification JWT secret | `LOCAL_AUTHELIA_JWT_SECRET` |\n\nTo replace them with random ones, add them to `secrets.env` and render again. Rendering writes each value into every file that uses it (`.env`, `modules/*/.env/`, `modules/*/secrets/`, all git-ignored):\n\n```bash\ncat >> secrets.env <<EOF\nLOCAL_POSTGRES_PASSWORD=$(openssl rand -hex 32)\nLOCAL_RUSTFS_ACCESS_KEY=$(openssl rand -hex 10)\nLOCAL_RUSTFS_SECRET_KEY=$(openssl rand -hex 20)\nLOCAL_AUTHELIA_SESSION_SECRET=$(openssl rand -hex 32)\nLOCAL_AUTHELIA_STORAGE_ENCRYPTION_KEY=$(openssl rand -hex 32)\nLOCAL_AUTHELIA_JWT_SECRET=$(openssl rand -hex 32)\nEOF\ntrestle env render .\n```\n\nDo this before the first start. Services keep the credentials they first started with in their persisted data (under the data root, `.data/` by default), so a later change also needs that data removed, or the credential changed inside the service.",
     },
     {
-      order: 5,
+      order: 6,
       phase: "start",
       id: "up",
       title: "Start the stack",
@@ -2344,7 +2386,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Start every service and wait until each one is healthy:\n\n```bash\ndocker compose up -d --wait\n```\n\nThe gateway then serves the stack at <https://lakehouse.localhost:9080>. [LAYOUT.md](LAYOUT.md) lists every route and address.",
     },
     {
-      order: 6,
+      order: 7,
       phase: "verify",
       module: "mlflow",
       id: "traces",
@@ -2353,7 +2395,7 @@ export const FIXTURE_PLAN: PlanResult = {
         "Each call through the AI Gateway (`/ai-gateway/…` at the gateway, see [LAYOUT.md](LAYOUT.md)) is\nrecorded as a trace in MLflow. The traces of an endpoint go to its own experiment, named\n`gateway/<endpoint>` (e.g. `gateway/claude-opus-5-5`), not to `Default`: open it under\n**Experiments**, then **Traces**. The `mlflow-gateway-init` job creates every endpoint with\ntracing on, and turns it back on at each start if it was switched off.\n\nThe server logs `Failed to send trace to MLflow backend: When an mlflow-artifacts URI was\nsupplied, …` for each call. That warning is harmless: MLflow has already stored the trace's\nspans in its database and only fails to write an extra copy to artifact storage.",
     },
     {
-      order: 7,
+      order: 8,
       phase: "verify",
       id: "trust",
       title: "Trust the gateway's local certificate authority",
@@ -2393,6 +2435,21 @@ export const FIXTURE_PLAN: PlanResult = {
       state: "active",
       protocol: "otlp-grpc",
       endpoint: "http://jaeger:4317",
+    },
+    {
+      module: "unity-catalog-oss",
+      feature: "identity",
+      provider: "authelia",
+      state: "incompatible",
+      reason:
+        "`authelia` doesn't serve oidc-jwt; Unity Catalog verifies the identity provider's OpenID Connect tokens itself",
+    },
+    {
+      module: "unity-catalog-oss",
+      feature: "policy",
+      provider: "opa",
+      state: "incompatible",
+      reason: "it needs its identity integration on too",
     },
   ],
 };

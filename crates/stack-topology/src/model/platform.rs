@@ -86,8 +86,10 @@ pub struct PlatformSelection {
     /// Sign-in, enforced by the gateway. Needs the gateway.
     #[serde(default, with = "choice", skip_serializing_if = "Option::is_none")]
     pub identity: Option<FeatureChoice>,
-    /// An authorization policy engine. Needs [`identity`](Self::identity): a policy decides on
-    /// the identity sign-in asserts.
+    /// An authorization policy engine, which the gateway and capable services ask. It needs
+    /// neither the gateway nor [`identity`](Self::identity) to be on: each integration says
+    /// what it needs (the gateway's decides on the identity sign-in asserts, so it needs its
+    /// identity integration too).
     #[serde(default, with = "choice", skip_serializing_if = "Option::is_none")]
     pub policy: Option<FeatureChoice>,
     /// A tracing backend services export their traces to.
@@ -176,6 +178,10 @@ pub mod protocol {
     pub const ENVOY_EXT_AUTHZ_GRPC: &str = "envoy-ext-authz-grpc";
     /// olai-auth's policy-decision API (`POST /v1/authorize`).
     pub const OLAI_AUTHORIZE: &str = "olai-authorize";
+    /// The Open Policy Agent decision API: `POST /v1/data/<package path>` with `{"input": …}`,
+    /// answered `{"result": …}`. The offer's path names the package, so a consumer gets the
+    /// whole decision URL as its endpoint.
+    pub const OPA_DECISION_HTTP: &str = "opa-decision-http";
     /// OTLP over gRPC.
     pub const OTLP_GRPC: &str = "otlp-grpc";
     /// OTLP over HTTP (protobuf), at the traces path.

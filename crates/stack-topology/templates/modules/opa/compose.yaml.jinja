@@ -1,29 +1,39 @@
-# Open Policy Agent — the gateway's authorization policy engine (Envoy ext_authz over gRPC).
-# Envoy consults it for every request on the shared listener after Authelia authenticates it.
+# Open Policy Agent, the stack's authorization policy engine. Envoy consults it over ext_authz
+# gRPC for every request on the shared listener, after sign-in. Services that authorize their
+# own callers (Unity Catalog) ask its REST decision API.
 services:
   opa:
     image: {{ knobs.image }}
     restart: unless-stopped
-    # The REST API stays on loopback; only the ext_authz gRPC port is reachable in-network.
+    # The REST API and the ext_authz gRPC port, both in-network only. `system_authz.rego`
+    # limits the REST API to decisions and health: no policy or data reads or writes.
     command:
       - "run"
       - "--server"
-      - "--addr=localhost:8181"
+      - "--addr=0.0.0.0:8181"
+      - "--authorization=basic"
       - "--config-file=/config/config.yaml"
       - "--log-level={{ knobs.log_level }}"
       - "/policies"
     configs:
       - source: opa_config
         target: /config/config.yaml
+      - source: opa_system_authz
+        target: /policies/system_authz.rego
       - source: opa_policy
         target: /policies/authz.rego
       - source: opa_policy_test
         target: /policies/authz_test.rego
+      - source: opa_uc_policy
+        target: /policies/uc_authz.rego
+      - source: opa_uc_policy_test
+        target: /policies/uc_authz_test.rego
     expose:
+      - "8181"
       - "9191"
     healthcheck:
       # OPA's `/health?plugins` (200 once the policies are loaded and the ext_authz plugin is up),
-      # on the loopback REST API. The image is distroless, so OPA's own `http.send` probes it:
+      # on the REST API. The image is distroless, so OPA's own `http.send` probes it:
       # the query is undefined, failing `--fail`, unless the status is 200.
       test:
         - "CMD"

@@ -1,4 +1,5 @@
 # Unity Catalog
+{%- set authorizes = integrations.identity and integrations.policy and stack.gateway_oidc %}
 services:
 {%- if connections.relational_db %}
   # One-shot: set up or upgrade the metadata schema, then exit. From UC 0.8 the server never
@@ -42,6 +43,10 @@ services:
     # The server ignores SIGTERM as PID 1.
     init: true
     restart: unless-stopped
+{%- if authorizes %}
+    # Probes answer on the observability port without a token.
+    command: ["./bin/start-uc-server", "--obs-port", "8090"]
+{%- endif %}
 {%- set writable = knobs.writable_mounts and knobs.extra_mounts %}
 {%- if dependencies or writable or connections.relational_db %}
     depends_on:
@@ -68,18 +73,31 @@ services:
 {%- endif %}
 {%- set obj = connections.object_store[0] if connections.object_store else none %}
 {%- set trust = obj.tls_trust if obj else none %}
-{%- if connections.object_store or trust %}
+{%- if connections.object_store or trust or authorizes %}
     environment:
+{%- if connections.object_store %}
       # Seals the storage credentials' secrets UC stores (32 random bytes, base64). Passed
       # through from the process that starts the stack, never written here.
       UC_SERVER_CREDENTIAL_ENCRYPTION_KEY:
+{%- endif %}
 {%- if trust %}
       # Trust the gateway's local CA, which answers the AWS STS/S3 hostnames UC calls.
       JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore={{ trust.jvm_truststore }} -Djavax.net.ssl.trustStorePassword={{ trust.jvm_truststore_password }}
 {%- endif %}
+{%- if authorizes %}
+      # The identity provider whose tokens the server exchanges for its own: the gateway's.
+      UC_SERVER_ALLOWED_ISSUERS: "{{ stack.gateway_oidc.issuer }}"
+      UC_SERVER_ALLOWED_JWKS_URIS: "{{ stack.gateway_oidc.jwks_uri }}"
+      UC_SERVER_AUDIENCES: "{{ stack.gateway_oidc.audiences | join(",") }}"
 {%- endif %}
-{%- if trust or knobs.extra_mounts %}
+{%- endif %}
+{%- if trust or knobs.extra_mounts or authorizes %}
     volumes:
+{%- if authorizes %}
+      # Keeps the key the server signs its tokens with (generated on first start) across
+      # restarts, so tokens stay valid, and shares it with `unitycatalog-admin-token`.
+      - unitycatalog-conf:/home/unitycatalog/etc/conf
+{%- endif %}
 {%- if trust %}
       - {{ trust.volume }}:{{ trust.mount_path }}:ro
 {%- endif %}
@@ -99,7 +117,11 @@ services:
 {%- endif %}
     healthcheck:
       test:
+{%- if authorizes %}
+        ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8090/readyz || exit 1"]
+{%- else %}
         ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/api/2.1/unity-catalog/catalogs || exit 1"]
+{%- endif %}
       interval: 10s
       timeout: 5s
       retries: 12
@@ -123,7 +145,32 @@ services:
       - {{ mount | trim }}
 {%- endfor %}
 {%- endif %}
-{%- if knobs.storage_bootstrap == "api" and connections.object_store %}
+{%- set registers = knobs.storage_bootstrap == "api" and connections.object_store %}
+{%- if registers and authorizes %}
+
+  # One-shot: sign an admin token with the server's key (`bin/uc-admin-token`), once the server
+  # has created it, for `unitycatalog-storage` to register storage with. It stays in the
+  # server's configuration volume, readable only by the server's user and root.
+  unitycatalog-admin-token:
+{%- if knobs.build %}
+    build:
+      context: ./{{ knobs.build }}
+    pull_policy: build
+{%- endif %}
+    image: {{ knobs.image }}
+    init: true
+    restart: "no"
+    command: ["sh", "-c", "umask 077 && ./bin/uc-admin-token > etc/conf/admin-token"]
+    secrets:
+      - source: unitycatalog_server_properties
+        target: /home/unitycatalog/etc/conf/server.properties
+    volumes:
+      - unitycatalog-conf:/home/unitycatalog/etc/conf
+    depends_on:
+      unitycatalog:
+        condition: service_healthy
+{%- endif %}
+{%- if registers %}
 
   # Registers the object store in UC's database (a storage credential and an external location
   # per bucket, plus `default_catalog`), so server.properties carries at most the master
@@ -141,12 +188,26 @@ services:
       # What to register: it holds an S3-compatible store's keys.
       - source: unitycatalog_storage
         target: storage.txt
+{%- if authorizes %}
+    volumes:
+      # The admin token `unitycatalog-admin-token` signed.
+      - unitycatalog-conf:/unitycatalog-conf:ro
+    depends_on:
+      unitycatalog-admin-token:
+        condition: service_completed_successfully
+{%- else %}
     depends_on:
       unitycatalog:
         condition: service_healthy
+{%- endif %}
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/registered"]
       interval: 2s
       timeout: 3s
       retries: 30
+{%- endif %}
+{%- if authorizes %}
+
+volumes:
+  unitycatalog-conf:
 {%- endif %}

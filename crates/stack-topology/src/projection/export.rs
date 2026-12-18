@@ -324,7 +324,10 @@ fn containers(plan: &Plan) -> Vec<ContainerDto> {
         let Some(binding) = plan.bindings.get(module.id()) else {
             continue;
         };
-        for helper in module.helpers_in(&binding.knobs).iter() {
+        for helper in module
+            .helpers_with(&binding.knobs, &binding.integrations, &binding.stack)
+            .iter()
+        {
             out.push(ContainerDto {
                 name: helper.name.clone(),
                 component: component.to_string(),

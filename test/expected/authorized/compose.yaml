@@ -27,6 +27,12 @@ configs:
     file: ./policies/authz.rego
   opa_policy_test:
     file: ./policies/authz_test.rego
+  opa_system_authz:
+    file: ./modules/opa/system_authz.rego
+  opa_uc_policy:
+    file: ./policies/uc_authz.rego
+  opa_uc_policy_test:
+    file: ./policies/uc_authz_test.rego
   postgres_init:
     file: ./modules/postgres/init-databases.sh
   unitycatalog_bootstrap_storage:
