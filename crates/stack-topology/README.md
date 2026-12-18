@@ -586,7 +586,7 @@ baseline:
 | `envoy` (the gateway) | identity, policy (needs identity), observability | forward-auth, Envoy gRPC `ext_authz` (served by `opa`), OTLP/gRPC |
 | `opa` | observability | OTLP/gRPC (`distributed_tracing`) |
 | `omnigent`, `rivers` | identity, from the gateway's `Remote-*` headers | — |
-| `unity-catalog-oss` | identity and policy, each needing the other | OpenID Connect tokens (`neon-auth`; Authelia's forward-auth is incompatible), OPA's decision API (`POST /v1/data/uc/authz`, served by `opa`) |
+| `unity-catalog-oss` | identity and policy, each needing the other | OpenID Connect tokens (`neon-auth`; Authelia's forward-auth is incompatible), OPA's decision API (`POST /v1/data/uc/authz`, served by `opa` and by `olai-pdp` in the stack) |
 | `unity-catalog-rs` | policy | olai-auth's `/v1/authorize`, served by `olai-pdp` (OPA doesn't serve it: incompatible) |
 
 Manifests before version 7 configured sign-in and policy on the gateway
@@ -647,9 +647,10 @@ incompatible and the server stays open.
 ### A decision point for services: `olai-pdp`
 
 `olai-pdp` is breakwater's Cedar policy decision point
-(`ghcr.io/open-lakehouse/pdp`), serving olai-auth's `POST /v1/authorize`. Unlike
-`opa`, the gateway doesn't call it. A service that authorizes its own callers
-asks it directly: today `unity-catalog-rs`, with `policy = "olai-pdp"`.
+(`ghcr.io/open-lakehouse/pdp`), serving olai-auth's `POST /v1/authorize` and OPA's
+decision API. Unlike `opa`, the gateway doesn't call it. A service that authorizes
+its own callers asks it directly, with `policy = "olai-pdp"`: `unity-catalog-rs` over
+`/v1/authorize`, and `unity-catalog-oss` over OPA's decision API.
 
 - **In the stack** it runs as `http://olai-pdp:8080` on its own `authz`
   database, which a one-shot `pdp migrate` prepares. It decides with breakwater's
@@ -657,6 +658,14 @@ asks it directly: today `unity-catalog-rs`, with `policy = "olai-pdp"`.
   once and then yours. Unity Catalog's `UnityCatalog` namespace needs its schema
   fragments and policies there. Unity Catalog presents the minted
   `AUTHZ_TOKEN_UNITYCATALOG`.
+- **OPA's decision API** runs on a trusted listener,
+  `http://olai-pdp:8181/v1/data/uc/authz`, because Unity Catalog's Java server sends no
+  credential. The listener takes none and decides every check as `UCJAVA`, in the image's
+  privilege-level `UnityCatalogOpa` namespace, with `policies/olai-pdp-uc.cedar`. That file
+  allows everything until you replace it. The stack network is the listener's boundary, so
+  the offer is stack-only (`ProtocolOffer::in_stack`): a hosted `olai-pdp` doesn't serve it.
+  The decision point still resolves each caller to a Neon Auth user first and denies one it
+  can't find.
 - **As a Neon Function** (slug `authz`, `${AUTHZ_FUNCTION_URL}`), its deployment
   brings the policies, and the token is a named function secret.
 - **Reachability.** A function can't call a container. A `unity-catalog-rs`

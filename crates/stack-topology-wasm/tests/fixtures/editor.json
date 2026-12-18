@@ -1604,7 +1604,7 @@
             "knobs": [
               {
                 "advanced": true,
-                "default": "ghcr.io/open-lakehouse/pdp:0.0.2",
+                "default": "ghcr.io/open-lakehouse/pdp:0.0.3",
                 "help": "Container image reference (repository:tag or digest). Override to pin or test a different release.",
                 "key": "image",
                 "kind": {
@@ -1619,6 +1619,12 @@
               {
                 "endpoint": "http",
                 "protocol": "olai-authorize"
+              },
+              {
+                "endpoint": "opa",
+                "in_stack": true,
+                "path": "/v1/data/uc/authz",
+                "protocol": "opa-decision-http"
               }
             ],
             "provider_of": "policy",

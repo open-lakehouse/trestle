@@ -289,9 +289,10 @@ The PDP is the motivating example, so it's the first test:
   `${AUTHZ_FUNCTION_URL}`, which comes from the integration, so the deployment
   no longer derives it from its hostname. The token stays a named
   `function_secret`.
-- `opa` (ext_authz over gRPC, Envoy's protocol) stays an orchestrator-only
-  policy provider. An OPA-decision-API route for UC OSS and unitycatalog-rs is a
-  second protocol on `olai-pdp` (#484), with the same placement rules.
+- `opa` (ext_authz over gRPC, Envoy's protocol, and OPA's decision API) stays an
+  orchestrator-only policy provider. `olai-pdp` serves OPA's decision API too (#484), on a
+  trusted listener that takes no credential, so it offers it only in the stack
+  (`ProtocolOffer::in_stack`): a hosted `olai-pdp` is incompatible with UC OSS.
 
 ## Rendering per place
 

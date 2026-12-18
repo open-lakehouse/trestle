@@ -1415,7 +1415,7 @@ export const FIXTURE_CATALOG: CatalogDto = {
           kind: {
             kind: "string",
           },
-          default: "ghcr.io/open-lakehouse/pdp:0.0.2",
+          default: "ghcr.io/open-lakehouse/pdp:0.0.3",
           required: false,
           help: "Container image reference (repository:tag or digest). Override to pin or test a different release.",
           advanced: true,
@@ -1433,6 +1433,12 @@ export const FIXTURE_CATALOG: CatalogDto = {
         {
           protocol: "olai-authorize",
           endpoint: "http",
+        },
+        {
+          protocol: "opa-decision-http",
+          endpoint: "opa",
+          path: "/v1/data/uc/authz",
+          in_stack: true,
         },
       ],
     },

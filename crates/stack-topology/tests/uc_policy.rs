@@ -6,8 +6,9 @@ use std::path::Path;
 
 use olai_stack_topology::projection::export::{ExportMeta, Generator, plan_export};
 use olai_stack_topology::{
-    DistributionManifest, EnvManifest, FeatureChoice, IntegrationState, MaterializedOutput,
-    ModuleId, Plan, PlatformFeature, RELEASE_MANIFEST_FILE, Secrets, Selection, baseline_catalog,
+    DistributionManifest, EnvManifest, FeatureChoice, HostedConnection, HostedResource,
+    HostedVendor, IntegrationState, MaterializedOutput, ModuleId, Plan, PlatformFeature,
+    RELEASE_MANIFEST_FILE, Secrets, Selection, baseline_catalog,
 };
 
 const ISSUER: &str = "https://ep-example-123456.neonauth.eu-central-1.aws.neon.tech/neondb/auth";
@@ -208,6 +209,61 @@ fn forward_auth_sign_in_leaves_it_open() {
     ));
     // The gateway still asks OPA about every request.
     assert!(plan.gateway.policy.is_some());
+    let out = plan.materialize().unwrap();
+    assert!(file(&out, SERVER_PROPERTIES).contains("server.authorization=disable"));
+}
+
+#[test]
+fn it_asks_olai_pdp_on_its_trusted_listener() {
+    let plan = plan(&on_neon("olai-pdp"));
+    assert_eq!(
+        state(&plan, "unity-catalog-oss", PlatformFeature::Policy),
+        IntegrationState::Active {
+            protocol: "opa-decision-http".into(),
+            endpoint: Some("http://olai-pdp:8181/v1/data/uc/authz".into()),
+        }
+    );
+    let out = plan.materialize().unwrap();
+    assert!(file(&out, SERVER_PROPERTIES).lines().any(
+        |l| l == "server.authorization.opa.decision-url=http://olai-pdp:8181/v1/data/uc/authz"
+    ));
+    let policy = out
+        .files
+        .iter()
+        .find(|f| f.path == "policies/olai-pdp-uc.cedar")
+        .unwrap();
+    assert!(
+        policy.preserve
+            && policy
+                .contents
+                .contains("UnityCatalogOpa::Action::\"SELECT\"")
+    );
+    assert!(file(&out, "README.md").contains("Write the decision point's policies"));
+}
+
+#[test]
+fn a_hosted_decision_point_has_no_trusted_listener() {
+    // As a function its URL is public: there is no network to trust, and Unity Catalog's Java
+    // server sends no credential.
+    let mut manifest = on_neon("olai-pdp");
+    manifest.selection.modules.push(ModuleId::from("olai-pdp"));
+    manifest.selection.hosted.insert(
+        ModuleId::from("olai-pdp"),
+        HostedResource {
+            cloud: None,
+            site: None,
+            vendor: Some(HostedVendor::NeonFunction),
+            connection: HostedConnection::Function { url: None },
+        },
+    );
+    let plan = plan(&manifest);
+    assert_eq!(
+        state(&plan, "unity-catalog-oss", PlatformFeature::Policy),
+        IntegrationState::Incompatible {
+            reason: "`olai-pdp` serves opa-decision-http only in the stack, and it is hosted"
+                .into()
+        }
+    );
     let out = plan.materialize().unwrap();
     assert!(file(&out, SERVER_PROPERTIES).contains("server.authorization=disable"));
 }

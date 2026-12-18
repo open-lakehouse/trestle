@@ -205,6 +205,10 @@ pub struct ProtocolOffer {
     /// root.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// Served only where the provider runs in the stack, not where it is hosted: a listener
+    /// that takes no credential and trusts the stack network to admit only its callers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_stack: bool,
 }
 
 impl ProtocolOffer {
@@ -214,12 +218,19 @@ impl ProtocolOffer {
             protocol: protocol.into(),
             endpoint: endpoint.into(),
             path: String::new(),
+            in_stack: false,
         }
     }
 
     /// This offer, served at `path`.
     pub fn at(mut self, path: &str) -> Self {
         self.path = path.into();
+        self
+    }
+
+    /// This offer, served only in the stack (see [`in_stack`](Self::in_stack)).
+    pub fn in_stack(mut self) -> Self {
+        self.in_stack = true;
         self
     }
 }

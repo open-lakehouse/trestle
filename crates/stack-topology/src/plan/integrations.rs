@@ -105,7 +105,9 @@ pub(super) fn active_by_module(
 /// Resolve every module's integrations with the `platform` features' providers.
 ///
 /// `gateway` is the stack's gateway module, through which a
-/// [`via_gateway`](crate::IntegrationSpec::via_gateway) integration takes its feature. Errors
+/// [`via_gateway`](crate::IntegrationSpec::via_gateway) integration takes its feature. A
+/// provider `hosted` outside the stack doesn't serve its
+/// [`in_stack`](crate::ProtocolOffer::in_stack) offers. Errors
 /// with [`PlanError::UnknownIntegration`] for an opt-out naming a module that isn't in the
 /// graph or a feature it can't integrate with.
 pub(super) fn resolve_integrations(
@@ -114,6 +116,7 @@ pub(super) fn resolve_integrations(
     platform: &BTreeMap<PlatformFeature, ModuleId>,
     opt_outs: &BTreeMap<ModuleId, BTreeMap<PlatformFeature, bool>>,
     gateway: Option<&ModuleId>,
+    hosted: &dyn Fn(&ModuleId) -> bool,
 ) -> Result<Vec<Integration>, PlanError> {
     for (module, features) in opt_outs {
         let Some(node) = graph.module(module) else {
@@ -151,10 +154,15 @@ pub(super) fn resolve_integrations(
                 .get(id)
                 .and_then(|f| f.get(&spec.feature))
                 .is_some_and(|on| !on);
-            let offers = graph
+            let all_offers = graph
                 .module(provider)
                 .map(|p| p.provides().protocols.as_slice())
                 .unwrap_or_default();
+            let provider_hosted = hosted(provider);
+            let offers: Vec<_> = all_offers
+                .iter()
+                .filter(|o| !(o.in_stack && provider_hosted))
+                .collect();
             let state = if opted_out {
                 IntegrationState::Disabled
             } else if spec.via_gateway {
@@ -171,7 +179,19 @@ pub(super) fn resolve_integrations(
                         endpoint: None,
                     },
                     None => IntegrationState::Incompatible {
-                        reason: no_common_protocol(provider, &spec.protocols, spec.note.as_deref()),
+                        reason: match spec
+                            .protocols
+                            .iter()
+                            .find(|p| all_offers.iter().any(|o| &o.protocol == *p))
+                        {
+                            Some(protocol) => format!(
+                                "`{provider}` serves {protocol} only in the stack, and it is \
+                                 hosted"
+                            ),
+                            None => {
+                                no_common_protocol(provider, &spec.protocols, spec.note.as_deref())
+                            }
+                        },
                     },
                 }
             };

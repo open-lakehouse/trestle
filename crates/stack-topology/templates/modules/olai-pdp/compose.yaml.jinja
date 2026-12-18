@@ -1,5 +1,6 @@
-# olai-pdp: breakwater's Cedar policy decision point (olai-auth's `POST /v1/authorize`).
-# Services that authorize their own callers ask it directly on the network; the gateway doesn't.
+# olai-pdp: breakwater's Cedar policy decision point. Services that authorize their own callers
+# ask it directly on the network, over olai-auth's `POST /v1/authorize` (with a bearer) or OPA's
+# decision API on the trusted listener (Unity Catalog, which sends no credential).
 services:
   # One-shot: apply olai-auth's `authz` schema, then exit. `serve` never migrates.
   olai-pdp-migrate:
@@ -33,15 +34,24 @@ services:
         format: raw
     environment:
       PDP_PORT: "8080"
-      PDP_CALLERS: "UNITYCATALOG=UnityCatalog"
-      PDP_POLICY_DIRS: /etc/pdp/policies
+      PDP_CALLERS: "UNITYCATALOG=UnityCatalog,UCJAVA=UnityCatalogOpa"
+      # The trusted listener: OPA's decision API for `UCJAVA`, with no credential. The stack
+      # network is the boundary, so only services in the stack reach it.
+      PDP_TRUSTED_CALLER: "UCJAVA"
+      PDP_TRUSTED_HOST: "0.0.0.0"
+      PDP_TRUSTED_PORT: "8181"
+      # The operator's policies, then the image's privilege-level `UnityCatalogOpa` schema.
+      PDP_POLICY_DIRS: /etc/pdp/policies:/usr/share/pdp/unitycatalog-opa
       # Unity Catalog's bearer, passed through by name from whoever launches the stack.
       AUTHZ_TOKEN_UNITYCATALOG:
     configs:
       - source: olai_pdp_policy
         target: /etc/pdp/policies/olai-pdp.cedar
+      - source: olai_pdp_uc_opa_policy
+        target: /etc/pdp/policies/uc-opa.cedar
     expose:
       - "8080"
+      - "8181"
 {%- if published_ports %}
     ports:
 {%- for p in published_ports %}

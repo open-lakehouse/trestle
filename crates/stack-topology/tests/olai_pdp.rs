@@ -106,7 +106,15 @@ fn both_in_the_stack_reach_each_other_on_the_network() {
     );
     assert_eq!(
         services["olai-pdp"]["image"],
-        "ghcr.io/open-lakehouse/pdp:0.0.2"
+        "ghcr.io/open-lakehouse/pdp:0.0.3"
+    );
+    // OPA's decision API on the trusted listener, for Unity Catalog's Java server.
+    let env = &services["olai-pdp"]["environment"];
+    assert_eq!(env["PDP_TRUSTED_CALLER"], "UCJAVA");
+    assert_eq!(env["PDP_TRUSTED_PORT"], "8181");
+    assert_eq!(
+        env["PDP_CALLERS"],
+        "UNITYCATALOG=UnityCatalog,UCJAVA=UnityCatalogOpa"
     );
     assert!(file(&out, "modules/olai-pdp/.env/olai-pdp.env").starts_with("PDP_DATABASE_URL="));
     // Its caller's bearer is a minted secret, never rendered.

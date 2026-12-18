@@ -141,6 +141,8 @@ export interface ProtocolOffer {
   /** The provider endpoint serving it. */
   endpoint: string;
   path?: string;
+  /** Served only where the provider runs in the stack, not where it is hosted. */
+  in_stack?: boolean;
 }
 
 /** A platform feature a module can integrate with (mirrors `IntegrationSpec`). */

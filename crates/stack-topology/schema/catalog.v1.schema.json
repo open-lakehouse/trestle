@@ -95,7 +95,11 @@
             "properties": {
               "protocol": { "type": "string" },
               "endpoint": { "type": "string" },
-              "path": { "type": "string" }
+              "path": { "type": "string" },
+              "in_stack": {
+                "description": "Served only where the provider runs in the stack, not where it is hosted.",
+                "type": "boolean"
+              }
             }
           }
         },

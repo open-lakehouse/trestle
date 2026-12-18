@@ -1,0 +1,26 @@
+{%- if module in stack.functions -%}
+The decision point runs as a Neon Function, and its deployment brings its policies: change them
+where the release keeps them, not here.
+{%- else -%}
+The decision point decides with Cedar policies: breakwater's built-in `Lakehouse` baseline, plus
+what's in `policies/`. trestle writes those files once, beside `compose.yaml`, and never
+overwrites them, so they are yours to edit. Delete a file and render again to get the default
+back.
+
+- `policies/olai-pdp.cedar` holds the policies for `unity-catalog-rs`, which asks over
+  `/v1/authorize` in mangrove's `UnityCatalog` namespace. Until you add that namespace's schema
+  and policies there, every one of its requests is denied.
+- `policies/olai-pdp-uc.cedar` answers `unity-catalog-oss`'s privilege checks (OPA's
+  decision API on the trusted listener, `:8181`) in the `UnityCatalogOpa` namespace. By default
+  it **allows everything**, so the catalog works out of the box. Replace it with your own rules
+  before anyone else can reach the catalog. The image's reference policies, which grant what
+  `authz.grants` holds, apply alongside it.
+
+Before any policy runs, the decision point looks the caller up as a Neon Auth user, by
+`external_id` or verified email. A caller it can't find is denied, and so is every check without
+a Neon Auth user source. That includes `admin`, which `unity-catalog-oss` registers storage as.
+
+The server validates every policy strictly when it starts, and a policy that doesn't validate
+never serves. Restart it with `docker compose restart olai-pdp` to load your changes, and check
+the logs (`docker compose logs olai-pdp`).
+{%- endif -%}

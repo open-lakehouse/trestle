@@ -185,8 +185,15 @@ pub(super) fn settle(
     }
     // Which module integrates with which platform feature, before the stack facts: whether the
     // gateway authenticates is its identity integration.
-    let mut integrations =
-        resolve_integrations(&graph, &knobs, platform, &selection.integrations, gateway)?;
+    let is_hosted = |m: &ModuleId| selection.hosted.contains_key(m);
+    let mut integrations = resolve_integrations(
+        &graph,
+        &knobs,
+        platform,
+        &selection.integrations,
+        gateway,
+        &is_hosted,
+    )?;
     let gateway_auth = gateway.is_some_and(|g| {
         super::integrations::is_active(&integrations, g, PlatformFeature::Identity)
     });
