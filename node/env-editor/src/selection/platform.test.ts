@@ -26,20 +26,24 @@ const catalog = {
 } as unknown as CatalogDto;
 
 describe("platform features", () => {
-  test("policy turns identity on, and identity off turns policy off", () => {
+  test("policy and identity turn on and off on their own", () => {
     const on = withFeature(selection({}), "policy", true);
-    expect(on.platform).toEqual({ policy: true, identity: true });
-    expect(withFeature(on, "identity", undefined).platform).toEqual({});
+    expect(on.platform).toEqual({ policy: true });
+    const both = withFeature(on, "identity", true);
+    expect(withFeature(both, "identity", undefined).platform).toEqual({
+      policy: true,
+    });
   });
 
-  test("turning the gateway off drops identity and policy only", () => {
+  test("turning the gateway off drops identity only", () => {
     const s = selection({
       platform: { identity: true, policy: true, observability: true },
     });
     const off = withGateway(s, false);
     expect(off.gateway).toEqual({ enabled: false });
-    expect(off.platform).toEqual({ observability: true });
+    expect(off.platform).toEqual({ policy: true, observability: true });
     expect(featureAvailable(off, "identity")).toBe(false);
+    expect(featureAvailable(off, "policy")).toBe(true);
     expect(featureAvailable(off, "observability")).toBe(true);
     expect(withGateway(off, true).gateway).toBeUndefined();
   });

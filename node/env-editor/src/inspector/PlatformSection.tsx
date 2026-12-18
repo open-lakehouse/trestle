@@ -27,7 +27,7 @@ import type {
  * Whether the environment runs a gateway, and which platform features it turns
  * on: identity, policy and observability, each with its provider. Every module
  * that can integrate with a feature does, unless its inspector turns that off.
- * Identity and policy need the gateway; policy needs identity.
+ * Identity needs the gateway; policy needs neither the gateway nor identity.
  */
 export function PlatformSection({
   catalog,
@@ -52,7 +52,7 @@ export function PlatformSection({
         help={
           enabled
             ? "One front door for every API and UI, on a single port."
-            : "No gateway: each service is published on its own host port. Identity and policy need the gateway."
+            : "No gateway: each service is published on its own host port. Identity needs the gateway."
         }
         checked={enabled}
         onChange={onSetGateway}
