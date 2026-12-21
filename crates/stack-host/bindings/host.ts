@@ -866,12 +866,14 @@ export type Support =
 
 /**  A CLI a host needs, and whether it was found. */
 export type Tool = 
-/**  Not on the `PATH` (nor, for Neon, in its usual places). */
+/**  Neither on the `PATH` nor in the [`fallback_dirs`]. */
 { status: "missing" } | 
 /**  Found and it answered `--version`. */
 { status: "found"; path: string; version: string } | 
 /**  Found, but asking for its version failed. */
-{ status: "broken"; path: string; message: string };
+{ status: "broken"; path: string; message: string } | 
+/**  Only a symlink at `path` whose `target` doesn't exist. */
+{ status: "brokenLink"; path: string; target: string };
 
 /**  Whether a choice's upstream can serve models now ([`Host::check_models`]). */
 export type UpstreamCheck = 

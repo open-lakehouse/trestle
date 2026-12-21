@@ -121,6 +121,9 @@ impl KubernetesTools {
             Tool::Broken { path, message } => {
                 problems.push(format!("`{name}` at {path} doesn't answer: {message}"))
             }
+            Tool::BrokenLink { path, target } => problems.push(format!(
+                "`{name}` at {path} is a broken link to {target} ({why})"
+            )),
         };
         need("kubectl", &self.kubectl, "it talks to the cluster");
         need("helm", &self.helm, "it installs the environment's chart");
