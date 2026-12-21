@@ -307,6 +307,26 @@ fn omnigent_no_longer_pulls_in_mlflow_and_auto_needs_it() {
 }
 
 #[test]
+fn the_features_knob_sets_the_servers_release_features() {
+    let env = |p: &Plan| -> serde_yaml::Value {
+        let doc: serde_yaml::Value = serde_yaml::from_str(&fragment(p, "omnigent")).unwrap();
+        doc["services"]["omnigent"]["environment"].clone()
+    };
+    // Unset, the image's defaults stand.
+    assert!(env(&plan_with(&[])).get("OMNIGENT_FEATURES").is_none());
+
+    let p = plan_with(&[(
+        "omnigent",
+        "features",
+        "workspace_api_server_access,-spaces",
+    )]);
+    assert_eq!(
+        env(&p)["OMNIGENT_FEATURES"].as_str(),
+        Some("workspace_api_server_access,-spaces")
+    );
+}
+
+#[test]
 fn a_databricks_sandbox_host_needs_its_workspace_on_the_server() {
     let server = |p: &Plan| -> serde_yaml::Value {
         let doc: serde_yaml::Value = serde_yaml::from_str(&fragment(p, "omnigent")).unwrap();

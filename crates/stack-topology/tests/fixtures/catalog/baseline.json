@@ -9,7 +9,7 @@
   "catalog": {
     "baseline": "olai-stack-topology@test",
     "manifests": [],
-    "digest": "sha256:a0747348d37cf4cfa8483b6887ee2d96b216b78ffe8d1e6092d93f9df0223543"
+    "digest": "sha256:ee155fc54dc3fafd815c4b8a1c90cdca83fe992f659af728a1175cd52db37f76"
   },
   "modules": [
     {
@@ -1244,6 +1244,16 @@
           "aliases": [
             "OMNIGENT_HOST_IMAGE"
           ],
+          "advanced": true
+        },
+        {
+          "key": "features",
+          "title": "Release features",
+          "kind": {
+            "kind": "string"
+          },
+          "required": false,
+          "help": "Omnigent's release features to turn on or off, comma-separated, as the server's OMNIGENT_FEATURES: a name turns a feature on, `-name` turns it off (`workspace_api_server_access,-spaces`). Empty keeps the image's defaults.",
           "advanced": true
         }
       ],
