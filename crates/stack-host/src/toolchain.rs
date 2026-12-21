@@ -8,6 +8,12 @@
 //! [`merge_path`] puts it ahead of the inherited one, so `docker` resolves the same way it does
 //! in a terminal. A CLI run from a terminal already has that `PATH`.
 //!
+//! Every tool is looked up the same way, by [`locate_program`]: the `PATH`, then the
+//! well-known install directories of [`fallback_dirs`] (Homebrew's and the like), so a tool
+//! installed there is found even from a minimal `PATH`. A dangling symlink is reported as
+//! such ([`Location::BrokenLink`], [`Tool::BrokenLink`]) rather than as missing, and
+//! [`install_hint`] (from [`INSTALL_HINTS`]) says how to get each tool the doctor checks.
+//!
 //! Every probe runs through [`System`], so the report logic is tested against canned
 //! `docker` output (`tests` below) rather than whatever is installed on the machine.
 
@@ -43,10 +49,134 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
+/// The directories every program is looked for in after the `PATH`, in order.
+pub const FALLBACK_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
+
+/// The directories under the user's home every program is looked for in after
+/// [`FALLBACK_DIRS`], in order (npm's global bin, the Docker Desktop and OrbStack CLIs).
+pub const HOME_FALLBACK_DIRS: &[&str] = &[".npm-global/bin", ".docker/bin", ".orbstack/bin"];
+
+/// [`FALLBACK_DIRS`], then [`HOME_FALLBACK_DIRS`] under `home` (when there is one).
+pub fn fallback_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let fixed = FALLBACK_DIRS.iter().map(PathBuf::from);
+    let under_home = home
+        .into_iter()
+        .flat_map(|home| HOME_FALLBACK_DIRS.iter().map(move |dir| home.join(dir)));
+    fixed.chain(under_home).collect()
+}
+
+/// Where [`locate_program`] found a program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Location {
+    /// A file at this path.
+    Found(PathBuf),
+    /// Only a symlink at `path` whose `target` doesn't exist (an uninstalled app's CLI,
+    /// say).
+    BrokenLink { path: PathBuf, target: PathBuf },
+    /// Nowhere.
+    Missing,
+}
+
+impl Location {
+    /// The program's path, when it was found.
+    pub fn found(&self) -> Option<&Path> {
+        match self {
+            Location::Found(path) => Some(path),
+            Location::BrokenLink { .. } | Location::Missing => None,
+        }
+    }
+}
+
+/// `name` in the first directory of `path`, then of `fallback`, that holds it as a file
+/// (following symlinks). When none does, the first dangling symlink named `name` among them,
+/// or [`Location::Missing`].
+pub fn locate_program(name: &str, path: Option<&OsStr>, fallback: &[PathBuf]) -> Location {
+    let on_path = path.map(|p| std::env::split_paths(p).collect::<Vec<_>>());
+    let mut broken = None;
+    for dir in on_path.iter().flatten().chain(fallback) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Location::Found(candidate);
+        }
+        if broken.is_none()
+            && let Ok(meta) = std::fs::symlink_metadata(&candidate)
+            && meta.file_type().is_symlink()
+            && !candidate.exists()
+        {
+            let target = std::fs::read_link(&candidate).unwrap_or_default();
+            broken = Some(Location::BrokenLink {
+                path: candidate,
+                target,
+            });
+        }
+    }
+    broken.unwrap_or(Location::Missing)
+}
+
+/// How to get a tool the doctor checks, by the name it reports it under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallHint {
+    /// The tool, as [`doctor`] names it: `docker`, `compose`, `daemon`, `neon`,
+    /// `databricks`, `kubectl`, `helm` or `kind`.
+    pub tool: &'static str,
+    /// The command that installs it (for `daemon`, that starts one).
+    pub hint: &'static str,
+}
+
+/// The hint for every tool the doctor checks, in the order it reports them.
+pub const INSTALL_HINTS: &[InstallHint] = &[
+    InstallHint {
+        tool: "docker",
+        hint: "brew install colima docker",
+    },
+    InstallHint {
+        tool: "compose",
+        hint: "brew install docker-compose",
+    },
+    InstallHint {
+        tool: "daemon",
+        hint: "colima start",
+    },
+    InstallHint {
+        tool: "neon",
+        hint: "brew install neonctl",
+    },
+    InstallHint {
+        tool: "databricks",
+        hint: "brew install databricks/tap/databricks",
+    },
+    InstallHint {
+        tool: "kubectl",
+        hint: "brew install kubectl",
+    },
+    InstallHint {
+        tool: "helm",
+        hint: "brew install helm",
+    },
+    InstallHint {
+        tool: "kind",
+        hint: "brew install kind",
+    },
+];
+
+/// The [`INSTALL_HINTS`] entry for `tool`, if it has one.
+pub fn install_hint(tool: &str) -> Option<&'static str> {
+    INSTALL_HINTS
+        .iter()
+        .find(|entry| entry.tool == tool)
+        .map(|entry| entry.hint)
+}
+
 /// The host the doctor probes: program lookup and process execution.
 pub trait System {
-    /// `name` on the (merged) `PATH`.
+    /// `name` where [`System::locate`] finds it, when that is a file.
     fn which(&self, name: &str) -> Option<PathBuf>;
+    /// Where `name` is. The default is [`System::which`]'s answer (so never a
+    /// [`Location::BrokenLink`]); [`HostSystem`] looks with [`locate_program`].
+    fn locate(&self, name: &str) -> Location {
+        self.which(name).map_or(Location::Missing, Location::Found)
+    }
     /// The Neon CLI, wherever `olai-stack-runtime` would find it.
     fn locate_neon(&self) -> Option<PathBuf>;
     /// Run `program args…` with no stdin, up to [`PROBE_TIMEOUT`].
@@ -59,7 +189,16 @@ pub struct HostSystem;
 
 impl System for HostSystem {
     fn which(&self, name: &str) -> Option<PathBuf> {
-        find_on_path(name, std::env::var_os("PATH").as_deref())
+        self.locate(name).found().map(Path::to_owned)
+    }
+
+    fn locate(&self, name: &str) -> Location {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        locate_program(
+            name,
+            std::env::var_os("PATH").as_deref(),
+            &fallback_dirs(home.as_deref()),
+        )
     }
 
     fn locate_neon(&self) -> Option<PathBuf> {
@@ -159,12 +298,14 @@ pub fn merge_path(preferred: &str, current: &str) -> String {
     rename_all_fields = "camelCase"
 )]
 pub enum Tool {
-    /// Not on the `PATH` (nor, for Neon, in its usual places).
+    /// Neither on the `PATH` nor in the [`fallback_dirs`].
     Missing,
     /// Found and it answered `--version`.
     Found { path: String, version: String },
     /// Found, but asking for its version failed.
     Broken { path: String, message: String },
+    /// Only a symlink at `path` whose `target` doesn't exist.
+    BrokenLink { path: String, target: String },
 }
 
 /// Which product runs the Docker daemon.
@@ -262,6 +403,17 @@ impl DoctorReport {
         .problems(kind)
     }
 
+    /// The directory holding `program` (a [`Tool`]'s `path`) when it isn't on the
+    /// [`path`](Self::path) the probes ran with, i.e. it was found in a fallback directory.
+    pub fn dir_off_path<'a>(&self, program: &'a str) -> Option<&'a str> {
+        let dir = Path::new(program).parent()?.to_str()?;
+        let on_path = self
+            .path
+            .iter()
+            .any(|entry| Path::new(entry) == Path::new(dir));
+        (!on_path && !dir.is_empty()).then_some(dir)
+    }
+
     /// Whether everything a local environment needs is there (the Neon, Databricks and
     /// Kubernetes tools are optional).
     pub fn ready(&self) -> bool {
@@ -274,26 +426,21 @@ impl DoctorReport {
 /// The Kubernetes tools (`kubectl`, `helm`, `kind`), as [`doctor`] reports them: what a start
 /// on a kube context is gated on ([`KubernetesTools::problems`](crate::kube::KubernetesTools::problems)).
 pub fn kubernetes_tools(system: &dyn System) -> crate::kube::KubernetesTools {
-    let kubectl_path = system.which("kubectl");
+    let kubectl_path = system.locate("kubectl");
     let kubectl = probe_version(
         system,
-        kubectl_path.as_deref(),
+        &kubectl_path,
         &["version", "--client", "-o", "json"],
         kubectl_version,
     );
-    let helm_path = system.which("helm");
-    let helm = probe_version(
-        system,
-        helm_path.as_deref(),
-        &["version", "--short"],
-        |out| {
-            // `v4.3.2+g8346aaa` → `4.3.2`.
-            let first = out.lines().next()?.trim();
-            Some(first.split('+').next()?.trim_start_matches('v').to_owned())
-        },
-    );
-    let kind_path = system.which("kind");
-    let kind = probe_version(system, kind_path.as_deref(), &["version"], |out| {
+    let helm_path = system.locate("helm");
+    let helm = probe_version(system, &helm_path, &["version", "--short"], |out| {
+        // `v4.3.2+g8346aaa` → `4.3.2`.
+        let first = out.lines().next()?.trim();
+        Some(first.split('+').next()?.trim_start_matches('v').to_owned())
+    });
+    let kind_path = system.locate("kind");
+    let kind = probe_version(system, &kind_path, &["version"], |out| {
         // `kind v0.33.0 go1.27.0 darwin/arm64` → `0.33.0`.
         let version = out.split_whitespace().nth(1)?;
         Some(version.trim_start_matches('v').to_owned())
@@ -307,29 +454,24 @@ pub fn kubernetes_tools(system: &dyn System) -> crate::kube::KubernetesTools {
 
 /// Probe the toolchain.
 pub fn doctor(system: &dyn System) -> DoctorReport {
-    let docker_path = system.which("docker");
-    let docker = probe_version(
-        system,
-        docker_path.as_deref(),
-        &["--version"],
-        docker_version,
-    );
+    let docker_path = system.locate("docker");
+    let docker = probe_version(system, &docker_path, &["--version"], docker_version);
     let compose = probe_version(
         system,
-        docker_path.as_deref(),
+        &docker_path,
         &["compose", "version", "--short"],
         |out| Some(out.trim().trim_start_matches('v').to_owned()),
     );
-    let daemon = match &docker_path {
+    let daemon = match docker_path.found() {
         Some(path) => probe_daemon(system, path),
         None => Daemon::Unknown,
     };
-    let neon_path = system.locate_neon();
-    let neon = probe_version(system, neon_path.as_deref(), &["--version"], |out| {
+    let neon_path = locate_neon(system);
+    let neon = probe_version(system, &neon_path, &["--version"], |out| {
         out.lines().next().map(|l| l.trim().to_owned())
     });
-    let databricks_path = system.which("databricks");
-    let databricks = probe_version(system, databricks_path.as_deref(), &["--version"], |out| {
+    let databricks_path = system.locate("databricks");
+    let databricks = probe_version(system, &databricks_path, &["--version"], |out| {
         // `Databricks CLI v1.26.0` → `1.26.0`.
         out.lines().next().map(|l| {
             l.trim()
@@ -339,7 +481,7 @@ pub fn doctor(system: &dyn System) -> DoctorReport {
                 .to_owned()
         })
     });
-    let databricks_bundles = probe_bundles(system, databricks_path.as_deref(), &databricks);
+    let databricks_bundles = probe_bundles(system, databricks_path.found(), &databricks);
     let crate::kube::KubernetesTools {
         kubectl,
         helm,
@@ -366,14 +508,38 @@ pub fn doctor(system: &dyn System) -> DoctorReport {
     }
 }
 
+/// The Neon CLI, looked up like every other tool (`neon`, then `neonctl`). When neither is
+/// there, [`System::locate_neon`] gets the last word, for the places only it knows (an
+/// explicit `$NEON_CLI`, a login shell's `command -v`).
+fn locate_neon(system: &dyn System) -> Location {
+    let neon = system.locate("neon");
+    if !matches!(neon, Location::Missing) {
+        return neon;
+    }
+    let neonctl = system.locate("neonctl");
+    if !matches!(neonctl, Location::Missing) {
+        return neonctl;
+    }
+    system
+        .locate_neon()
+        .map_or(Location::Missing, Location::Found)
+}
+
 fn probe_version(
     system: &dyn System,
-    program: Option<&Path>,
+    location: &Location,
     args: &[&str],
     parse: impl Fn(&str) -> Option<String>,
 ) -> Tool {
-    let Some(program) = program else {
-        return Tool::Missing;
+    let program = match location {
+        Location::Found(program) => program,
+        Location::Missing => return Tool::Missing,
+        Location::BrokenLink { path, target } => {
+            return Tool::BrokenLink {
+                path: path.display().to_string(),
+                target: target.display().to_string(),
+            };
+        }
     };
     let path = program.display().to_string();
     match system.run(program, args) {
@@ -536,6 +702,8 @@ mod tests {
         databricks: Option<PathBuf>,
         /// The other sites' tools, by name.
         tools: HashMap<&'static str, PathBuf>,
+        /// Dangling symlinks (path, target), by name.
+        links: HashMap<&'static str, (PathBuf, PathBuf)>,
         answers: HashMap<String, io::Result<CommandOutput>>,
     }
 
@@ -573,6 +741,15 @@ mod tests {
                 "databricks" => self.databricks.clone(),
                 other => self.tools.get(other).cloned(),
             }
+        }
+        fn locate(&self, name: &str) -> Location {
+            if let Some((path, target)) = self.links.get(name) {
+                return Location::BrokenLink {
+                    path: path.clone(),
+                    target: target.clone(),
+                };
+            }
+            self.which(name).map_or(Location::Missing, Location::Found)
         }
         fn locate_neon(&self) -> Option<PathBuf> {
             self.neon.clone()
@@ -845,6 +1022,189 @@ mod tests {
                 version: "8.16.0".into()
             }
         );
+    }
+
+    #[test]
+    fn neon_is_looked_up_like_every_tool_then_as_neonctl() {
+        let system = Canned::default()
+            .tool("neonctl")
+            .answer("--version", ok("8.16.0\n"));
+        assert_eq!(
+            doctor(&system).neon,
+            Tool::Found {
+                path: "/opt/homebrew/bin/neonctl".into(),
+                version: "8.16.0".into()
+            }
+        );
+        let system = Canned::default()
+            .tool("neon")
+            .tool("neonctl")
+            .answer("--version", ok("8.16.0\n"));
+        assert!(matches!(
+            doctor(&system).neon,
+            Tool::Found { path, .. } if path == "/opt/homebrew/bin/neon"
+        ));
+    }
+
+    #[test]
+    fn a_dangling_docker_link_is_a_broken_link_not_missing() {
+        let mut system = Canned::default();
+        system.links.insert(
+            "docker",
+            (
+                PathBuf::from("/usr/local/bin/docker"),
+                PathBuf::from("/Applications/OrbStack.app/Contents/MacOS/xbin/docker"),
+            ),
+        );
+        let report = doctor(&system);
+        let link = Tool::BrokenLink {
+            path: "/usr/local/bin/docker".into(),
+            target: "/Applications/OrbStack.app/Contents/MacOS/xbin/docker".into(),
+        };
+        assert_eq!(report.docker, link);
+        assert_eq!(report.compose, link);
+        assert_eq!(report.daemon, Daemon::Unknown);
+        assert!(!report.ready());
+        assert_eq!(
+            serde_json::to_value(&report.docker).unwrap(),
+            serde_json::json!({
+                "status": "brokenLink",
+                "path": "/usr/local/bin/docker",
+                "target": "/Applications/OrbStack.app/Contents/MacOS/xbin/docker",
+            })
+        );
+    }
+
+    #[test]
+    fn every_tool_the_doctor_checks_has_an_install_hint() {
+        for tool in [
+            "docker",
+            "compose",
+            "daemon",
+            "neon",
+            "databricks",
+            "kubectl",
+            "helm",
+            "kind",
+        ] {
+            assert!(install_hint(tool).is_some(), "no hint for {tool}");
+        }
+        assert_eq!(install_hint("docker"), Some("brew install colima docker"));
+        assert_eq!(install_hint("compose"), Some("brew install docker-compose"));
+        assert_eq!(
+            install_hint("databricks"),
+            Some("brew install databricks/tap/databricks")
+        );
+        assert_eq!(install_hint("kubectl"), Some("brew install kubectl"));
+        assert_eq!(install_hint("nope"), None);
+        let mut names: Vec<_> = INSTALL_HINTS.iter().map(|h| h.tool).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), INSTALL_HINTS.len(), "one entry per tool");
+    }
+
+    #[test]
+    fn fallback_dirs_are_the_fixed_ones_then_those_under_home() {
+        assert_eq!(
+            fallback_dirs(None),
+            ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from)
+        );
+        let dirs = fallback_dirs(Some(Path::new("/home/me")));
+        assert_eq!(dirs[2], PathBuf::from("/home/me/.npm-global/bin"));
+        assert_eq!(dirs.len(), FALLBACK_DIRS.len() + HOME_FALLBACK_DIRS.len());
+    }
+
+    /// An executable-ish file `name` in `dir`.
+    fn install(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        path
+    }
+
+    #[test]
+    fn locate_program_prefers_the_path_then_the_fallback_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (on_path, fallback) = (tmp.path().join("bin"), tmp.path().join("brew"));
+        std::fs::create_dir_all(&on_path).unwrap();
+        std::fs::create_dir_all(&fallback).unwrap();
+        let path = std::env::join_paths([&on_path]).unwrap();
+        let fallbacks = [fallback.clone()];
+
+        // On the PATH, ahead of the fallback dir.
+        let first = install(&on_path, "tool");
+        install(&fallback, "tool");
+        assert_eq!(
+            locate_program("tool", Some(&path), &fallbacks),
+            Location::Found(first)
+        );
+        // Only in the fallback dir.
+        let brewed = install(&fallback, "brewed");
+        assert_eq!(
+            locate_program("brewed", Some(&path), &fallbacks),
+            Location::Found(brewed.clone())
+        );
+        assert_eq!(
+            locate_program("brewed", None, &fallbacks),
+            Location::Found(brewed)
+        );
+        // Nowhere; a directory of that name doesn't count.
+        std::fs::create_dir(on_path.join("dir")).unwrap();
+        assert_eq!(
+            locate_program("absent", Some(&path), &fallbacks),
+            Location::Missing
+        );
+        assert_eq!(
+            locate_program("dir", Some(&path), &fallbacks),
+            Location::Missing
+        );
+        assert_eq!(locate_program("absent", None, &[]), Location::Missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn locate_program_reports_a_dangling_symlink_unless_a_real_one_follows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (on_path, fallback) = (tmp.path().join("bin"), tmp.path().join("brew"));
+        std::fs::create_dir_all(&on_path).unwrap();
+        std::fs::create_dir_all(&fallback).unwrap();
+        let path = std::env::join_paths([&on_path]).unwrap();
+        let target = tmp.path().join("Gone.app/docker");
+        let link = on_path.join("docker");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert_eq!(
+            locate_program("docker", Some(&path), std::slice::from_ref(&fallback)),
+            Location::BrokenLink {
+                path: link.clone(),
+                target: target.clone()
+            }
+        );
+        // A working symlink is found like a file.
+        let real = install(tmp.path(), "real");
+        std::os::unix::fs::symlink(&real, on_path.join("linked")).unwrap();
+        assert_eq!(
+            locate_program("linked", Some(&path), &[]),
+            Location::Found(on_path.join("linked"))
+        );
+        // A real one further on wins over the dangling link.
+        let installed = install(&fallback, "docker");
+        assert_eq!(
+            locate_program("docker", Some(&path), &[fallback]),
+            Location::Found(installed)
+        );
+    }
+
+    #[test]
+    fn a_tool_outside_the_path_names_its_dir() {
+        let mut report = doctor(&Canned::default());
+        report.path = vec!["/usr/bin".into(), "/bin/".into()];
+        assert_eq!(
+            report.dir_off_path("/opt/homebrew/bin/kind"),
+            Some("/opt/homebrew/bin")
+        );
+        assert_eq!(report.dir_off_path("/usr/bin/git"), None);
+        assert_eq!(report.dir_off_path("/bin/sh"), None);
+        assert_eq!(report.dir_off_path("kind"), None);
     }
 
     #[test]
