@@ -1312,6 +1312,16 @@
                 },
                 "required": false,
                 "title": "Omnigent host image"
+              },
+              {
+                "advanced": true,
+                "help": "Omnigent's release features to turn on or off, comma-separated, as the server's OMNIGENT_FEATURES: a name turns a feature on, `-name` turns it off (`workspace_api_server_access,-spaces`). Empty keeps the image's defaults.",
+                "key": "features",
+                "kind": {
+                  "kind": "string"
+                },
+                "required": false,
+                "title": "Release features"
               }
             ],
             "model": "omnigent",

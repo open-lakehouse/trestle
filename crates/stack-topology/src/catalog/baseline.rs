@@ -3717,6 +3717,16 @@ impl Omnigent {
                     IMAGE_HELP,
                     Some("OMNIGENT_HOST_IMAGE"),
                 ),
+                string_knob(
+                    "features",
+                    "Release features",
+                    None,
+                    "Omnigent's release features to turn on or off, comma-separated, as the \
+                     server's OMNIGENT_FEATURES: a name turns a feature on, `-name` turns it \
+                     off (`workspace_api_server_access,-spaces`). Empty keeps the image's \
+                     defaults.",
+                    None,
+                ),
             ],
             // Where a client (`omnigent run --server`, `omnigent host`) reaches the server: its
             // whole surface sits under the base path.
