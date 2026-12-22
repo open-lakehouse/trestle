@@ -469,6 +469,44 @@ fn the_databricks_upstream_installs_a_provider_config_without_a_credential() {
     );
 }
 
+/// The `extra_hosts` entries of a service in the omnigent fragment.
+fn extra_hosts(p: &Plan, service: &str) -> Vec<String> {
+    let f: serde_yaml::Value = serde_yaml::from_str(&fragment(p, "omnigent")).expect("valid YAML");
+    f["services"][service]["extra_hosts"]
+        .as_sequence()
+        .map(|hosts| {
+            hosts
+                .iter()
+                .map(|h| h.as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn only_a_host_calling_the_hosts_token_endpoint_maps_the_host_gateway() {
+    // The token helper calls the launcher's endpoint at `host.docker.internal`, which a Linux
+    // engine resolves only with the mapping: exactly once.
+    let p = plan_direct("databricks");
+    assert_eq!(
+        extra_hosts(&p, "omnigent-host"),
+        ["host.docker.internal:host-gateway"]
+    );
+    // The server calls nothing on the host, even on a Databricks sandbox host.
+    assert!(extra_hosts(&p, "omnigent").is_empty());
+    let p = plan_with(&[("omnigent", "sandbox_host", "databricks")]);
+    assert!(extra_hosts(&p, "omnigent").is_empty());
+
+    // Every other upstream is reached on the stack's network or at its own origin.
+    for upstream in ["neon", "keys"] {
+        assert!(
+            extra_hosts(&plan_direct(upstream), "omnigent-host").is_empty(),
+            "{upstream}"
+        );
+    }
+    assert!(extra_hosts(&plan_with(&[]), "omnigent-host").is_empty());
+}
+
 #[test]
 fn the_keys_upstream_passes_the_provider_keys_through() {
     let p = plan_direct("keys");

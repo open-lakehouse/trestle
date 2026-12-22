@@ -8,6 +8,8 @@ services:
 {%- set uc_runs = uc and uc not in stack.hosted_urls %}
 {#- A Databricks workspace's Unity Catalog is MLflow's own `databricks-uc` registry. #}
 {%- set uc_databricks = uc == "databricks-unity-catalog" %}
+{#- The server's Databricks SDK fetches its tokens from the launcher's token endpoint, on the host. #}
+{%- set databricks_sdk = knobs.upstream == "databricks" or uc_databricks %}
 {%- if dependencies or uc_runs %}
     depends_on:
 {%- for dep in dependencies %}
@@ -66,7 +68,7 @@ services:
       # starts the stack, never written here; see the README's key passphrase step. Unset,
       # the entrypoint refuses to start (MLflow would fall back to a public default).
       MLFLOW_CRYPTO_KEK_PASSPHRASE:
-{%- if knobs.upstream == "databricks" or uc_databricks %}
+{%- if databricks_sdk %}
       # The `databricks` secret holds no token, so the server's Databricks SDK authenticates from
       # its environment: the workspace, and a token endpoint it fetches and refreshes tokens from.
       DATABRICKS_HOST:
@@ -96,6 +98,12 @@ services:
         target: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry-0.0.0.dist-info/METADATA
       - source: mlflow_uc_registry_entry_points
         target: /opt/trestle/mlflow-plugins/trestle_mlflow_uc_registry-0.0.0.dist-info/entry_points.txt
+{%- endif %}
+{%- if databricks_sdk %}
+    # The token endpoint is on the host: Docker Desktop, OrbStack and Colima resolve the name,
+    # a Linux engine only with this mapping to the bridge's gateway.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 {%- endif %}
     expose:
       - "5000"

@@ -45,6 +45,10 @@ services:
       # Or a static token, for the `databricks-uc` registry.
       DATABRICKS_TOKEN:
       MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,*.localhost,*.localhost:*,127.0.0.1,127.0.0.1:*,envoy:10000,mlflow:5000"
+    # The token endpoint is on the host: Docker Desktop, OrbStack and Colima resolve the name,
+    # a Linux engine only with this mapping to the bridge's gateway.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     expose:
       - "5000"
     healthcheck:

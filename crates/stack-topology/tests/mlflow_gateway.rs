@@ -110,6 +110,39 @@ fn the_databricks_upstream_serves_the_workspaces_claude_endpoints() {
     assert_eq!(init["DATABRICKS_TOKEN"], None);
 }
 
+/// The `extra_hosts` entries of one service in the mlflow fragment.
+fn extra_hosts(p: &Plan, service: &str) -> Vec<String> {
+    fragment(p)["services"][service]["extra_hosts"]
+        .as_sequence()
+        .map(|hosts| {
+            hosts
+                .iter()
+                .map(|h| h.as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_server_calling_the_hosts_token_endpoint_maps_the_host_gateway() {
+    // The server's SDK fetches tokens from the launcher's endpoint at
+    // `host.docker.internal`, which a Linux engine resolves only with the mapping: exactly
+    // once.
+    let p = plan_with(&[("upstream", "databricks")]);
+    assert_eq!(
+        extra_hosts(&p, "mlflow"),
+        ["host.docker.internal:host-gateway"]
+    );
+    // The seeder gets a static token at most, and calls nothing on the host.
+    assert!(extra_hosts(&p, "mlflow-gateway-init").is_empty());
+
+    // Without the Databricks SDK, the server calls nothing on the host either.
+    for upstream in ["keys", "neon"] {
+        let p = plan_with(&[("upstream", upstream)]);
+        assert!(extra_hosts(&p, "mlflow").is_empty(), "{upstream}");
+    }
+}
+
 #[test]
 fn the_neon_upstream_reads_the_branch_gateway() {
     let p = plan_with(&[("upstream", "neon")]);

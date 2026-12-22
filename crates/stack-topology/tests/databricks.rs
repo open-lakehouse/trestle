@@ -318,6 +318,13 @@ fn the_workspaces_unity_catalog_is_mlflows_registry() {
     let out = plan.materialize().unwrap();
     let mlflow = file(&out.files, "modules/mlflow/compose.yaml");
     assert!(mlflow.contains("- \"databricks-uc\""), "{mlflow}");
+    // The registry's SDK fetches its tokens from the launcher's endpoint, on the host.
+    let fragment: serde_yaml::Value = serde_yaml::from_str(mlflow).unwrap();
+    assert_eq!(
+        fragment["services"]["mlflow"]["extra_hosts"],
+        serde_yaml::from_str::<serde_yaml::Value>("[\"host.docker.internal:host-gateway\"]")
+            .unwrap()
+    );
     // UC doesn't run in the stack: MLflow waits for nothing of it.
     assert!(!mlflow.contains("unitycatalog:\n"), "{mlflow}");
     assert!(!file(&out.files, "compose.yaml").contains("unitycatalog"));
