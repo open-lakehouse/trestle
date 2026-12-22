@@ -22,10 +22,14 @@ fn drafts_commit_to_numbered_revisions(h: &Harness) {
     let r1 = store.commit_draft(&env.id).unwrap();
     assert_eq!(r1.number(), 1);
 
-    let mut next = draft(&["unity-catalog-oss", "mlflow"]);
-    next.vars
-        .set("LOG_LEVEL", VarValue::Literal("debug".into()));
+    let next = draft(&["unity-catalog-oss", "mlflow"]);
     store.update_draft(&env.id, &next).unwrap();
+    store
+        .modify_vars(&VarScope::Draft(env.id.clone()), |vars| {
+            vars.set("LOG_LEVEL", VarValue::Literal("debug".into()));
+            Ok::<_, Error>(())
+        })
+        .unwrap();
     let r2 = store.commit_draft(&env.id).unwrap();
     assert_eq!(r2.number(), 2);
     assert_ne!(r1.digest(), r2.digest());
@@ -335,6 +339,88 @@ fn vars_change_in_place_per_scope(h: &Harness) {
     );
     store.delete_environment(&env.id).unwrap();
     assert!(store.local_vars(&env.id).unwrap().is_empty());
+}
+
+/// Sets the draft var `FEATURE=on`, as `trestle var set --draft` does.
+fn set_feature(store: &Store, env: &olai_stack_state::EnvironmentId) {
+    store
+        .modify_vars(&VarScope::Draft(env.clone()), |vars| {
+            vars.set("FEATURE", VarValue::Literal("on".into()));
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+}
+
+fn update_draft_if_keeps_a_draft_var_set_since_the_read(h: &Harness) {
+    let store = h.store();
+    let ws = store.create_workspace("demo", false).unwrap();
+    let env = store.create_environment(&ws.id, "dev", draft(&[])).unwrap();
+
+    // An editor reads the draft (no vars) ...
+    let read = store.environment(&env.id).unwrap();
+    assert!(read.draft.vars.is_empty());
+    // ... someone sets a draft var, which leaves the draft's version ...
+    set_feature(&store, &env.id);
+    assert_eq!(
+        store.environment(&env.id).unwrap().draft_version,
+        read.draft_version
+    );
+    // ... and the editor writes its stale draft with a new selection: it is accepted, the
+    // selection lands, and the var is kept.
+    let mut stale = read.draft.clone();
+    stale.manifest.add_module("mlflow");
+    let version = store
+        .update_draft_if(&env.id, &stale, read.draft_version)
+        .unwrap();
+    let after = store.environment(&env.id).unwrap();
+    assert_eq!(after.draft_version, version);
+    assert_eq!(after.draft.manifest.selection.modules.len(), 1);
+    assert_eq!(
+        after.draft.vars.get("FEATURE"),
+        Some(&VarValue::Literal("on".into()))
+    );
+
+    // Vars handed in with the draft are ignored, not written.
+    let mut with_vars = after.draft.clone();
+    with_vars.vars.remove("FEATURE");
+    with_vars.vars.set("OTHER", VarValue::Literal("x".into()));
+    store.update_draft_if(&env.id, &with_vars, version).unwrap();
+    let after = store.environment(&env.id).unwrap();
+    assert!(after.draft.vars.get("FEATURE").is_some());
+    assert!(after.draft.vars.get("OTHER").is_none());
+    // And the next revision carries the kept var.
+    let r1 = store.commit_draft(&env.id).unwrap();
+    assert!(r1.vars().get("FEATURE").is_some());
+}
+
+fn update_draft_keeps_the_stored_draft_vars(h: &Harness) {
+    let store = h.store();
+    let ws = store.create_workspace("demo", false).unwrap();
+    let env = store.create_environment(&ws.id, "dev", draft(&[])).unwrap();
+
+    let read = store.environment(&env.id).unwrap();
+    set_feature(&store, &env.id);
+    let mut stale = read.draft.clone();
+    stale.manifest.add_module("mlflow");
+    stale.vars.set("OTHER", VarValue::Literal("x".into()));
+    store.update_draft(&env.id, &stale).unwrap();
+
+    let after = store.environment(&env.id).unwrap();
+    assert_eq!(after.draft_version, read.draft_version + 1);
+    assert_eq!(after.draft.manifest.selection.modules.len(), 1);
+    assert_eq!(after.draft.manifest.context.env_name, "dev");
+    assert_eq!(
+        after.draft.vars.get("FEATURE"),
+        Some(&VarValue::Literal("on".into()))
+    );
+    assert!(after.draft.vars.get("OTHER").is_none());
+
+    // A missing environment is still reported.
+    let missing = olai_stack_state::EnvironmentId("nope".into());
+    assert!(matches!(
+        store.update_draft(&missing, &stale),
+        Err(Error::NotFound { .. })
+    ));
 }
 
 fn modify_draft_keeps_the_name_and_concurrent_edits(h: &Harness) {
@@ -781,4 +867,6 @@ on_both!(
     reopening_keeps_the_data,
     modify_draft_keeps_the_name_and_concurrent_edits,
     modify_environment_edits_draft_and_vars_and_commits_in_one_go,
+    update_draft_if_keeps_a_draft_var_set_since_the_read,
+    update_draft_keeps_the_stored_draft_vars,
 );

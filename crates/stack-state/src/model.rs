@@ -235,7 +235,12 @@ pub struct Draft {
     /// The texts of the `module.yaml` files the manifest lists (`[catalog] manifests`), by
     /// the path it lists them under.
     pub modules: BTreeMap<String, String>,
-    /// Vars the revision carries.
+    /// Vars the revision carries. Written with
+    /// [`modify_vars`](crate::Store::modify_vars) ([`VarScope::Draft`](crate::VarScope::Draft)),
+    /// [`modify_draft`](crate::Store::modify_draft) or
+    /// [`modify_environment`](crate::Store::modify_environment);
+    /// [`update_draft`](crate::Store::update_draft) and
+    /// [`update_draft_if`](crate::Store::update_draft_if) leave them as stored.
     pub vars: VarSet,
     /// The text of the release's `manifest.json` (`neon-manifest.json` beside `env.toml`)
     /// when `[context.neon_release]` pins one: what [`plan_ctx`](Self::plan_ctx) plans with.
