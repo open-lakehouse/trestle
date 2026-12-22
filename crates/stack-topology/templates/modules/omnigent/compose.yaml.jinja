@@ -125,6 +125,11 @@ services:
       # The host forwards only its own allowlist to agents; add the stack's client contract.
       OMNIGENT_RUNNER_ENV_PASSTHROUGH: "{{ env.CLIENT_ENV_KEYS }},ANTHROPIC_DEFAULT_HAIKU_MODEL"
 {%- if upstream == "databricks" %}
+    # The token helper calls the launcher's token endpoint, on the host: Docker Desktop,
+    # OrbStack and Colima resolve the name, a Linux engine only with this mapping to the
+    # bridge's gateway.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     configs:
       - source: omnigent_databricks_config
         target: /etc/trestle/omnigent/config.yaml
