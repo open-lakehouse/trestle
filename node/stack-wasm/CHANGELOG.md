@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.16](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.15...stack-wasm-v0.0.16) - 2026-12-22
+
+### Added
+
+- [**breaking**] sign in with Authelia over OpenID Connect (#612)
+- use olai-pdp as the gateway's and Unity Catalog's policy engine (#608)
+- [**breaking**] let Unity Catalog ask the policy engine (#605)
+
+### Fixed
+
+- draw clients reaching hosted services directly (#603)
+
 ## [0.0.15](https://github.com/open-lakehouse/trestle/compare/stack-wasm-v0.0.14...stack-wasm-v0.0.15) - 2026-12-17
 
 ### Added
