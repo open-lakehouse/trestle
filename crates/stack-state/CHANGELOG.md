@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.28](https://github.com/open-lakehouse/trestle/compare/olai-stack-state-v0.0.27...olai-stack-state-v0.0.28) - 2026-12-22
+
+### Fixed
+
+- keep a concurrent draft var through update_draft_if (#618)
+
 ## [0.0.24](https://github.com/open-lakehouse/trestle/compare/olai-stack-state-v0.0.23...olai-stack-state-v0.0.24) - 2026-12-14
 
 ### Added

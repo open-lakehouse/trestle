@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.38](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.37...olai-stack-topology-v0.0.38) - 2026-12-22
+
+### Added
+
+- set Omnigent's release features (#617)
+- [**breaking**] sign in with Authelia over OpenID Connect (#612)
+- use olai-pdp as the gateway's and Unity Catalog's policy engine (#608)
+- [**breaking**] let Unity Catalog ask the policy engine (#605)
+
+### Fixed
+
+- map host.docker.internal on Linux engines (#619)
+- draw clients reaching hosted services directly (#603)
+
 ## [0.0.37](https://github.com/open-lakehouse/trestle/compare/olai-stack-topology-v0.0.36...olai-stack-topology-v0.0.37) - 2026-12-17
 
 ### Added

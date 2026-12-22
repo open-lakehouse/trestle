@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.6](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.5...trestle-diagram-v0.16.6) - 2026-12-22
+
+### Added
+
+- turn policy on without the gateway or identity (#607)
+- [**breaking**] sign in with Authelia over OpenID Connect (#612)
+- use olai-pdp as the gateway's and Unity Catalog's policy engine (#608)
+- [**breaking**] let Unity Catalog ask the policy engine (#605)
+
+### Fixed
+
+- take the gateway URL's secure host from the plan (#613)
+- draw clients reaching hosted services directly (#603)
+
 ## [0.16.5](https://github.com/open-lakehouse/trestle/compare/trestle-diagram-v0.16.4...trestle-diagram-v0.16.5) - 2026-12-17
 
 ### Added
