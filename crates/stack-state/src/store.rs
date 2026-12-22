@@ -709,18 +709,29 @@ impl Store {
     /// showing the draft to a user should use [`update_draft_if`](Self::update_draft_if).
     /// Its committed revisions are untouched. The draft's `env_name` is kept as the
     /// environment's name.
+    ///
+    /// The draft's vars are left as stored: `draft.vars` is ignored. Draft vars are written
+    /// with [`modify_vars`](Self::modify_vars) ([`VarScope::Draft`]), or together with the
+    /// draft by [`modify_draft`](Self::modify_draft) and
+    /// [`modify_environment`](Self::modify_environment).
     pub fn update_draft(&self, id: &EnvironmentId, draft: &Draft) -> Result<()> {
-        self.modify_draft(id, |d| {
-            *d = draft.clone();
-            Ok::<_, Error>(())
-        })?;
-        Ok(())
+        self.shared.write(|sql| {
+            let env = environment_in(sql, id, true)?;
+            let mut draft = draft.clone();
+            draft.manifest.context.env_name = env.name;
+            write_draft_keeping_vars(sql, id, &draft)
+        })
     }
 
     /// Replace the environment's draft if it is still at `expected`, the
     /// [`draft_version`](Environment::draft_version) read before editing it; returns the new
     /// version. Refused with [`Error::Conflict`] when someone edited it since (a colleague,
     /// on a shared store), so their edit isn't silently lost: reload and edit again.
+    ///
+    /// The draft's vars are left as stored: `draft.vars` is ignored, so a draft var set with
+    /// [`modify_vars`](Self::modify_vars) ([`VarScope::Draft`]) after the draft was read is
+    /// kept. Such a change doesn't bump the draft's version, and needn't: vars have their own
+    /// write path, which changes one var at a time without losing the others.
     pub fn update_draft_if(&self, id: &EnvironmentId, draft: &Draft, expected: u64) -> Result<u64> {
         self.shared.write(|sql| {
             let env = environment_in(sql, id, true)?;
@@ -733,7 +744,7 @@ impl Store {
             }
             let mut draft = draft.clone();
             draft.manifest.context.env_name = env.name;
-            write_draft(sql, id, &draft)?;
+            write_draft_keeping_vars(sql, id, &draft)?;
             Ok(expected + 1)
         })
     }
@@ -1264,7 +1275,8 @@ fn environment_in(sql: &mut dyn Sql, id: &EnvironmentId, lock: bool) -> Result<E
     .ok_or_else(|| not_found("environment", &id.0))
 }
 
-/// Write `draft` as the environment's draft, bumping its version.
+/// Write `draft` as the environment's draft, its vars included, bumping its version. For
+/// read-modify-write paths that read the stored vars in the same transaction.
 fn write_draft(sql: &mut dyn Sql, id: &EnvironmentId, draft: &Draft) -> Result<()> {
     draft.parsed_release_manifest()?;
     sql.execute(
@@ -1275,6 +1287,24 @@ fn write_draft(sql: &mut dyn Sql, id: &EnvironmentId, draft: &Draft) -> Result<(
             draft.manifest.to_toml()?,
             json(&draft.modules)?,
             json(&draft.vars)?,
+            draft.release_manifest.clone()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Write `draft` as the environment's draft, bumping its version, but leave its stored vars
+/// as they are (`draft.vars` is ignored): for callers handing in a draft read earlier, whose
+/// vars may be stale.
+fn write_draft_keeping_vars(sql: &mut dyn Sql, id: &EnvironmentId, draft: &Draft) -> Result<()> {
+    draft.parsed_release_manifest()?;
+    sql.execute(
+        "UPDATE environment SET draft = $2, draft_modules = $3, \
+         draft_release_manifest = $4, draft_version = draft_version + 1 WHERE id = $1",
+        args![
+            &id.0,
+            draft.manifest.to_toml()?,
+            json(&draft.modules)?,
             draft.release_manifest.clone()
         ],
     )?;
