@@ -267,18 +267,16 @@ fn generate_constructor(
     needs_default_spread: bool,
 ) -> TokenStream {
     let param_list = required_params.iter().map(|param| {
-        let field_ident = param.field_ident();
+        let arg = crate::utils::arg_ident(param.name());
         let param_type = method.field_type(param.field_type(), RenderContext::Constructor);
-        quote! { #field_ident: #param_type }
+        quote! { #arg: #param_type }
     });
 
     let field_assignments = required_params.iter().map(|param| {
         let field_ident = param.field_ident();
-        let assignment = method.field_assignment(
-            param.field_type(),
-            &field_ident,
-            &RenderContext::Constructor,
-        );
+        let arg = crate::utils::arg_ident(param.name());
+        let assignment =
+            method.field_assignment(param.field_type(), &arg, &RenderContext::Constructor);
         // When the assignment is just the field ident (no `.into()`/cast), use field shorthand
         // (`field`) instead of `field: field`, which trips `redundant_field_names`.
         if field_ident == assignment.to_string() {
@@ -336,7 +334,8 @@ fn generate_with_methods(
 
 fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStream {
     let field_ident = crate::utils::field_ident(&field.name);
-    let method_name = format_ident!("with_{}", field.name);
+    let arg = crate::utils::arg_ident(&field.name);
+    let method_name = crate::utils::setter_ident(&field.name);
     let field_name = &field.name;
 
     let doc_attr = field_doc_attr(field.documentation.as_deref(), field_name);
@@ -345,13 +344,13 @@ fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStre
         let value_type = method.field_type(value, RenderContext::BuilderMethod);
         quote! {
             #doc_attr
-            pub fn #method_name<I, K, V>(mut self, #field_ident: I) -> Self
+            pub fn #method_name<I, K, V>(mut self, #arg: I) -> Self
             where
                 I: IntoIterator<Item = (K, V)>,
                 K: Into<String>,
                 V: Into<#value_type>,
             {
-                self.request.#field_ident = #field_ident
+                self.request.#field_ident = #arg
                     .into_iter()
                     .map(|(k, v)| (k.into(), v.into()))
                     .collect();
@@ -360,22 +359,19 @@ fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStre
         }
     } else if matches!(field.field_type.base_type, BaseType::Enum(_)) {
         let enum_ident = method.field_type(&field.field_type, RenderContext::BuilderMethod);
-        let assignment = method.field_assignment(
-            &field.field_type,
-            &field_ident,
-            &RenderContext::BuilderMethod,
-        );
+        let assignment =
+            method.field_assignment(&field.field_type, &arg, &RenderContext::BuilderMethod);
         // A repeated enum takes the values and stores each in the runtime's representation.
         if field.repeated {
             return quote! {
                 #doc_attr
-                pub fn #method_name<I>(mut self, #field_ident: I) -> Self
+                pub fn #method_name<I>(mut self, #arg: I) -> Self
                 where
                     I: IntoIterator<Item = #enum_ident>,
                 {
-                    self.request.#field_ident = #field_ident
+                    self.request.#field_ident = #arg
                         .into_iter()
-                        .map(|#field_ident| #assignment)
+                        .map(|#arg| #assignment)
                         .collect();
                     self
                 }
@@ -385,16 +381,17 @@ fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStre
             &doc_attr,
             &method_name,
             &field_ident,
+            &arg,
             &enum_ident,
             &assignment,
         )
     } else {
         let field_type = method.field_type(&field.field_type, RenderContext::BuilderMethod);
         if field.repeated {
-            let assignment = quote! { #field_ident.into_iter().collect() };
+            let assignment = quote! { #arg.into_iter().collect() };
             quote! {
                 #doc_attr
-                pub fn #method_name<I>(mut self, #field_ident: I) -> Self
+                pub fn #method_name<I>(mut self, #arg: I) -> Self
                 where
                     I: IntoIterator<Item = #field_type>,
                 {
@@ -419,17 +416,18 @@ fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStre
                 if is_singular_message && matches!(method.config.runtime, Runtime::Buffa) {
                     quote! {
                         {
-                            let #field_ident: ::core::option::Option<_> = #field_ident.into();
-                            buffa::MessageField::from(#field_ident)
+                            let #arg: ::core::option::Option<_> = #arg.into();
+                            buffa::MessageField::from(#arg)
                         }
                     }
                 } else {
-                    quote! { #field_ident.into() }
+                    quote! { #arg.into() }
                 };
             option_setter(
                 &doc_attr,
                 &method_name,
                 &field_ident,
+                &arg,
                 &field_type,
                 &assignment,
             )
@@ -443,12 +441,13 @@ fn option_setter(
     doc_attr: &TokenStream,
     method_name: &proc_macro2::Ident,
     field_ident: &proc_macro2::Ident,
+    arg: &proc_macro2::Ident,
     field_type: &syn::Type,
     assignment: &TokenStream,
 ) -> TokenStream {
     quote! {
         #doc_attr
-        pub fn #method_name(mut self, #field_ident: impl Into<Option<#field_type>>) -> Self {
+        pub fn #method_name(mut self, #arg: impl Into<Option<#field_type>>) -> Self {
             self.request.#field_ident = #assignment;
             self
         }
@@ -472,7 +471,7 @@ fn generate_oneof_variant_methods(
     variants
         .iter()
         .map(|variant| {
-            let method_name = format_ident!("with_{}", variant.field_name);
+            let method_name = crate::utils::setter_ident(&variant.field_name);
             let param_ident = crate::utils::field_ident(&variant.field_name.replace('_', ""));
             let variant_name = format_ident!("{}", variant.variant_name);
 
@@ -577,7 +576,8 @@ fn generate_message_stream_impl(
 /// Generate a simple `with_*` setter for a single optional query parameter.
 fn generate_simple_with_method(method: &MethodHandler<'_>, param: &RequestParam) -> TokenStream {
     let field_ident = param.field_ident();
-    let method_name = format_ident!("with_{}", param.name());
+    let arg = crate::utils::arg_ident(param.name());
+    let method_name = crate::utils::setter_ident(param.name());
     let field_name = param.name();
 
     let doc_attr = field_doc_attr(param.documentation(), field_name);
@@ -586,18 +586,15 @@ fn generate_simple_with_method(method: &MethodHandler<'_>, param: &RequestParam)
 
     // Enum fields must be cast to i32 at the FFI boundary
     let assignment = if matches!(param.field_type().base_type, BaseType::Enum(_)) {
-        method.field_assignment(
-            param.field_type(),
-            &field_ident,
-            &RenderContext::BuilderMethod,
-        )
+        method.field_assignment(param.field_type(), &arg, &RenderContext::BuilderMethod)
     } else {
-        quote! { #field_ident.into() }
+        quote! { #arg.into() }
     };
     option_setter(
         &doc_attr,
         &method_name,
         &field_ident,
+        &arg,
         &field_type,
         &assignment,
     )

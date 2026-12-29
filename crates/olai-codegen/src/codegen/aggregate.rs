@@ -474,7 +474,7 @@ fn builder_params(
     let param_defs = params
         .iter()
         .map(|p| {
-            let ident = p.field_ident();
+            let ident = crate::utils::arg_ident(p.name());
             // Match the builder's `::new` param types (RenderContext::Constructor) so the forward
             // call type-checks: `impl Into<String>` for required strings, concrete types otherwise.
             let ty = method.field_type(p.field_type(), RenderContext::Constructor);
@@ -484,7 +484,7 @@ fn builder_params(
     let args = params
         .iter()
         .map(|p| {
-            let ident = p.field_ident();
+            let ident = crate::utils::arg_ident(p.name());
             quote! { #ident }
         })
         .collect();

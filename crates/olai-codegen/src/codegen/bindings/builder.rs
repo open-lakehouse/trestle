@@ -7,7 +7,6 @@
 //! differs. The skeleton lives here; the backend supplies the two hooks via [`SetterRender`].
 
 use proc_macro2::{Ident, TokenStream};
-use quote::format_ident;
 
 use crate::analysis::QueryParam;
 use crate::codegen::MethodHandler;
@@ -89,6 +88,6 @@ fn is_optional_query(param: &QueryParam, is_list: bool) -> bool {
 
 fn render_one<R: SetterRender>(setter: &OptionalSetter<'_>, render: &R) -> TokenStream {
     let param_ident = render.param_ident(&strings::operation_to_method_name(setter.name));
-    let with_method = format_ident!("with_{}", setter.name);
+    let with_method = crate::utils::setter_ident(setter.name);
     render.render_setter(setter, &param_ident, &with_method)
 }
