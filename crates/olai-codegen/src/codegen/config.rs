@@ -452,6 +452,10 @@ pub struct CodeGenConfig {
     /// Which request fields are required arguments of a client method. See [`RequiredFields`].
     pub required_fields: RequiredFields,
 
+    /// The buffa models were generated with `idiomatic_field_names=true` (buffa 0.9 or later):
+    /// a field `errorIfMissing` of a proto is `error_if_missing` in its model.
+    pub idiomatic_field_names: bool,
+
     /// Wire-format and error options of the REST client. See [`RestClientOptions`].
     pub rest_client: RestClientOptions,
 

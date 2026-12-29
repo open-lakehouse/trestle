@@ -183,6 +183,7 @@ mod tests {
                     path_template: None,
                     path_crate_template: None,
                     layout: Default::default(),
+                    idiomatic_field_names: false,
                 },
                 server: Server::default(),
             },

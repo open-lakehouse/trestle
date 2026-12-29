@@ -184,6 +184,7 @@ impl MethodPlan {
 pub fn generate_code(metadata: &CodeGenMetadata, config: &CodeGenConfig) -> Result<()> {
     // One source of truth for config errors: fail cleanly before any generation starts.
     config.validate()?;
+    let _field_names = crate::utils::IdiomaticFieldNames::scope(config.idiomatic_field_names);
     let models_path = ModelsPath::new(&config.models_path_template)?;
     let models_path_crate = ModelsPath::new(&config.models_path_crate_template)?;
 

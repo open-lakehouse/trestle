@@ -70,6 +70,7 @@ fn rust_config(tmp: &Path) -> CodeGenConfig {
         connect_client: Default::default(),
         models_layout: Default::default(),
         required_fields: Default::default(),
+        idiomatic_field_names: false,
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -193,6 +194,7 @@ fn wasm_bindings_and_dts_are_emitted() {
         connect_client: Default::default(),
         models_layout: Default::default(),
         required_fields: Default::default(),
+        idiomatic_field_names: false,
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -761,6 +763,7 @@ fn node_ts_bindings_generated() {
         connect_client: Default::default(),
         models_layout: Default::default(),
         required_fields: Default::default(),
+        idiomatic_field_names: false,
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
