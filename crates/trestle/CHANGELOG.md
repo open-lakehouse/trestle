@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.53](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.52...olai-trestle-v0.0.53) - 2026-12-29
+
+### Added
+
+- read a wrapper message as a plain Python value (#638)
+- name the Python module of a proto package (#635)
+- required_fields option for protos without field_behavior (#631)
+- connect-rust plugin for a Connect Rust client (#629)
+- models layout with a module per package segment (#625)
+- aggregate client on the Connect clients, per-service clients (#623)
+
 ## [0.0.52](https://github.com/open-lakehouse/trestle/compare/olai-trestle-v0.0.51...olai-trestle-v0.0.52) - 2026-12-22
 
 ### Added

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.22](https://github.com/open-lakehouse/trestle/compare/olai-codegen-v0.0.21...olai-codegen-v0.0.22) - 2026-12-29
+
+### Added
+
+- read a wrapper message as a plain Python value (#638)
+- name the Python module of a proto package (#635)
+- error module of the Connect clients (#632)
+- required_fields option for protos without field_behavior (#631)
+- snake case arguments, setters and Python names (#630)
+- iterate server-streaming RPCs in Python (#628)
+- google.protobuf.Timestamp as datetime in Python (#626)
+- models layout with a module per package segment (#625)
+- aggregate client on the Connect clients, per-service clients (#623)
+- stream server-streaming RPCs in the Connect client (#621)
+- generate a Connect client without google.api.http (#620)
+
+### Fixed
+
+- remove the stale Python module of a renamed package (#639)
+- emit the path helper only for REST clients (#633)
+- map keys, enum map values and camelCase parameters in Python (#627)
+- presence of proto2 optional fields (#624)
+- builder types for unsigned, nested, repeated-enum and Empty fields (#622)
+
 ## [0.0.21](https://github.com/open-lakehouse/trestle/compare/olai-codegen-v0.0.20...olai-codegen-v0.0.21) - 2026-12-17
 
 ### Fixed
