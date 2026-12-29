@@ -60,7 +60,7 @@ pub use codegen::{
     CodeGenConfig, CodeGenOutput, ConnectClientOptions, ConnectProtocol, DEFAULT_AUTHZ_MODULE_PATH,
     DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, GeneratedCode, ModelsLayout, PyPackageConfig,
     PythonOptions, REQWEST_TRANSPORT_TYPE_PATH, RequiredFields, RestClientOptions, Runtime,
-    generate_code, generate_models_mod,
+    ValueType, generate_code, generate_models_mod,
 };
 
 pub use analysis::{

@@ -537,6 +537,7 @@ fn python_reads_a_server_streaming_rpc_as_it_arrives() {
         default_signer: None,
         submodules: vec![],
         module_names: Default::default(),
+        value_types: Default::default(),
     });
     generate_code(&metadata, &config).expect("generation succeeds");
 
@@ -579,6 +580,7 @@ fn python_options(tmp: &Path) -> olai_codegen::PythonOptions {
         default_signer: None,
         submodules: vec![],
         module_names: Default::default(),
+        value_types: Default::default(),
     }
 }
 

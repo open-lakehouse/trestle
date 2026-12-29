@@ -474,6 +474,23 @@ pub struct PythonOptions {
     /// package's segment before the version, else its last.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub module_names: BTreeMap<String, String>,
+    /// The messages that Python sees as a plain value and not as a class, by message: a
+    /// message that only wraps a scalar, such as the Kubernetes `Quantity`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub value_types: BTreeMap<String, ValueType>,
+}
+
+/// A message that Python sees as the value of one of its scalar fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValueType {
+    /// The scalar fields that hold the value: a `str` for one string field, `int | str` for
+    /// an integer field and a string field.
+    pub fields: Vec<String>,
+    /// The integer field that says which of `fields` holds the value, by its position in
+    /// the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
 }
 
 /// The pure-Python package of the generated files.

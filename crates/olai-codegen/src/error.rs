@@ -27,6 +27,9 @@ pub enum Error {
     #[error("Invalid annotation for {object}: {message}")]
     InvalidAnnotation { object: String, message: String },
 
+    #[error("Invalid value type `{message}`: {reason}")]
+    InvalidValueType { message: String, reason: String },
+
     #[error("Invalid models_path template `{template}`: {source}")]
     InvalidModelsPathTemplate {
         template: String,

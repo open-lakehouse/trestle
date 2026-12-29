@@ -45,7 +45,7 @@ use quote::{format_ident, quote};
 use super::super::{doc_tokens, format_tokens};
 use crate::analysis::{GenerationPlan, ServicePlan};
 use crate::codegen::ModelsLayout;
-use crate::codegen::{CodeGenConfig, PythonOptions, Runtime};
+use crate::codegen::{CodeGenConfig, PythonOptions, Runtime, ValueType};
 use crate::parsing::types::{BaseType, JsonType, UnifiedType};
 use crate::parsing::{
     CodeGenMetadata, EnumInfo, EnumValue, MessageField, MessageInfo, OneofVariant,
@@ -92,6 +92,14 @@ pub(crate) fn generate_pyo3_impls(
         items.push(message_wrapper(
             name, info, &rust_path, runtime, metadata, &ctx,
         )?);
+    }
+
+    for (name, value) in &classes.values {
+        let Some(rust_path) = type_rust_path(name, &classes.packages, classes.layout) else {
+            continue;
+        };
+        let info = &metadata.messages[*name];
+        items.push(value_wrapper(name, info, value, &rust_path)?);
     }
 
     if items.is_empty() {
@@ -216,6 +224,216 @@ fn timestamp_wrapper(runtime: Runtime) -> TokenStream {
             }
         }
     }
+}
+
+/// The Rust type and the Python type of a scalar field that holds the value of a
+/// [`ValueType`].
+fn value_scalar(ty: &UnifiedType) -> Option<(TokenStream, &'static str)> {
+    if ty.is_repeated {
+        return None;
+    }
+    let python = match ty.base_type {
+        BaseType::String => "str",
+        BaseType::Bool => "bool",
+        BaseType::Int32 | BaseType::Int64 | BaseType::UInt32 | BaseType::UInt64 => "int",
+        BaseType::Float32 | BaseType::Float64 => "float",
+        _ => return None,
+    };
+    Some((py_type_for(ty, false), python))
+}
+
+/// The wrapper of a message that Python sees as a plain value (see
+/// [`PythonOptions::value_types`]): a value of the type of one of `value.fields`, and no class.
+fn value_wrapper(
+    fq_name: &str,
+    info: &MessageInfo,
+    value: &ValueType,
+    rust_path: &str,
+) -> crate::error::Result<TokenStream> {
+    let invalid = |reason: String| crate::error::Error::InvalidValueType {
+        message: fq_name.trim_start_matches('.').to_string(),
+        reason,
+    };
+    let field = |name: &String| {
+        (info.fields.iter())
+            .find(|field| &field.name == name)
+            .ok_or_else(|| invalid(format!("it has no field `{name}`")))
+    };
+    let wrapper = wrapper_ident(fq_name);
+    let inner: syn::Path = parse_path(rust_path, fq_name)?;
+
+    // The field, its Rust type, its Python type and whether the model holds it in an `Option`.
+    let mut fields = Vec::new();
+    for name in &value.fields {
+        let field = field(name)?;
+        let (ty, python) = value_scalar(&field.unified_type)
+            .ok_or_else(|| invalid(format!("`{name}` is not a singular scalar field")))?;
+        let ident = crate::utils::field_ident(&field.name);
+        fields.push((ident, ty, python, field.unified_type.is_optional));
+    }
+    let Some((first, first_ty, ..)) = fields.first() else {
+        return Err(invalid("it names no field".to_string()));
+    };
+    let tag = match &value.tag {
+        Some(name) => {
+            let field = field(name)?;
+            if value_scalar(&field.unified_type).map(|(_, python)| python) != Some("int") {
+                return Err(invalid(format!("the tag `{name}` is not an integer field")));
+            }
+            let ident = crate::utils::field_ident(&field.name);
+            Some((ident, field.unified_type.is_optional))
+        }
+        None => None,
+    };
+
+    let mut pythons: Vec<&str> = Vec::new();
+    for (_, _, python, _) in &fields {
+        if !pythons.contains(python) {
+            pythons.push(python);
+        }
+    }
+    let expected = format!("expected {}", pythons.join(" | "));
+    // `a | b | c`, from the right. (`pyo3::type_hint_union!` only resolves where it is imported.)
+    let hint = (pythons.iter().rev())
+        .map(|python| quote! { ::pyo3::type_hint_identifier!("builtins", #python) })
+        .reduce(|right, left| {
+            quote! {
+                ::pyo3::inspect::PyStaticExpr::BinOp {
+                    left: &#left,
+                    op: ::pyo3::inspect::PyStaticOperator::BitOr,
+                    right: &#right,
+                }
+            }
+        });
+    let doc = format!(
+        " `{}`: {} in Python.",
+        fq_name.trim_start_matches('.'),
+        pythons.join(" | ")
+    );
+
+    let extract = fields
+        .iter()
+        .enumerate()
+        .map(|(index, (ident, ty, _, optional))| {
+            let assigned = match optional {
+                true => quote! { ::core::option::Option::Some(field) },
+                false => quote! { field },
+            };
+            let tagged = tag.as_ref().map(|(tag, optional)| {
+                let index = proc_macro2::Literal::usize_unsuffixed(index);
+                match optional {
+                    true => quote! { value.#tag = ::core::option::Option::Some(#index); },
+                    false => quote! { value.#tag = #index; },
+                }
+            });
+            quote! {
+                if let ::core::result::Result::Ok(field) =
+                    ::pyo3::types::PyAnyMethods::extract::<#ty>(&*obj)
+                {
+                    value.#ident = #assigned;
+                    #tagged
+                    return ::core::result::Result::Ok(Self(value));
+                }
+            }
+        });
+
+    let to_py =
+        |value: TokenStream| quote! { ::pyo3::IntoPyObjectExt::into_bound_py_any(#value, py) };
+    let read = match &tag {
+        // The field at the tag's position, else the first.
+        Some((tag, optional)) => {
+            let tag = match optional {
+                true => quote! { self.0.#tag.unwrap_or_default() },
+                false => quote! { self.0.#tag },
+            };
+            let arms = fields
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(index, (ident, _, _, optional))| {
+                    let index = proc_macro2::Literal::usize_unsuffixed(index);
+                    let value = match optional {
+                        true => to_py(quote! { self.0.#ident.unwrap_or_default() }),
+                        false => to_py(quote! { self.0.#ident }),
+                    };
+                    quote! { #index => #value, }
+                });
+            let first = match fields.first().is_some_and(|field| field.3) {
+                true => to_py(quote! { self.0.#first.unwrap_or_default() }),
+                false => to_py(quote! { self.0.#first }),
+            };
+            quote! {
+                match #tag {
+                    #(#arms)*
+                    _ => #first,
+                }
+            }
+        }
+        // The first field that is set; a field without presence always is.
+        None => {
+            let mut steps = Vec::new();
+            let mut last = None;
+            for (ident, _, _, optional) in &fields {
+                if !optional {
+                    last = Some(to_py(quote! { self.0.#ident }));
+                    break;
+                }
+                let value = to_py(quote! { field });
+                steps.push(quote! {
+                    if let ::core::option::Option::Some(field) = self.0.#ident {
+                        return #value;
+                    }
+                });
+            }
+            let last = last.unwrap_or_else(|| {
+                to_py(quote! { <#first_ty as ::core::default::Default>::default() })
+            });
+            quote! {
+                #(#steps)*
+                #last
+            }
+        }
+    };
+
+    Ok(quote! {
+        #[doc = #doc]
+        #[derive(Clone, Debug)]
+        pub struct #wrapper(pub #inner);
+
+        impl ::core::convert::From<#inner> for #wrapper {
+            fn from(value: #inner) -> Self {
+                Self(value)
+            }
+        }
+
+        impl ::core::convert::From<#wrapper> for #inner {
+            fn from(value: #wrapper) -> Self {
+                value.0
+            }
+        }
+
+        impl<'a, 'py> ::pyo3::FromPyObject<'a, 'py> for #wrapper {
+            type Error = ::pyo3::PyErr;
+            const INPUT_TYPE: ::pyo3::inspect::PyStaticExpr = #hint;
+
+            fn extract(obj: ::pyo3::Borrowed<'a, 'py, ::pyo3::PyAny>) -> ::pyo3::PyResult<Self> {
+                let mut value = <#inner as ::core::default::Default>::default();
+                #(#extract)*
+                ::core::result::Result::Err(::pyo3::exceptions::PyTypeError::new_err(#expected))
+            }
+        }
+
+        impl<'py> ::pyo3::IntoPyObject<'py> for #wrapper {
+            type Target = ::pyo3::PyAny;
+            type Output = ::pyo3::Bound<'py, ::pyo3::PyAny>;
+            type Error = ::pyo3::PyErr;
+            const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr = #hint;
+
+            fn into_pyobject(self, py: ::pyo3::Python<'py>) -> ::pyo3::PyResult<Self::Output> {
+                #read
+            }
+        }
+    })
 }
 
 /// The generated function converting a Python object into the free-form JSON type `json`.
@@ -461,6 +679,9 @@ pub(crate) struct ModelClasses<'a> {
     pub(crate) enums: Vec<&'a String>,
     /// The project messages that Python sees (see [`surfaced_messages`]), sorted by name.
     messages: Vec<&'a String>,
+    /// Those that Python sees as a plain value (see [`PythonOptions::value_types`]): they are
+    /// not in `messages`.
+    values: Vec<(&'a String, &'a ValueType)>,
     /// Messages that a request takes; see [`input_messages`].
     inputs: BTreeSet<String>,
 }
@@ -496,12 +717,18 @@ impl<'a> ModelClasses<'a> {
             })
             .collect();
         messages.sort();
+        let value_of = |name: &String| python.value_types.get(name.trim_start_matches('.'));
+        let values = (messages.iter())
+            .filter_map(|name| Some((*name, value_of(name)?)))
+            .collect();
+        messages.retain(|name| value_of(name).is_none());
         Self {
             python,
             packages,
             layout,
             enums,
             messages,
+            values,
             inputs,
         }
     }
@@ -2217,6 +2444,73 @@ mod tests {
             );
         }
         meta
+    }
+
+    #[test]
+    fn value_type_is_a_plain_value_and_no_class() {
+        let scalar = |base_type| UnifiedType {
+            base_type,
+            is_optional: true,
+            is_repeated: false,
+        };
+        let info = MessageInfo {
+            name: "IntOrString".to_string(),
+            fields: vec![
+                msg_field("type", scalar(BaseType::Int64)),
+                msg_field("intVal", scalar(BaseType::Int32)),
+                msg_field("strVal", scalar(BaseType::String)),
+                msg_field("items", repeated_message(".demo.v1.Item")),
+            ],
+            resource_descriptor: None,
+            documentation: None,
+        };
+        let wrapper = |fields: &[&str], tag: Option<&str>| {
+            let value = ValueType {
+                fields: fields.iter().map(|field| field.to_string()).collect(),
+                tag: tag.map(str::to_string),
+            };
+            value_wrapper(
+                ".demo.v1.IntOrString",
+                &info,
+                &value,
+                "super::demo::v1::IntOrString",
+            )
+            // Without the spaces of the token stream.
+            .map(|tokens| tokens.to_string().replace(' ', ""))
+        };
+
+        let tagged = wrapper(&["intVal", "strVal"], Some("type")).unwrap();
+        assert!(tagged.contains("pubstructPyIntOrString("), "{tagged}");
+        assert!(!tagged.contains("pyclass"), "{tagged}");
+        assert!(tagged.contains("\"builtins\",\"int\""), "{tagged}");
+        assert!(tagged.contains("\"builtins\",\"str\""), "{tagged}");
+        // The tag is the position of the field that took the value, and picks the field read.
+        assert!(tagged.contains("value.strVal=::core::option::Option::Some(field);value.r#type=::core::option::Option::Some(1);"), "{tagged}");
+        assert!(
+            tagged.contains("matchself.0.r#type.unwrap_or_default(){1=>"),
+            "{tagged}"
+        );
+
+        // Without a tag, the first field that is set.
+        let untagged = wrapper(&["strVal"], None).unwrap();
+        assert!(
+            untagged.contains("iflet::core::option::Option::Some(field)=self.0.strVal"),
+            "{untagged}"
+        );
+        assert!(!untagged.contains("r#type"), "{untagged}");
+
+        for (fields, tag) in [
+            (&["missing"][..], None),
+            (&["items"][..], None),
+            (&[][..], None),
+            (&["intVal"][..], Some("strVal")),
+        ] {
+            let error = wrapper(fields, tag).unwrap_err();
+            assert!(
+                matches!(error, crate::error::Error::InvalidValueType { .. }),
+                "{error}"
+            );
+        }
     }
 
     #[test]

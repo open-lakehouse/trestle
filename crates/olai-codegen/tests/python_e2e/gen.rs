@@ -152,6 +152,7 @@ impl Fixture {
                     default_signer: None,
                     submodules: vec![],
                     module_names: Default::default(),
+                    value_types: Default::default(),
                 }),
             }),
         };
