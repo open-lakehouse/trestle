@@ -33,7 +33,7 @@ The generator reads the standard [Google API extensions](https://github.com/goog
 | Annotation | Effect |
 |---|---|
 | `google.api.resource` | Registers a managed resource type; drives resource enums and labels |
-| `google.api.http` | Maps each RPC to an HTTP method/URI; drives routes and client methods |
+| `google.api.http` | Maps each RPC to an HTTP method/URI; drives routes and client methods. Required for REST output (server, REST client); a Connect-only client needs none |
 | `google.api.field_behavior` | `IDENTIFIER`/`REQUIRED`/`OUTPUT_ONLY`/`OPTIONAL`/`INPUT_ONLY`/`IMMUTABLE`/`UNORDERED_LIST`/`NON_EMPTY_DEFAULT`; shapes extractors, builders, and store field roles |
 | `google.api.resource_reference` | Parent-child relationships; drives hierarchical names |
 | `debug_redact` | Marks a secret field: a `Sensitive` field role in the resource registry, sealed by `olai-store`'s envelope encryptor and left out of the Python `repr()` |

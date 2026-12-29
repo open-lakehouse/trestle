@@ -182,6 +182,7 @@ pub fn generate_code(metadata: &CodeGenMetadata, config: &CodeGenConfig) -> Resu
     let models_path = ModelsPath::new(&config.models_path_template)?;
     let models_path_crate = ModelsPath::new(&config.models_path_crate_template)?;
 
+    require_http_rules(metadata, config)?;
     let plan = analyze_metadata(metadata)?;
 
     // Validate every service's `{service}` substitution up front so a base path that isn't a
@@ -244,6 +245,35 @@ pub fn generate_code(metadata: &CodeGenMetadata, config: &CodeGenConfig) -> Resu
     }
 
     Ok(())
+}
+
+/// REST output routes each RPC by its `google.api.http` rule, so every RPC must declare one. A
+/// Connect client alone calls an RPC by its own path and needs none.
+fn require_http_rules(metadata: &CodeGenMetadata, config: &CodeGenConfig) -> Result<()> {
+    let output = &config.output;
+    let rest_client = output.client.is_some() && config.client_protocols.rest;
+    if output.server.is_none() && !rest_client {
+        return Ok(());
+    }
+    let mut undeclared: Vec<_> = metadata
+        .services
+        .values()
+        .flat_map(|service| &service.methods)
+        .filter(|method| !method.http_rule_declared)
+        .map(|method| format!("{}.{}", method.service_name, method.method_name))
+        .collect();
+    undeclared.sort();
+    match undeclared.first() {
+        None => Ok(()),
+        Some(first) => Err(Error::MissingAnnotation {
+            object: first.clone(),
+            message: format!(
+                "missing required google.api.http annotation ({} RPC(s) without one; only a \
+                 Connect client can be generated for them)",
+                undeclared.len()
+            ),
+        }),
+    }
 }
 
 /// Write the models `_gen` subdir: `labels.rs`, `pyo3_impls.rs` and the `mod.rs` that mounts them

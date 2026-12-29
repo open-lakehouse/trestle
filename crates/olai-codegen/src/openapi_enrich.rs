@@ -641,6 +641,7 @@ mod tests {
             http_pattern: HttpPattern::parse(template),
             documentation: None,
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
         }
     }

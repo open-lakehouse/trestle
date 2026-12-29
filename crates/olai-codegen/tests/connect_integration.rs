@@ -69,6 +69,7 @@ fn connect_metadata() -> CodeGenMetadata {
         input_type: "GetThingRequest".to_string(),
         output_type: "Thing".to_string(),
         server_streaming: false,
+        http_rule_declared: false,
         authz: None,
         operation: None,
         http_rule: Default::default(),
@@ -200,7 +201,13 @@ fn both_protocols_emit_side_by_side_under_subdirs() {
     let client = tmp.path().join("client");
     std::fs::create_dir_all(client.join("common")).unwrap();
 
-    let metadata = connect_metadata();
+    // The REST client needs the HTTP rule that a Connect client alone does not.
+    let mut metadata = connect_metadata();
+    for service in metadata.services.values_mut() {
+        for method in &mut service.methods {
+            method.http_rule_declared = true;
+        }
+    }
     let mut config = connect_config(&client);
     config.client_protocols = ClientProtocols {
         rest: true,
@@ -240,4 +247,22 @@ fn both_protocols_emit_side_by_side_under_subdirs() {
     let service_mod = read(&client.join("read/mod.rs"));
     assert!(service_mod.contains("pub mod rest"), "{service_mod}");
     assert!(service_mod.contains("pub mod connect"), "{service_mod}");
+}
+
+#[test]
+fn rest_client_needs_the_http_annotations() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+
+    let mut config = connect_config(&client);
+    config.client_protocols.rest = true;
+    let error = generate_code(&connect_metadata(), &config).unwrap_err();
+
+    let message = error.to_string();
+    assert!(
+        message.contains("ReadService.GetThing")
+            && message.contains("missing required google.api.http annotation"),
+        "{message}"
+    );
 }
