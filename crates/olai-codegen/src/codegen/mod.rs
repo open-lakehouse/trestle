@@ -926,15 +926,17 @@ fn generate_client_main_module(
         .error_module
         .is_some()
         .then(|| quote! { pub mod error; });
-    let encode_path_value = services
-        .iter()
-        .flat_map(|s| &s.methods)
-        .any(MethodPlan::formats_path_values)
-        .then(|| {
-            let helper = client::encode_path_value_fn();
-            // With per-resource features, every service that formats path values may be off.
-            quote! { #pagination_allow #helper }
-        });
+    // Only the REST clients format paths.
+    let formats_paths = config.client_protocols.rest
+        && services
+            .iter()
+            .flat_map(|s| &s.methods)
+            .any(MethodPlan::formats_path_values);
+    let encode_path_value = formats_paths.then(|| {
+        let helper = client::encode_path_value_fn();
+        // With per-resource features, every service that formats path values may be off.
+        quote! { #pagination_allow #helper }
+    });
 
     let tokens = quote! {
         #(#service_modules)*
