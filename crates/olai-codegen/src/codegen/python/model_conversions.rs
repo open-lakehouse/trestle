@@ -1035,7 +1035,8 @@ impl FieldAccessor {
             BaseType::Message(n) | BaseType::Enum(n) => is_in_project(n, packages),
             _ => false,
         };
-        let inner_rust_path = match &field.unified_type.base_type {
+        // Of the field's own type, or of its map values.
+        let inner_rust_path = match element {
             BaseType::Message(n) | BaseType::Enum(n) if in_project => {
                 type_rust_path(n, project_pkg_refs, layout)
                     .and_then(|p| syn::parse_str::<syn::Path>(&p).ok())
@@ -1138,9 +1139,10 @@ impl FieldAccessor {
         if self.ty.is_repeated {
             return quote! { ::std::vec::Vec<#base> };
         }
-        if let BaseType::Map(_, v) = &self.ty.base_type {
+        if let BaseType::Map(k, v) = &self.ty.base_type {
+            let key = py_type_for(k, false);
             let val = py_type_for(v, self.in_project);
-            return quote! { ::std::collections::HashMap<::std::string::String, #val> };
+            return quote! { ::std::collections::HashMap<#key, #val> };
         }
         // Singular (non-repeated) message fields carry proto presence semantics, so
         // they are always Python-visible as `Optional[...]` — the read path returns
@@ -1264,6 +1266,9 @@ impl FieldAccessor {
             return self.read_repeated(&access);
         }
         if let BaseType::Map(_, v) = &self.ty.base_type {
+            if self.in_project && matches!(v.base_type, BaseType::Enum(_)) {
+                return self.read_enum_map(&access, v);
+            }
             return read_map(&access, v, self.in_project);
         }
         if self.is_optional_scalar() {
@@ -1283,6 +1288,24 @@ impl FieldAccessor {
             BaseType::String | BaseType::Bytes | BaseType::Unit | BaseType::Map(_, _) => {
                 quote! { #access.clone() }
             }
+        }
+    }
+
+    /// Read a map with enum values, keeping the known ones.
+    fn read_enum_map(&self, access: &TokenStream, value: &UnifiedType) -> TokenStream {
+        let wrapper = py_type_for(value, true);
+        let inner = self.inner_rust_path.as_ref();
+        let known = match self.runtime {
+            Runtime::Buffa => quote! { v.as_known() },
+            Runtime::Prost => {
+                quote! { <#inner as ::core::convert::TryFrom<i32>>::try_from(*v).ok() }
+            }
+        };
+        quote! {
+            #access
+                .iter()
+                .filter_map(|(k, v)| #known.map(|v| (k.clone(), #wrapper::from(v))))
+                .collect()
         }
     }
 
@@ -1405,7 +1428,10 @@ impl FieldAccessor {
         }
         if let BaseType::Map(_, value) = &self.ty.base_type {
             // Message values arrive as their wrappers.
-            return if self.in_project && matches!(value.base_type, BaseType::Message(_)) {
+            return if self.in_project && matches!(value.base_type, BaseType::Enum(_)) {
+                let store = self.enum_store(quote! { v });
+                quote! { value.into_iter().map(|(k, v)| (k, #store)).collect() }
+            } else if self.in_project && matches!(value.base_type, BaseType::Message(_)) {
                 quote! { value.into_iter().map(|(k, v)| (k, ::core::convert::Into::into(v))).collect() }
             } else {
                 quote! { value }
@@ -1848,9 +1874,10 @@ fn py_type_for(ty: &UnifiedType, in_project: bool) -> TokenStream {
             let id = format_ident!("{}", extract_simple_type_name(n));
             quote! { #id }
         }
-        BaseType::Map(_, v) => {
+        BaseType::Map(k, v) => {
+            let key = py_type_for(k, false);
             let val = py_type_for(v, in_project);
-            quote! { ::std::collections::HashMap<::std::string::String, #val> }
+            quote! { ::std::collections::HashMap<#key, #val> }
         }
     }
 }
