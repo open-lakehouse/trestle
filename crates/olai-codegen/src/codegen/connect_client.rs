@@ -85,6 +85,7 @@ pub(crate) fn generate(service: &ServiceHandler<'_>) -> Result<String> {
 fn connect_method(method: MethodHandler<'_>) -> Result<TokenStream> {
     let doc_attrs = doc_tokens(method.plan.metadata.documentation.as_deref());
     let method_name = method.plan.base_method_ident();
+    let error_module = method.config.connect_error_module_path();
     let input_type_ident = method.input_type().ok_or_else(|| {
         crate::Error::Build(format!(
             "Connect method `{}` has no input type",
@@ -115,14 +116,14 @@ fn connect_method(method: MethodHandler<'_>) -> Result<TokenStream> {
                     .inner
                     .#method_name(request.clone())
                     .await
-                    .map_err(crate::error::from_connect_error)?;
+                    .map_err(#error_module::from_connect_error)?;
                 Ok(::std::boxed::Box::pin(::futures::stream::try_unfold(
                     stream,
                     |mut stream| async move {
                         match stream.message().await {
                             Ok(Some(message)) => Ok(Some((message.to_owned_message(), stream))),
                             Ok(None) => Ok(None),
-                            Err(error) => Err(crate::error::from_connect_error(error)),
+                            Err(error) => Err(#error_module::from_connect_error(error)),
                         }
                     },
                 )))
@@ -141,7 +142,7 @@ fn connect_method(method: MethodHandler<'_>) -> Result<TokenStream> {
                     .inner
                     .#method_name(request.clone())
                     .await
-                    .map_err(crate::error::from_connect_error)?;
+                    .map_err(#error_module::from_connect_error)?;
                 Ok(response.into_owned())
             }
         })
@@ -153,7 +154,7 @@ fn connect_method(method: MethodHandler<'_>) -> Result<TokenStream> {
                     .inner
                     .#method_name(request.clone())
                     .await
-                    .map_err(crate::error::from_connect_error)?;
+                    .map_err(#error_module::from_connect_error)?;
                 Ok(())
             }
         })

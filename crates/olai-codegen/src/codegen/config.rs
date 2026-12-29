@@ -731,6 +731,24 @@ impl CodeGenConfig {
         syn::parse_str(path).expect("valid module path")
     }
 
+    /// Whether the generated error module is the one of the Connect clients:
+    /// [`RestClientOptions::error_module`] is set and no REST client is generated.
+    pub(crate) fn connect_error_module(&self) -> bool {
+        self.rest_client.error_module.is_some()
+            && self.client_protocols.connect
+            && !self.client_protocols.rest
+    }
+
+    /// The module of `from_connect_error`: the generated error module when it is the one of the
+    /// Connect clients ([`connect_error_module`](Self::connect_error_module)), else `crate::error`.
+    pub(crate) fn connect_error_module_path(&self) -> syn::Path {
+        let path = match self.connect_error_module() {
+            true => super::error_module::CLIENT_ERROR_MODULE,
+            false => "crate::error",
+        };
+        syn::parse_str(path).expect("valid module path")
+    }
+
     /// The Python options of the bindings config. Only for the `python` output, which
     /// [`validate_options`](Self::validate_options) checks has them.
     pub(crate) fn python_options(&self) -> &PythonOptions {

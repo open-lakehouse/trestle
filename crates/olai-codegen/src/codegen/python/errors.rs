@@ -58,13 +58,14 @@ pub(crate) fn class_idents(python: &PythonOptions) -> Vec<proc_macro2::Ident> {
 /// The `error.rs` file of the Python bindings.
 ///
 /// The exception classes read a client error through the generated `ApiErrorAnswer` trait.
-/// With `generated_client_errors` (the client has the generated error module) the file also
-/// implements it for that error; otherwise the binding crate implements it for its client's
+/// With `generated_client_errors` (the client has the generated error module, the one of the
+/// Connect clients with `connect`) the file also implements it for that error; otherwise the binding crate implements it for its client's
 /// error type.
 pub(crate) fn generate(
     bindings: &BindingsConfig,
     python: &PythonOptions,
     generated_client_errors: bool,
+    connect: bool,
 ) -> String {
     let error = format_ident!("{}", bindings.py_error_type);
     let result = format_ident!("{}", bindings.py_result_type);
@@ -111,7 +112,29 @@ pub(crate) fn generate(
         };
         quote! { #pattern => Bound::new(py, base.add_subclass(#ident))?.into_any(), }
     });
-    let generated_impl = generated_client_errors.then(|| {
+    let connect_impl = (generated_client_errors && connect).then(|| {
+        quote! {
+            impl ApiErrorAnswer for ClientError {
+                fn into_api_error(self) -> ::core::result::Result<ApiErrorParts, Self> {
+                    match self {
+                        ClientError::Rpc(e) => Ok(ApiErrorParts {
+                            // The HTTP status that the Connect protocol gives the code.
+                            status: e.http_status().as_u16(),
+                            code: Some(e.code.as_str().to_string()),
+                            details: e
+                                .details
+                                .iter()
+                                .filter_map(|detail| ::serde_json::to_value(detail).ok())
+                                .collect(),
+                            message: e.message.unwrap_or_default(),
+                        }),
+                        other => Err(other),
+                    }
+                }
+            }
+        }
+    });
+    let generated_impl = (generated_client_errors && !connect).then(|| {
         quote! {
             impl ApiErrorAnswer for ClientError {
                 fn into_api_error(self) -> ::core::result::Result<ApiErrorParts, Self> {
@@ -161,6 +184,7 @@ pub(crate) fn generate(
         }
 
         #generated_impl
+        #connect_impl
 
         #[doc = #error_doc]
         #[derive(Debug)]
