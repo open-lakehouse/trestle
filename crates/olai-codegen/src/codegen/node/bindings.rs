@@ -54,7 +54,7 @@ impl BindingBackend for NapiBackend {
         let rust_client_ident = service.client_type();
         let napi_client_ident = format_ident!("Napi{}", rust_client_ident);
 
-        let client_crate = format_ident!("{}", bindings.client_crate_name);
+        let client_crate = bindings.client_crate_ident();
         let napi_error_ext_ident = format_ident!("{}", bindings.napi_error_ext_trait);
 
         let methods = driver::scoped_client_methods(self, service);
@@ -109,7 +109,7 @@ impl BindingBackend for NapiBackend {
             .bindings_config();
 
         let aggregate_client_name = &bindings.aggregate_client_name;
-        let client_crate = format_ident!("{}", bindings.client_crate_name);
+        let client_crate = bindings.client_crate_ident();
         let aggregate_client_ident = format_ident!("{}", aggregate_client_name);
         let napi_aggregate_client_ident = format_ident!("Napi{}", aggregate_client_name);
         let napi_error_ext_ident = format_ident!("{}", bindings.napi_error_ext_trait);

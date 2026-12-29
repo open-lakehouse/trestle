@@ -97,6 +97,7 @@ fn full_config(tmp: &Path, runtime: Runtime) -> CodeGenConfig {
         dual_transport: false,
         client_protocols: olai_codegen::ClientProtocols::default(),
         connect_client_path: None,
+        connect_client: Default::default(),
         authz: None,
         // The Python exception classes raise the errors of the client error module.
         rest_client: RestClientOptions {

@@ -131,6 +131,7 @@ impl GenerateConfig {
                 .rust
                 .as_ref()
                 .and_then(|r| r.connect_client_path.clone()),
+            connect_client: self.connect_client_options(),
             rest_client: self.rest_client_options(),
             authz: self
                 .server
@@ -183,6 +184,7 @@ impl GenerateConfig {
                 .collect(),
             user_agent: rust.and_then(|r| r.user_agent.clone()),
             resource_features: rust.is_some_and(|r| r.resource_features),
+            service_clients: rust.is_some_and(|r| r.service_clients),
             handler_impls: rust.and_then(|r| r.handler_impls.as_ref()).map(|h| {
                 olai_codegen::ClientHandlerImpls {
                     crate_path: h.crate_path.clone(),
@@ -190,6 +192,20 @@ impl GenerateConfig {
                     skip: h.skip.clone(),
                 }
             }),
+        }
+    }
+
+    /// The Connect client options: `clients.rust.aggregate_protocol` and `connect_protocol`.
+    fn connect_client_options(&self) -> olai_codegen::ConnectClientOptions {
+        let rust = self.clients.rust.as_ref();
+        olai_codegen::ConnectClientOptions {
+            aggregate: rust.and_then(|r| r.aggregate_protocol)
+                == Some(crate::config::ClientProtocol::Connect),
+            protocol: match rust.map(|r| r.connect_protocol).unwrap_or_default() {
+                super::ConnectProtocol::Connect => olai_codegen::ConnectProtocol::Connect,
+                super::ConnectProtocol::Grpc => olai_codegen::ConnectProtocol::Grpc,
+                super::ConnectProtocol::GrpcWeb => olai_codegen::ConnectProtocol::GrpcWeb,
+            },
         }
     }
 
@@ -258,25 +274,25 @@ impl GenerateConfig {
             }
         };
 
-        let (aggregate_client_name, client_crate_name, ts_error_base_class) =
-            if output.node_ts.is_some() || output.wasm.is_some() {
-                (
-                    require(
-                        b.and_then(|b| b.aggregate_client_name.clone()),
-                        "bindings.aggregate_client_name",
-                    )?,
-                    require(
-                        b.and_then(|b| b.client_crate_name.clone()),
-                        "bindings.client_crate_name",
-                    )?,
-                    require(
-                        b.and_then(|b| b.error_base_class.clone()),
-                        "bindings.error_base_class",
-                    )?,
-                )
-            } else {
-                Default::default()
-            };
+        let (aggregate_client_name, client_crate_name, ts_error_base_class) = if has_bindings_output
+        {
+            (
+                require(
+                    b.and_then(|b| b.aggregate_client_name.clone()),
+                    "bindings.aggregate_client_name",
+                )?,
+                require(
+                    b.and_then(|b| b.client_crate_name.clone()),
+                    "bindings.client_crate_name",
+                )?,
+                require(
+                    b.and_then(|b| b.error_base_class.clone()),
+                    "bindings.error_base_class",
+                )?,
+            )
+        } else {
+            Default::default()
+        };
 
         let (py_error_type, py_result_type) = if output.python.is_some() {
             (

@@ -199,6 +199,36 @@ impl ModelsPath {
     }
 }
 
+impl BindingsConfig {
+    /// [`client_crate_name`](Self::client_crate_name) as Rust code names the crate: a package
+    /// name such as `my-service-client` is `my_service_client` there.
+    pub(crate) fn client_crate_ident(&self) -> proc_macro2::Ident {
+        quote::format_ident!("{}", self.client_crate_name.replace('-', "_"))
+    }
+}
+
+/// The wire protocol of a ConnectRPC client: what the server speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectProtocol {
+    /// The Connect protocol (the default of connect-rust).
+    #[default]
+    Connect,
+    /// gRPC, for a gRPC server. Needs HTTP/2.
+    Grpc,
+    /// gRPC-Web.
+    GrpcWeb,
+}
+
+/// Options of the generated ConnectRPC client.
+#[derive(Debug, Clone, Default)]
+pub struct ConnectClientOptions {
+    /// Build the aggregate root client, and so the language bindings, on the Connect clients
+    /// when the REST clients are generated too. With the Connect protocol alone it always is.
+    pub aggregate: bool,
+    /// The wire protocol of the aggregate root client.
+    pub protocol: ConnectProtocol,
+}
+
 /// Configuration for language-binding code generation (Python / Node.js).
 #[derive(Debug, Clone)]
 pub struct BindingsConfig {
@@ -393,6 +423,9 @@ pub struct CodeGenConfig {
     /// REST-only output.
     pub connect_client_path: Option<String>,
 
+    /// Options of the ConnectRPC client. See [`ConnectClientOptions`].
+    pub connect_client: ConnectClientOptions,
+
     /// Wire-format and error options of the REST client. See [`RestClientOptions`].
     pub rest_client: RestClientOptions,
 
@@ -497,6 +530,12 @@ pub struct RestClientOptions {
     /// client crate declares the features.
     pub resource_features: bool,
 
+    /// Give each resource-less service a client of its own on the aggregate root client
+    /// (`client.<service>().<method>(…)`, a `<Service>Service` struct), instead of putting the
+    /// methods of all of them on the root client. For an API whose services share method names.
+    /// The language bindings follow: a class per service, behind a property of the root client.
+    pub service_clients: bool,
+
     /// Implement the server handler traits for the per-service clients. See
     /// [`ClientHandlerImpls`].
     pub handler_impls: Option<ClientHandlerImpls>,
@@ -563,6 +602,18 @@ impl CodeGenConfig {
     /// Controls emission of cloud-specific aggregate constructors (`new_unauthenticated`,
     /// `new_with_token`), which only make sense for `CloudClient`. A custom transport (e.g. the
     /// WASM/browser one) gets only the generic `new(transport, base_url)`.
+    /// The protocol of the per-service clients that the aggregate root client, and so the
+    /// language bindings, are built on: REST, unless only the Connect clients are generated or
+    /// [`ConnectClientOptions::aggregate`] asks for them.
+    pub fn aggregate_protocol(&self) -> ClientProtocol {
+        let protocols = self.client_protocols;
+        if protocols.connect && (!protocols.rest || self.connect_client.aggregate) {
+            ClientProtocol::Connect
+        } else {
+            ClientProtocol::Rest
+        }
+    }
+
     pub fn uses_default_transport(&self) -> bool {
         self.transport_type_path == DEFAULT_TRANSPORT_TYPE_PATH
     }
@@ -848,9 +899,18 @@ impl CodeGenConfig {
         {
             return Err(Error::MissingConnectClientPath);
         }
-        // Language bindings call into the REST aggregate client, so they need REST enabled.
-        if wants_bindings && !self.client_protocols.rest {
-            return Err(Error::BindingsRequireRest);
+        if wants_bindings && self.aggregate_protocol() == ClientProtocol::Connect {
+            // Only the Python bindings are built on the Connect aggregate client so far.
+            if self.output.node.is_some()
+                || self.output.node_ts.is_some()
+                || self.output.wasm.is_some()
+            {
+                return Err(Error::BindingsRequireRest);
+            }
+            // It sends through `olai_http::connectrpc::CloudTransport`.
+            if !self.uses_default_transport() || self.dual_transport() {
+                return Err(Error::ConnectAggregateTransport);
+            }
         }
         self.validate_options()
     }

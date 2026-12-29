@@ -61,8 +61,9 @@ mod wasm;
 
 pub use config::{
     AuthzConfig, BindingsConfig, ClientHandlerImpls, ClientProtocol, ClientProtocols,
-    CodeGenConfig, CodeGenOutput, DEFAULT_AUTHZ_MODULE_PATH, DEFAULT_TRANSPORT_TYPE_PATH,
-    ErrorModuleConfig, ModelsPath, PyPackageConfig, PythonOptions, RestClientOptions, Runtime,
+    CodeGenConfig, CodeGenOutput, ConnectClientOptions, ConnectProtocol, DEFAULT_AUTHZ_MODULE_PATH,
+    DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, ModelsPath, PyPackageConfig, PythonOptions,
+    RestClientOptions, Runtime,
 };
 pub(crate) use tokens::{doc_tokens, format_tokens, format_tokens_static};
 pub use transport::REQWEST_TRANSPORT_TYPE_PATH;
@@ -141,8 +142,10 @@ impl MethodPlan {
 /// - `output.server` needs `output.common` (the extractors).
 /// - `bindings` must be `Some` when any of `output.python`, `output.node`, `output.node_ts`, or
 ///   `output.wasm` is `Some`; otherwise returns [`Error::MissingBindingsConfig`].
-/// - Language bindings call the REST aggregate client, so they need `client_protocols.rest`;
-///   otherwise returns [`Error::BindingsRequireRest`].
+/// - The Node and WASM bindings call the REST aggregate client; with the Connect one
+///   ([`CodeGenConfig::aggregate_protocol`]) returns [`Error::BindingsRequireRest`]. The Python
+///   bindings take either; the Connect one needs the default transport, otherwise returns
+///   [`Error::ConnectAggregateTransport`].
 /// - `models_path_template` and `models_path_crate_template` must be valid Rust path templates
 ///   (containing `{service}`); invalid templates return [`Error::InvalidModelsPathTemplate`].
 ///
@@ -164,8 +167,10 @@ impl MethodPlan {
 ///   path.
 /// - [`Error::MissingBindingsConfig`] if any of the `python`, `node`, `node_ts`, or `wasm` outputs
 ///   is requested without a `bindings` config.
-/// - [`Error::BindingsRequireRest`] if language bindings are requested with the REST client
-///   protocol disabled.
+/// - [`Error::BindingsRequireRest`] if the Node or WASM bindings are requested with the Connect
+///   aggregate client.
+/// - [`Error::ConnectAggregateTransport`] if the Python bindings are requested with the Connect
+///   aggregate client and a transport other than `olai_http::CloudClient`.
 /// - [`Error::MissingConnectClientPath`] if the Connect client is requested without
 ///   `connect_client_path`.
 /// - [`Error::Build`] if a REST client or Python option lacks an option it needs.
@@ -1219,6 +1224,23 @@ impl ServiceHandler<'_> {
         } else {
             BindingMode::Flat
         }
+    }
+
+    /// Whether the aggregate root client, and the language bindings, reach this service through
+    /// a client of its own ([`RestClientOptions::service_clients`]): a resource-less service,
+    /// whose methods otherwise go flat on the root client.
+    pub(crate) fn has_service_client(&self) -> bool {
+        self.config.rest_client.service_clients && self.binding_mode() == BindingMode::Flat
+    }
+
+    /// The type of that client, `<Service>Service` (`QueueService` for base path `queue`).
+    pub(crate) fn service_client_type(&self) -> Ident {
+        format_ident!("{}Service", self.plan.base_path.to_case(Case::Pascal))
+    }
+
+    /// Its accessor on the root client: the base path (`queue`).
+    pub(crate) fn service_client_accessor(&self) -> Ident {
+        crate::utils::field_ident(&self.plan.base_path)
     }
 
     /// Whether language bindings emit a per-service scoped client module + accessor for this

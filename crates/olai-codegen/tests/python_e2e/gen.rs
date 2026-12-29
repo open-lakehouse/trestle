@@ -104,6 +104,7 @@ impl Fixture {
             dual_transport: false,
             client_protocols: olai_codegen::ClientProtocols::default(),
             connect_client_path: None,
+            connect_client: Default::default(),
             authz: None,
             rest_client: RestClientOptions {
                 error_module: Some(Default::default()),

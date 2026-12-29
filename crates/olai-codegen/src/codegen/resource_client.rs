@@ -792,6 +792,7 @@ mod tests {
             dual_transport: false,
             client_protocols: crate::ClientProtocols::default(),
             connect_client_path: None,
+            connect_client: Default::default(),
             authz: None,
             rest_client: Default::default(),
             output: CodeGenOutput {
