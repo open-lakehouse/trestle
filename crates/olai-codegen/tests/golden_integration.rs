@@ -99,6 +99,7 @@ fn full_config(tmp: &Path, runtime: Runtime) -> CodeGenConfig {
         connect_client_path: None,
         connect_client: Default::default(),
         models_layout: Default::default(),
+        required_fields: Default::default(),
         authz: None,
         // The Python exception classes raise the errors of the client error module.
         rest_client: RestClientOptions {

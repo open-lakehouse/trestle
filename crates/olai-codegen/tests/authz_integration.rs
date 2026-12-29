@@ -54,6 +54,7 @@ fn config(tmp: &Path, runtime: Runtime, authz: Option<AuthzConfig>) -> CodeGenCo
         connect_client_path: None,
         connect_client: Default::default(),
         models_layout: Default::default(),
+        required_fields: Default::default(),
         authz,
         rest_client: RestClientOptions::default(),
         output: CodeGenOutput {

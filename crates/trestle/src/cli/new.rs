@@ -458,6 +458,7 @@ fn emit_project_config(
                     dual_transport: false,
                     resource_features: false,
                     service_clients: false,
+                    required_fields: Default::default(),
                     handler_impls: None,
                     protocols: vec![ClientProtocol::Rest],
                     connect_client_path: None,

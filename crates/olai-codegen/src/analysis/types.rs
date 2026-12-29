@@ -402,6 +402,10 @@ pub struct BodyField {
     pub repeated: bool,
     /// Whether the field is explicitly marked `(google.api.field_behavior) = REQUIRED`.
     pub required: bool,
+    /// Whether the field has no presence and is yet not a required argument
+    /// ([`RequiredFields::Annotated`](crate::RequiredFields::Annotated)): its setter leaves it at
+    /// the default when given nothing.
+    pub defaulted: bool,
     /// For oneof fields, the variants with their names and types
     pub oneof_variants: Option<Vec<OneofVariant>>,
     /// Documentation from protobuf field comments
@@ -424,7 +428,8 @@ impl BodyField {
         if self.required {
             return false;
         }
-        self.field_type.is_optional
+        self.defaulted
+            || self.field_type.is_optional
             || self.repeated
             || matches!(
                 self.field_type.base_type,

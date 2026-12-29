@@ -133,6 +133,10 @@ impl GenerateConfig {
                 .and_then(|r| r.connect_client_path.clone()),
             connect_client: self.connect_client_options(),
             models_layout: self.models_layout(),
+            required_fields: match self.clients.rust.as_ref().map(|r| r.required_fields) {
+                Some(super::RequiredFields::Annotated) => olai_codegen::RequiredFields::Annotated,
+                _ => olai_codegen::RequiredFields::Implicit,
+            },
             rest_client: self.rest_client_options(),
             authz: self
                 .server
