@@ -505,3 +505,58 @@ fn connect_aggregate_bindings_need_python_and_the_cloud_transport() {
         Err(olai_codegen::Error::ConnectAggregateTransport)
     ));
 }
+
+#[test]
+fn python_reads_a_server_streaming_rpc_as_it_arrives() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let python = tmp.path().join("python");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+
+    let mut metadata = connect_metadata();
+    let service = metadata.services.get_mut("ReadService").unwrap();
+    let mut watch = service.methods[0].clone();
+    watch.method_name = "WatchThings".to_string();
+    watch.server_streaming = true;
+    service.methods.push(watch);
+    let mut config = aggregate_config(&client);
+    config.output.python = Some(python.clone());
+    config.bindings.as_mut().unwrap().python = Some(olai_codegen::PythonOptions {
+        package: olai_codegen::PyPackageConfig {
+            dir: tmp.path().join("package"),
+            name: "example".into(),
+        },
+        error_base_class: "ExampleError".into(),
+        module: "example._core".into(),
+        async_methods: true,
+        keyword_only: true,
+        public_modules: false,
+        user_agent: None,
+        exports: vec![],
+        default_signer: None,
+        submodules: vec![],
+    });
+    generate_code(&metadata, &config).expect("generation succeeds");
+
+    let module = read(&python.join("mod.rs"));
+    syn::parse_file(&module).unwrap_or_else(|e| panic!("mod.rs: {e}\n{module}"));
+    let stream = read(&python.join("py_stream.rs"));
+    syn::parse_file(&stream).unwrap_or_else(|e| panic!("py_stream.rs: {e}\n{stream}"));
+
+    // An iterator, and an async iterator from the `_async` twin; no list of the whole answer.
+    let watch = &module[module.find("pub fn watch_things").expect("watch_things")..];
+    assert!(watch.contains("py_stream::PyStream<PyThing>"), "{watch}");
+    assert!(
+        watch.contains("py_stream::PyAsyncStream<PyThing>"),
+        "{watch}"
+    );
+    assert!(watch.contains("request.into_stream()"), "{watch}");
+    assert!(!watch.contains("Vec<PyThing>"), "{watch}");
+    assert!(
+        module.contains("use crate::codegen::py_stream::MessageStream;"),
+        "{module}"
+    );
+    assert!(stream.contains("fn __anext__"), "{stream}");
+    // The unary method still returns its one message.
+    assert!(module.contains("PyExampleResult<PyThing>"), "{module}");
+}

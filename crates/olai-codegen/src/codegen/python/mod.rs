@@ -19,9 +19,26 @@ mod future;
 mod model_conversions;
 mod package;
 mod runtime;
+mod stream;
 
 pub(crate) use bindings::{generate, main_module};
 pub(crate) use model_conversions::generate_pyo3_impls;
+
+pub(crate) use stream::generate as stream_file;
+
+/// Whether a binding method returns a stream of messages (`py_stream.rs`): a server-streaming
+/// RPC, with the root client on the Connect clients. The REST client reads the whole answer.
+pub(crate) fn has_streams(services: &[crate::codegen::ServiceHandler<'_>]) -> bool {
+    services
+        .iter()
+        .any(|service| service.methods().any(|method| streams_messages(&method)))
+}
+
+/// Whether the binding of `method` returns its messages as a stream; see [`has_streams`].
+fn streams_messages(method: &MethodHandler<'_>) -> bool {
+    method.plan.metadata.server_streaming
+        && method.config.aggregate_protocol() == crate::codegen::ClientProtocol::Connect
+}
 
 /// The helper files of the Python bindings (error module, `PyFuture`, runtime), by file name.
 pub(crate) fn helper_files(config: &crate::codegen::CodeGenConfig) -> Vec<(String, String)> {

@@ -460,6 +460,11 @@ fn generate_python_code(
     let module_code = python::main_module(&handlers)?;
     files.insert("mod.rs".to_string(), module_code);
     files.extend(python::helper_files(config));
+    if python::has_streams(&handlers) {
+        let python = config.python_options();
+        let stream = python::stream_file(&python.module, python.async_methods);
+        files.insert("py_stream.rs".to_string(), stream);
+    }
 
     Ok(GeneratedCode { files })
 }
