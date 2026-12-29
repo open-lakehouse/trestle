@@ -8,7 +8,8 @@
     clippy::match_single_binding,
     clippy::uninlined_format_args,
     clippy::doc_lazy_continuation,
-    clippy::module_inception
+    clippy::module_inception,
+    rustdoc::redundant_explicit_links
 )]
 
 #[allow(
@@ -20,7 +21,8 @@
     clippy::match_single_binding,
     clippy::uninlined_format_args,
     clippy::doc_lazy_continuation,
-    clippy::module_inception
+    clippy::module_inception,
+    rustdoc::redundant_explicit_links
 )]
 pub mod golden_path_app {
     use super::*;
@@ -33,7 +35,8 @@ pub mod golden_path_app {
         clippy::match_single_binding,
         clippy::uninlined_format_args,
         clippy::doc_lazy_continuation,
-        clippy::module_inception
+        clippy::module_inception,
+        rustdoc::redundant_explicit_links
     )]
     pub mod v1 {
         use super::*;
