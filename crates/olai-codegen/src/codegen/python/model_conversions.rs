@@ -97,6 +97,9 @@ pub(crate) fn generate_pyo3_impls(
     if items.is_empty() {
         return Ok(String::new());
     }
+    if uses_timestamp(&services, &classes, metadata) {
+        items.push(timestamp_wrapper(runtime));
+    }
     items.push(python_repr_fn());
     if runtime == Runtime::Buffa && crate::codegen::metadata_has_json_fields(metadata) {
         items.push(json_conversions());
@@ -119,6 +122,100 @@ pub(crate) fn generate_pyo3_impls(
     };
 
     format_tokens(tokens)
+}
+
+/// `google.protobuf.Timestamp`, which Python sees as a `datetime.datetime`.
+const TIMESTAMP: &str = "google.protobuf.Timestamp";
+
+/// Whether a surfaced message, or a request, has a `google.protobuf.Timestamp` field.
+fn uses_timestamp(
+    services: &[&ServicePlan],
+    classes: &ModelClasses<'_>,
+    metadata: &CodeGenMetadata,
+) -> bool {
+    let requests = (services.iter().flat_map(|s| &s.methods))
+        .map(|method| metadata_key(&method.metadata.input_type));
+    let surfaced = classes.messages.iter().map(|name| (*name).clone());
+    requests.chain(surfaced).any(|name| {
+        let mut fields = Vec::new();
+        if let Some(info) = metadata.messages.get(&name) {
+            push_field_messages(info, &mut fields);
+        }
+        fields
+            .iter()
+            .any(|field| field.trim_start_matches('.') == TIMESTAMP)
+    })
+}
+
+/// `PyTimestamp`, the wrapper of a `google.protobuf.Timestamp`: a timezone-aware
+/// `datetime.datetime` in Python, to the microsecond.
+fn timestamp_wrapper(runtime: Runtime) -> TokenStream {
+    let inner = match runtime {
+        Runtime::Buffa => quote! { ::buffa_types::google::protobuf::Timestamp },
+        Runtime::Prost => quote! { ::prost_types::Timestamp },
+    };
+    quote! {
+        /// A `google.protobuf.Timestamp`: a timezone-aware `datetime.datetime` in Python.
+        #[derive(Clone, Debug)]
+        pub struct PyTimestamp(pub #inner);
+
+        impl ::core::convert::From<#inner> for PyTimestamp {
+            fn from(value: #inner) -> Self {
+                Self(value)
+            }
+        }
+
+        impl ::core::convert::From<PyTimestamp> for #inner {
+            fn from(value: PyTimestamp) -> Self {
+                value.0
+            }
+        }
+
+        impl<'a, 'py> ::pyo3::FromPyObject<'a, 'py> for PyTimestamp {
+            type Error = ::pyo3::PyErr;
+            const INPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                ::pyo3::type_hint_identifier!("datetime", "datetime");
+
+            fn extract(obj: ::pyo3::Borrowed<'a, 'py, ::pyo3::PyAny>) -> ::pyo3::PyResult<Self> {
+                let time: ::std::time::SystemTime = ::pyo3::types::PyAnyMethods::extract(&*obj)?;
+                let (seconds, nanos) = match time.duration_since(::std::time::UNIX_EPOCH) {
+                    Ok(since) => (since.as_secs() as i64, since.subsec_nanos() as i32),
+                    // Before the epoch: the nanoseconds still count forward.
+                    Err(before) => {
+                        let before = before.duration();
+                        match before.subsec_nanos() {
+                            0 => (-(before.as_secs() as i64), 0),
+                            nanos => (-(before.as_secs() as i64) - 1, 1_000_000_000 - nanos as i32),
+                        }
+                    }
+                };
+                let mut timestamp = <#inner as ::core::default::Default>::default();
+                timestamp.seconds = seconds;
+                timestamp.nanos = nanos;
+                ::core::result::Result::Ok(Self(timestamp))
+            }
+        }
+
+        impl<'py> ::pyo3::IntoPyObject<'py> for PyTimestamp {
+            type Target = ::pyo3::PyAny;
+            type Output = ::pyo3::Bound<'py, ::pyo3::PyAny>;
+            type Error = ::pyo3::PyErr;
+            const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                ::pyo3::type_hint_identifier!("datetime", "datetime");
+
+            fn into_pyobject(self, py: ::pyo3::Python<'py>) -> ::pyo3::PyResult<Self::Output> {
+                let nanos = ::std::time::Duration::from_nanos(self.0.nanos.max(0) as u64);
+                let seconds = ::std::time::Duration::from_secs(self.0.seconds.unsigned_abs());
+                let time = match self.0.seconds >= 0 {
+                    true => ::std::time::UNIX_EPOCH.checked_add(seconds),
+                    false => ::std::time::UNIX_EPOCH.checked_sub(seconds),
+                }
+                .and_then(|time| time.checked_add(nanos))
+                .ok_or_else(|| ::pyo3::exceptions::PyOverflowError::new_err("timestamp out of range"))?;
+                ::core::result::Result::Ok(::pyo3::IntoPyObject::into_pyobject(time, py)?.into_any())
+            }
+        }
+    }
 }
 
 /// The generated function converting a Python object into the free-form JSON type `json`.
@@ -1865,6 +1962,10 @@ fn parse_path(rust_path: &str, fq_name: &str) -> crate::error::Result<syn::Path>
 /// Whether a fully-qualified type name belongs to one of the project's packages.
 fn is_in_project(fq_name: &str, packages: &BTreeSet<String>) -> bool {
     let stripped = fq_name.strip_prefix('.').unwrap_or(fq_name);
+    // Its wrapper is `timestamp_wrapper`.
+    if stripped == TIMESTAMP {
+        return true;
+    }
     packages.iter().any(|pkg| {
         stripped == pkg
             || stripped
