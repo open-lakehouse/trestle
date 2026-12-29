@@ -61,17 +61,26 @@ pub fn emit_buf_gen(cfg: &GenerateConfig) -> String {
         }
     }
 
+    // The connect-rust service code, which references the buffa models via the absolute
+    // `buffa_module` path: the server facade in the server crate's `connect/` subdir (mounted
+    // `mod connect;`), and the service clients that a Connect Rust client is layered over in
+    // the client crate's.
+    let crate_name = cfg
+        .models
+        .crate_name
+        .clone()
+        .unwrap_or_else(|| "common".to_string());
+    let mut connect_outs = Vec::new();
     if cfg.servers.connect {
-        // ConnectRPC server facade via the remote `connect-rust` plugin (no local
-        // toolchain install needed). It references the buffa models via the
-        // absolute `buffa_module` path. The facade lands in the server crate's
-        // `connect/` subdir (mounted `mod connect;`).
-        let crate_name = cfg
-            .models
-            .crate_name
-            .clone()
-            .unwrap_or_else(|| "common".to_string());
-        let connect_out = connect_out_dir(cfg);
+        connect_outs.push(connect_out_dir(cfg));
+    }
+    if let Some(out) = connect_client_out_dir(cfg)
+        && !connect_outs.contains(&out)
+    {
+        connect_outs.push(out);
+    }
+    for connect_out in connect_outs {
+        // The remote plugin needs no local toolchain install.
         lines.push(format!(
             "  - remote: buf.build/anthropics/connect-rust:{BUFFA_PLUGIN_VERSION}"
         ));
@@ -99,6 +108,15 @@ pub fn emit_buf_gen(cfg: &GenerateConfig) -> String {
 fn connect_out_dir(cfg: &GenerateConfig) -> String {
     let server_src = cfg.server.output.as_deref().unwrap_or("crates/server/src");
     format!("{server_src}/connect")
+}
+
+/// The `connect/` output dir of the connect-rust service clients: `<rust client output>/connect`,
+/// when the Rust client has the Connect protocol.
+fn connect_client_out_dir(cfg: &GenerateConfig) -> Option<String> {
+    let rust = cfg.clients.rust.as_ref()?;
+    rust.protocols
+        .contains(&crate::config::ClientProtocol::Connect)
+        .then(|| format!("{}/connect", rust.output))
 }
 
 /// The plugin refs `emit_buf_gen` can produce, regardless of `cfg`. An entry in
@@ -259,6 +277,25 @@ mod tests {
         assert!(s.contains("buffa_module=::golden_path_app_common::models"));
         assert!(s.contains("protoc-gen-buffa-packaging"));
         assert!(!s.contains("local: protoc-gen-connect-rust"));
+    }
+
+    #[test]
+    fn connect_client_emits_the_plugin_into_the_client_crate() {
+        let mut cfg = mk(ProtoLib::Buffa, false);
+        cfg.clients.rust = Some(
+            serde_yaml::from_str(
+                "output: crates/client/src\nprotocols: [connect]\nconnect_client_path: crate::connect::api\n",
+            )
+            .unwrap(),
+        );
+        let s = emit_buf_gen(&cfg);
+        assert!(s.contains("remote: buf.build/anthropics/connect-rust:v0.7.0"));
+        assert!(s.contains("out: crates/client/src/connect"));
+        assert!(!s.contains("out: crates/server/src/connect"));
+
+        // A REST client needs no connect-rust code.
+        cfg.clients.rust = Some(serde_yaml::from_str("output: crates/client/src\n").unwrap());
+        assert!(!emit_buf_gen(&cfg).contains("connect-rust"));
     }
 
     fn plugin_refs(yaml: &str) -> Vec<String> {
