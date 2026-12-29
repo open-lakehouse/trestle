@@ -1412,6 +1412,19 @@ impl ServiceHandler<'_> {
             .collect()
     }
 
+    /// The `use` of `google.protobuf.Empty` for a service with an RPC that takes it as its
+    /// request: the models glob has no well-known types. Buffa only; `buffa-types` holds them.
+    pub(crate) fn empty_request_import(&self) -> TokenStream {
+        let takes_empty = self
+            .methods()
+            .any(|m| m.plan.metadata.input_type.trim_start_matches('.') == "google.protobuf.Empty");
+        if takes_empty && self.config.runtime == Runtime::Buffa {
+            quote! { use ::buffa_types::google::protobuf::Empty; }
+        } else {
+            quote! {}
+        }
+    }
+
     pub(crate) fn models_path_crate(&self) -> syn::Path {
         ModelsPath::from_template(&self.config.models_path_crate_template)
             .resolve(&self.models_segment(), &self.models_version())

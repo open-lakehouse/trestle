@@ -496,8 +496,12 @@ fn name_field(field: &MessageField) -> std::result::Result<NameField, String> {
     let kind = match (&ty.base_type, ty.is_optional) {
         (BaseType::String, false) => NameFieldKind::String,
         (BaseType::String, true) => NameFieldKind::OptionalString,
-        (BaseType::Int32 | BaseType::Int64, false) => NameFieldKind::Integer,
-        (BaseType::Int32 | BaseType::Int64, true) => NameFieldKind::OptionalInteger,
+        (BaseType::Int32 | BaseType::Int64 | BaseType::UInt32 | BaseType::UInt64, false) => {
+            NameFieldKind::Integer
+        }
+        (BaseType::Int32 | BaseType::Int64 | BaseType::UInt32 | BaseType::UInt64, true) => {
+            NameFieldKind::OptionalInteger
+        }
         _ => {
             return Err(format!(
                 "the name field `{}` is neither a string nor an integer",

@@ -346,6 +346,8 @@ fn header_assignment(method: &MethodHandler<'_>, field: &MessageField) -> Result
         BaseType::String => true,
         BaseType::Int32
         | BaseType::Int64
+        | BaseType::UInt32
+        | BaseType::UInt64
         | BaseType::Bool
         | BaseType::Float32
         | BaseType::Float64 => false,

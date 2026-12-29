@@ -61,6 +61,8 @@ pub fn unified_to_rust(
         }
         BaseType::Int32 => "i32".to_string(),
         BaseType::Int64 => "i64".to_string(),
+        BaseType::UInt32 => "u32".to_string(),
+        BaseType::UInt64 => "u64".to_string(),
         BaseType::Bool => "bool".to_string(),
         BaseType::Float64 => "f64".to_string(),
         BaseType::Float32 => "f32".to_string(),
@@ -68,7 +70,7 @@ pub fn unified_to_rust(
         BaseType::Unit => "()".to_string(),
         BaseType::Message(name) => match JsonType::of(name) {
             Some(json) => json.rust_path(runtime).to_string(),
-            None => extract_simple_type_name(name),
+            None => message_rust_path(name),
         },
         BaseType::Enum(name) => {
             if matches!(
@@ -205,6 +207,8 @@ pub fn unified_to_napi(unified_type: &UnifiedType) -> String {
         BaseType::String => "String".to_string(),
         BaseType::Int32 => "i32".to_string(),
         BaseType::Int64 => "i64".to_string(),
+        BaseType::UInt32 => "u32".to_string(),
+        BaseType::UInt64 => "u64".to_string(),
         BaseType::Bool => "bool".to_string(),
         BaseType::Float64 => "f64".to_string(),
         BaseType::Float32 => "f32".to_string(),
@@ -242,7 +246,9 @@ pub fn unified_to_napi(unified_type: &UnifiedType) -> String {
 pub fn unified_to_typescript(unified_type: &UnifiedType) -> String {
     let base_type_str = match &unified_type.base_type {
         BaseType::String => "string".to_string(),
-        BaseType::Int32 | BaseType::Int64 => "number".to_string(),
+        BaseType::Int32 | BaseType::Int64 | BaseType::UInt32 | BaseType::UInt64 => {
+            "number".to_string()
+        }
         BaseType::Bool => "boolean".to_string(),
         BaseType::Float64 | BaseType::Float32 => "number".to_string(),
         BaseType::Bytes => "Uint8Array".to_string(),
@@ -299,6 +305,8 @@ fn flexible_optional_field_assignment(
                 BaseType::String
                 | BaseType::Int32
                 | BaseType::Int64
+                | BaseType::UInt32
+                | BaseType::UInt64
                 | BaseType::Bool
                 | BaseType::Float64
                 | BaseType::Float32,
@@ -345,6 +353,27 @@ pub(crate) fn convert_protobuf_enum_to_rust_type(enum_name: &str) -> String {
         format!("{}::{enum_rust_name}", parent.to_case(Case::Snake))
     } else {
         enum_rust_name
+    }
+}
+
+/// The Rust path of a message, relative to the module of its package: a nested message sits in
+/// the snake_case module of each message around it (`pkg.v1.Outer.Inner` → `outer::Inner`).
+///
+/// Type segments are PascalCase and package segments are not, as in
+/// [`extract_qualified_type_name`](crate::utils::extract_qualified_type_name).
+pub(crate) fn message_rust_path(name: &str) -> String {
+    let segments: Vec<&str> = name.split('.').filter(|s| !s.is_empty()).collect();
+    let start = segments
+        .iter()
+        .position(|s| s.starts_with(|c: char| c.is_ascii_uppercase()));
+    match start.and_then(|start| segments[start..].split_last()) {
+        Some((message, parents)) => parents
+            .iter()
+            .map(|parent| parent.to_case(Case::Snake))
+            .chain([message.to_string()])
+            .collect::<Vec<_>>()
+            .join("::"),
+        None => extract_simple_type_name(name),
     }
 }
 
@@ -442,6 +471,10 @@ pub enum BaseType {
     Int32,
     /// 64-bit integer
     Int64,
+    /// Unsigned 32-bit integer
+    UInt32,
+    /// Unsigned 64-bit integer
+    UInt64,
     /// Boolean
     Bool,
     /// 64-bit float
@@ -470,6 +503,8 @@ impl UnifiedType {
             BaseType::String => "String",
             BaseType::Int32 => "i32",
             BaseType::Int64 => "i64",
+            BaseType::UInt32 => "u32",
+            BaseType::UInt64 => "u64",
             BaseType::Bool => "bool",
             BaseType::Float64 => "f64",
             BaseType::Float32 => "f32",
@@ -519,6 +554,38 @@ impl UnifiedType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_message_sits_in_the_module_of_its_parents() {
+        assert_eq!(message_rust_path("pkg.v1.Queue"), "Queue");
+        assert_eq!(
+            message_rust_path("pkg.Queue.Permissions"),
+            "queue::Permissions"
+        );
+        assert_eq!(
+            message_rust_path(".pkg.v1.JobSet.Item.Leaf"),
+            "job_set::item::Leaf"
+        );
+    }
+
+    #[test]
+    fn unsigned_integers_render_as_unsigned() {
+        let field = |base_type| UnifiedType {
+            base_type,
+            is_optional: false,
+            is_repeated: false,
+        };
+        for (base_type, rust) in [(BaseType::UInt32, "u32"), (BaseType::UInt64, "u64")] {
+            assert_eq!(
+                unified_to_rust(
+                    &field(base_type),
+                    RenderContext::Constructor,
+                    Runtime::Buffa
+                ),
+                rust
+            );
+        }
+    }
 
     #[test]
     fn json_types_render_as_the_runtime_well_known_type() {

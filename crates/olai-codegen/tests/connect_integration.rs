@@ -317,3 +317,61 @@ fn server_streaming_method_returns_a_stream() {
         "{watch_builder}"
     );
 }
+
+#[test]
+fn builder_takes_a_repeated_enum_and_an_empty_request() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+
+    let mut metadata = connect_metadata();
+    let mut kinds = string_field("kinds", false);
+    kinds.unified_type = UnifiedType {
+        base_type: BaseType::Enum("example.read.v1.Kind".to_string()),
+        is_optional: false,
+        is_repeated: true,
+    };
+    metadata
+        .messages
+        .get_mut("GetThingRequest")
+        .unwrap()
+        .fields
+        .push(kinds);
+    metadata.messages.insert(
+        ".google.protobuf.Empty".to_string(),
+        MessageInfo {
+            name: ".google.protobuf.Empty".to_string(),
+            fields: vec![],
+            resource_descriptor: None,
+            documentation: None,
+        },
+    );
+    let service = metadata.services.get_mut("ReadService").unwrap();
+    let mut ping = service.methods[0].clone();
+    ping.method_name = "Ping".to_string();
+    ping.input_type = ".google.protobuf.Empty".to_string();
+    service.methods.push(ping);
+    generate_code(&metadata, &connect_config(&client)).expect("connect generation succeeds");
+
+    let client_rs = read(&client.join("read/client.rs"));
+    let builders_rs = read(&client.join("read/builders.rs"));
+    for (file, src) in [("client.rs", &client_rs), ("builders.rs", &builders_rs)] {
+        syn::parse_file(src).unwrap_or_else(|e| panic!("{file} does not parse: {e}\n{src}"));
+    }
+
+    // Each value of the repeated enum is stored in the runtime's representation.
+    let with_kinds = &builders_rs[builders_rs.find("fn with_kinds").expect("with_kinds")..];
+    assert!(
+        with_kinds.contains("I: IntoIterator<Item = Kind>"),
+        "{with_kinds}"
+    );
+    assert!(
+        with_kinds.contains("buffa::EnumValue::Known(kinds)"),
+        "{with_kinds}"
+    );
+
+    // `Empty` is not in the models glob.
+    let import = "use ::buffa_types::google::protobuf::Empty;";
+    assert!(client_rs.contains(import), "{client_rs}");
+    assert!(builders_rs.contains(import), "{builders_rs}");
+}

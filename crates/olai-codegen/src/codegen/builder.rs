@@ -77,6 +77,7 @@ fn generate_builders_module(
     let mod_path: Path = service.models_path();
     let foreign_models = service.foreign_models_imports();
     let result_path: Path = service.config.client_result_path();
+    let empty_import = service.empty_request_import();
 
     // The streaming machinery (`into_stream`, `stream_paginated`, the futures
     // `Stream` traits) is emitted only for `List` methods. Pull its imports in
@@ -141,6 +142,7 @@ fn generate_builders_module(
         use #result_path;
         use #mod_path::*;
         #(#foreign_models)*
+        #empty_import
         use super::client::*;
 
         #(#builder_tokens)*
@@ -363,6 +365,22 @@ fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStre
             &field_ident,
             &RenderContext::BuilderMethod,
         );
+        // A repeated enum takes the values and stores each in the runtime's representation.
+        if field.repeated {
+            return quote! {
+                #doc_attr
+                pub fn #method_name<I>(mut self, #field_ident: I) -> Self
+                where
+                    I: IntoIterator<Item = #enum_ident>,
+                {
+                    self.request.#field_ident = #field_ident
+                        .into_iter()
+                        .map(|#field_ident| #assignment)
+                        .collect();
+                    self
+                }
+            };
+        }
         option_setter(
             &doc_attr,
             &method_name,
