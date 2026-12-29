@@ -536,6 +536,7 @@ fn python_reads_a_server_streaming_rpc_as_it_arrives() {
         exports: vec![],
         default_signer: None,
         submodules: vec![],
+        module_names: Default::default(),
     });
     generate_code(&metadata, &config).expect("generation succeeds");
 
@@ -577,6 +578,7 @@ fn python_options(tmp: &Path) -> olai_codegen::PythonOptions {
         exports: vec![],
         default_signer: None,
         submodules: vec![],
+        module_names: Default::default(),
     }
 }
 
@@ -687,4 +689,43 @@ fn error_module_of_a_connect_only_client_holds_the_connect_error() {
     syn::parse_file(&py_errors).unwrap_or_else(|e| panic!("error.rs: {e}\n{py_errors}"));
     assert!(py_errors.contains("ClientError::Rpc(e)"), "{py_errors}");
     assert!(py_errors.contains("e.code.as_str()"), "{py_errors}");
+}
+
+#[test]
+fn python_module_of_a_package_can_be_named() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let python = tmp.path().join("python");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+    let mut config = aggregate_config(&client);
+    // A class of the package: the client of its service.
+    config.rest_client.service_clients = true;
+    config.output.python = Some(python.clone());
+    let mut options = python_options(tmp.path());
+    options.public_modules = true;
+    config.bindings.as_mut().unwrap().python = Some(options.clone());
+
+    // By default, the segment before the version.
+    generate_code(&connect_metadata(), &config).expect("generation succeeds");
+    let module = read(&python.join("mod.rs"));
+    assert!(
+        module.contains("module = \"example._core.read\""),
+        "{module}"
+    );
+    assert!(tmp.path().join("package/read.py").exists());
+
+    options
+        .module_names
+        .insert("example.read.v1".into(), "models".into());
+    config.bindings.as_mut().unwrap().python = Some(options);
+    std::fs::remove_dir_all(tmp.path().join("package")).unwrap();
+    generate_code(&connect_metadata(), &config).expect("generation succeeds");
+    let module = read(&python.join("mod.rs"));
+    assert!(!module.contains("example._core.read"), "{module}");
+    assert!(
+        module.contains("module = \"example._core.models\""),
+        "{module}"
+    );
+    assert!(tmp.path().join("package/models.py").exists());
+    assert!(!tmp.path().join("package/read.py").exists());
 }

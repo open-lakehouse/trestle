@@ -66,7 +66,7 @@ pub(crate) fn generate_pyo3_impls(
     let runtime = config.runtime;
     let options = config.python_options();
     let services: Vec<&ServicePlan> = plan.services.iter().collect();
-    let classes = ModelClasses::new(&services, metadata, config.models_layout);
+    let classes = ModelClasses::new(&services, metadata, config.models_layout, options);
     let ctx = Ctx {
         options,
         classes: &classes,
@@ -455,6 +455,8 @@ pub(crate) struct ModelClasses<'a> {
     /// packages (google, gnostic, ...) get no wrapper: orphan rule, and no in-crate path.
     packages: BTreeSet<&'a str>,
     layout: ModelsLayout,
+    /// For the Python submodule of a package.
+    python: &'a PythonOptions,
     /// The project enums that have values, sorted by name.
     pub(crate) enums: Vec<&'a String>,
     /// The project messages that Python sees (see [`surfaced_messages`]), sorted by name.
@@ -468,6 +470,7 @@ impl<'a> ModelClasses<'a> {
         services: &[&'a ServicePlan],
         metadata: &'a CodeGenMetadata,
         layout: ModelsLayout,
+        python: &'a PythonOptions,
     ) -> Self {
         let packages = crate::codegen::model_packages(
             services.iter().map(|s| s.package.as_str()),
@@ -494,6 +497,7 @@ impl<'a> ModelClasses<'a> {
             .collect();
         messages.sort();
         Self {
+            python,
             packages,
             layout,
             enums,
@@ -507,7 +511,10 @@ impl<'a> ModelClasses<'a> {
     pub(crate) fn pyclasses(&self) -> impl Iterator<Item = (&'a str, proc_macro2::Ident)> {
         self.messages.iter().filter_map(|name| {
             let package = package_of(name, &self.packages)?;
-            Some((super::package_segment(package), wrapper_ident(name)))
+            Some((
+                super::package_segment(self.python, package),
+                wrapper_ident(name),
+            ))
         })
     }
 
@@ -518,7 +525,7 @@ impl<'a> ModelClasses<'a> {
         enums.chain(messages).filter_map(|(name, is_enum)| {
             let package = package_of(name, &self.packages)?;
             Some((
-                super::package_segment(package),
+                super::package_segment(self.python, package),
                 python_class_name(name),
                 is_enum,
             ))
@@ -620,7 +627,7 @@ impl Ctx<'_> {
         let package = package_of(fq_name, &self.classes.packages)?;
         Some(super::module_arg(
             self.options,
-            Some(super::package_segment(package)),
+            Some(super::package_segment(self.options, package)),
         ))
     }
 

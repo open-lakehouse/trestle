@@ -470,6 +470,10 @@ pub struct PythonOptions {
     /// segment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub submodules: Vec<String>,
+    /// The Python submodule of a proto package, by package (`api: models`). The default is the
+    /// package's segment before the version, else its last.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub module_names: BTreeMap<String, String>,
 }
 
 /// The pure-Python package of the generated files.

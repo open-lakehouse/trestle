@@ -134,6 +134,7 @@ fn demo_config(out: &Path) -> CodeGenConfig {
                 exports: vec![],
                 default_signer: cloud().then(|| "rest_client_e2e::default_signer".into()),
                 submodules: vec!["crate::extra".into()],
+                module_names: Default::default(),
             }),
         }),
     }

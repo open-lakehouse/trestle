@@ -300,6 +300,10 @@ pub struct PythonOptions {
     /// `crate::identity::identity`, exported as submodules of [`module`](Self::module) under
     /// their last segment, so that they are in the stubs and in `sys.modules`.
     pub submodules: Vec<String>,
+    /// The Python submodule of a proto package, by package (`api` → `models`), for the packages
+    /// whose default is not wanted: the segment before the version, else the last
+    /// (`my.catalogs.v1` → `catalogs`). Packages with the same name share a submodule.
+    pub module_names: std::collections::BTreeMap<String, String>,
 }
 
 /// Where the generated pure-Python files go.

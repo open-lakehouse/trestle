@@ -91,19 +91,20 @@ impl<'a> PyBackend<'a> {
             &plans,
             first.metadata,
             first.config.models_layout,
+            self.python,
         );
         for (segment, wrapper) in classes.pyclasses() {
             groups.entry(segment).or_default().push(wrapper);
         }
         for service in services.iter().filter(|s| s.emits_scoped_binding()) {
             groups
-                .entry(super::package_segment(&service.plan.package))
+                .entry(super::package_segment(self.python, &service.plan.package))
                 .or_default()
                 .push(format_ident!("Py{}", service.client_type().to_string()));
         }
         for service in services.iter().filter(|s| s.has_service_client()) {
             groups
-                .entry(super::package_segment(&service.plan.package))
+                .entry(super::package_segment(self.python, &service.plan.package))
                 .or_default()
                 .push(format_ident!("Py{}", service.service_client_type()));
         }
@@ -441,7 +442,7 @@ impl BindingBackend for PyBackend<'_> {
 
         let module_arg = super::module_arg(
             self.python,
-            Some(super::package_segment(&service.plan.package)),
+            Some(super::package_segment(self.python, &service.plan.package)),
         );
         let futures_import = self
             .python
@@ -544,8 +545,10 @@ impl BindingBackend for PyBackend<'_> {
             let rust_ty = s.service_client_type();
             let class = format_ident!("Py{}", rust_ty);
             let name = rust_ty.to_string();
-            let module_arg =
-                super::module_arg(self.python, Some(super::package_segment(&s.plan.package)));
+            let module_arg = super::module_arg(
+                self.python,
+                Some(super::package_segment(self.python, &s.plan.package)),
+            );
             let doc = format!(" The requests of the `{}` service.", s.plan.service_name);
             let methods = driver::service_client_methods(self, s);
             quote! {

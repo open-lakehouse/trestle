@@ -73,7 +73,8 @@ pub(crate) fn package_files(
 ) -> Vec<(String, String)> {
     let python = config.python_options();
     let services: Vec<_> = plan.services.iter().collect();
-    let classes = model_conversions::ModelClasses::new(&services, metadata, config.models_layout);
+    let classes =
+        model_conversions::ModelClasses::new(&services, metadata, config.models_layout, python);
     let mut files = Vec::new();
     if !classes.enums.is_empty() {
         files.push((
@@ -88,13 +89,13 @@ pub(crate) fn package_files(
             .filter(|s| s.emits_scoped_binding())
             .map(|s| {
                 (
-                    package_segment(&s.plan.package),
+                    package_segment(python, &s.plan.package),
                     s.client_type().to_string(),
                 )
             });
         let of_services = handlers.iter().filter(|s| s.has_service_client()).map(|s| {
             (
-                package_segment(&s.plan.package),
+                package_segment(python, &s.plan.package),
                 s.service_client_type().to_string(),
             )
         });
@@ -120,9 +121,13 @@ fn module_arg(options: &PythonOptions, segment: Option<&str>) -> TokenStream {
     quote! { module = #module, }
 }
 
-/// The Python submodule segment of a proto package (`a.catalogs.v1` → `catalogs`).
-fn package_segment(package: &str) -> &str {
-    crate::codegen::package_models_segment(package).unwrap_or(package)
+/// The Python submodule segment of a proto package: its [`PythonOptions::module_names`] entry,
+/// else the segment before the version (`a.catalogs.v1` → `catalogs`).
+fn package_segment<'a>(options: &'a PythonOptions, package: &'a str) -> &'a str {
+    match options.module_names.get(package) {
+        Some(name) => name,
+        None => crate::codegen::package_models_segment(package).unwrap_or(package),
+    }
 }
 
 const DOCS_TARGET_WIDTH: usize = 100;
