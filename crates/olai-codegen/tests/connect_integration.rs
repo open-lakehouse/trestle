@@ -266,3 +266,54 @@ fn rest_client_needs_the_http_annotations() {
         "{message}"
     );
 }
+
+#[test]
+fn server_streaming_method_returns_a_stream() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+
+    let mut metadata = connect_metadata();
+    let service = metadata.services.get_mut("ReadService").unwrap();
+    let mut watch = service.methods[0].clone();
+    watch.method_name = "WatchThings".to_string();
+    watch.server_streaming = true;
+    service.methods.push(watch);
+    generate_code(&metadata, &connect_config(&client)).expect("connect generation succeeds");
+
+    let client_rs = read(&client.join("read/client.rs"));
+    let builders_rs = read(&client.join("read/builders.rs"));
+    for (file, src) in [("client.rs", &client_rs), ("builders.rs", &builders_rs)] {
+        syn::parse_file(src).unwrap_or_else(|e| panic!("{file} does not parse: {e}\n{src}"));
+    }
+
+    // The adapter reads the connect-rust `ServerStream` message by message.
+    let watch_fn = &client_rs[client_rs.find("fn watch_things").expect("watch_things")..];
+    assert!(
+        watch_fn.contains("BoxStream<'static, Result<Thing>>"),
+        "{watch_fn}"
+    );
+    assert!(watch_fn.contains("stream.message().await"), "{watch_fn}");
+    // The unary method is unchanged.
+    let get_fn = &client_rs
+        [client_rs.find("fn get_thing").unwrap()..client_rs.find("fn watch_things").unwrap()];
+    assert!(
+        get_fn.contains("into_owned") && !get_fn.contains("BoxStream"),
+        "{get_fn}"
+    );
+
+    // Awaiting the builder collects the stream; `into_stream` hands it out.
+    let watch_builder = &builders_rs[builders_rs.find("struct WatchThingsBuilder").unwrap()..];
+    assert!(
+        watch_builder.contains("pub fn into_stream(self) -> BoxStr<'static, Result<Thing>>"),
+        "{watch_builder}"
+    );
+    assert!(
+        watch_builder.contains("type Output = Result<Vec<Thing>>"),
+        "{watch_builder}"
+    );
+    assert!(
+        watch_builder.contains("try_collect().await"),
+        "{watch_builder}"
+    );
+}
