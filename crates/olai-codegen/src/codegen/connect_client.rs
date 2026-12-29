@@ -12,6 +12,9 @@
 //! builder layer in [`super::builder`] already calls. So the same builders, `with_*` setters, and
 //! `IntoFuture` impls are reused unchanged; only the low-level client differs from REST.
 //!
+//! A server-streaming RPC returns a `BoxStream` of owned messages instead, which the builder
+//! exposes as `into_stream()` and collects when awaited.
+//!
 //! Each generated method clones the borrowed request (the connect-rust client takes it by value,
 //! matching how a hand-written wrapper passes owned protos), awaits the connect-rust call, maps
 //! `connectrpc::ConnectError` into the project's error type, and `.into_owned()`s the returned
@@ -86,6 +89,44 @@ fn connect_method(method: MethodHandler<'_>) -> Result<TokenStream> {
             method.plan.handler_function_name
         ))
     })?;
+
+    // A server-streaming RPC: the connect-rust client returns a `ServerStream`, read message by
+    // message. It becomes a `Stream` of owned messages that ends on the first error, such as a
+    // status in the trailers.
+    if method.plan.metadata.server_streaming {
+        let output_type = method.output_type().ok_or_else(|| {
+            crate::Error::Build(format!(
+                "Connect method `{}` streams no output type (an Empty stream is unsupported)",
+                method.plan.handler_function_name
+            ))
+        })?;
+        return Ok(quote! {
+            #doc_attrs
+            pub async fn #method_name(
+                &self,
+                request: &#input_type_ident,
+            ) -> Result<::futures::stream::BoxStream<'static, Result<#output_type>>>
+            where
+                T::ResponseBody: ::core::marker::Unpin,
+            {
+                let stream = self
+                    .inner
+                    .#method_name(request.clone())
+                    .await
+                    .map_err(crate::error::from_connect_error)?;
+                Ok(::std::boxed::Box::pin(::futures::stream::try_unfold(
+                    stream,
+                    |mut stream| async move {
+                        match stream.message().await {
+                            Ok(Some(message)) => Ok(Some((message.to_owned_message(), stream))),
+                            Ok(None) => Ok(None),
+                            Err(error) => Err(crate::error::from_connect_error(error)),
+                        }
+                    },
+                )))
+            }
+        });
+    }
 
     // The connect-rust client takes the request by value and returns a `UnaryResponse` whose
     // `.into_owned()` yields the owned response message. We accept `&Req` (matching the builder's

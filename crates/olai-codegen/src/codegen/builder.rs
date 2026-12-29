@@ -58,13 +58,21 @@ pub(crate) fn generate(
         return Ok(String::new());
     }
 
-    generate_builders_module(service, &builder_impls)
+    let streams_messages = service.methods().any(|m| streams_messages(&m, protocol));
+    generate_builders_module(service, &builder_impls, streams_messages)
+}
+
+/// Whether the low-level client returns the messages of `method` as a `Stream`. The Connect
+/// client does for a server-streaming RPC; the REST client reads the whole answer.
+fn streams_messages(method: &MethodHandler<'_>, protocol: crate::codegen::ClientProtocol) -> bool {
+    protocol == crate::codegen::ClientProtocol::Connect && method.plan.metadata.server_streaming
 }
 
 /// Generate the complete builders module
 fn generate_builders_module(
     service: &ServiceHandler<'_>,
     builder_tokens: &[TokenStream],
+    streams_messages: bool,
 ) -> crate::error::Result<String> {
     let mod_path: Path = service.models_path();
     let foreign_models = service.foreign_models_imports();
@@ -100,7 +108,7 @@ fn generate_builders_module(
         quote! { ::futures::future::BoxFuture },
         quote! { ::futures::future::LocalBoxFuture },
     );
-    let stream_alias = if has_list {
+    let stream_alias = if has_list || streams_messages {
         box_alias(
             quote! { BoxStr },
             quote! { ::futures::stream::BoxStream },
@@ -115,6 +123,8 @@ fn generate_builders_module(
             use futures::{TryStreamExt, StreamExt};
             use super::super::stream_paginated;
         }
+    } else if streams_messages {
+        quote! { use futures::{TryStreamExt, StreamExt}; }
     } else {
         quote! {}
     };
@@ -211,14 +221,21 @@ fn generate_request_builder(
         RequestType::Custom(_) => format!(" Builder for {resource_name}"),
     };
 
-    let into_stream_impl = if matches!(method.plan.request_type, RequestType::List) {
+    let streams = streams_messages(&method, protocol);
+    let into_stream_impl = if streams {
+        Some(generate_message_stream_impl(&method, &method_name))
+    } else if matches!(method.plan.request_type, RequestType::List) {
         Some(generate_into_stream_impl(method, &method_name)?)
     } else {
         None
     };
 
     // Generate IntoFuture implementation
-    let into_future_impl = generate_into_future_impl(&builder_ident, &result_type, &method_name);
+    let into_future_impl = if streams {
+        generate_collecting_into_future_impl(&builder_ident, &result_type, &method_name)
+    } else {
+        generate_into_future_impl(&builder_ident, &result_type, &method_name)
+    };
 
     Ok(quote! {
         #[doc = #builder_doc]
@@ -495,6 +512,46 @@ fn generate_into_future_impl(
                 let request = self.request;
                 Box::pin(async move { client.#method_name(&request).await })
             }
+        }
+    }
+}
+
+/// `IntoFuture` for a method whose client call returns a `Stream` of messages: awaiting the
+/// builder reads the stream to its end.
+fn generate_collecting_into_future_impl(
+    builder_ident: &proc_macro2::Ident,
+    result_type: &TokenStream,
+    method_name: &proc_macro2::Ident,
+) -> TokenStream {
+    quote! {
+        impl IntoFuture for #builder_ident {
+            type Output = Result<#result_type>;
+            type IntoFuture = BoxFut<'static, Self::Output>;
+
+            fn into_future(self) -> Self::IntoFuture {
+                let client = self.client;
+                let request = self.request;
+                Box::pin(async move { client.#method_name(&request).await?.try_collect().await })
+            }
+        }
+    }
+}
+
+/// `into_stream` for a method whose client call returns a `Stream` of messages: the messages
+/// as the server sends them. The call is made when the stream is first polled.
+fn generate_message_stream_impl(
+    method: &MethodHandler<'_>,
+    method_name: &proc_macro2::Ident,
+) -> TokenStream {
+    let output_type = method.output_type();
+    quote! {
+        #[doc = " The messages as the server sends them, instead of all of them at the end."]
+        pub fn into_stream(self) -> BoxStr<'static, Result<#output_type>> {
+            let client = self.client;
+            let request = self.request;
+            ::futures::stream::once(async move { client.#method_name(&request).await })
+                .try_flatten()
+                .boxed()
         }
     }
 }
