@@ -38,6 +38,7 @@ pub(super) fn process_service(
     for (method_index, method) in service.method.iter().enumerate() {
         process_method(
             method,
+            package,
             service_name,
             codegen_metadata,
             source_code_info,
@@ -52,6 +53,7 @@ pub(super) fn process_service(
 /// Process a gRPC method definition and extract REST API metadata
 fn process_method(
     method: &MethodDescriptorProto,
+    package: &str,
     service_name: &str,
     codegen_metadata: &mut CodeGenMetadata,
     source_code_info: Option<&SourceCodeInfo>,
@@ -67,8 +69,9 @@ fn process_method(
     let method_path = vec![6, service_index as i32, 2, method_index as i32];
     let method_documentation = extract_documentation(source_code_info, &method_path);
 
-    // Extract gnostic method-level annotations first to get required http_rule
     let (operation, http_rule, authz) = extract_method_annotations(method, service_name)?;
+    let http_rule_declared = http_rule.is_some();
+    let http_rule = http_rule.unwrap_or_else(|| rpc_http_rule(package, service_name, method_name));
 
     // Pre-parse the HTTP URL pattern so analysis can use it directly.
     let http_pattern =
@@ -81,6 +84,7 @@ fn process_method(
         output_type: output_type.to_string(),
         operation,
         http_rule,
+        http_rule_declared,
         http_pattern,
         documentation: method_documentation,
         server_streaming: method.server_streaming(),
@@ -95,21 +99,31 @@ fn process_method(
     Ok(())
 }
 
-/// Extract gnostic annotations from method-level options
-///
-/// This is where we extract the key information for REST API generation:
-/// - HTTP method and path from google.api.http extension
+/// The HTTP rule of an RPC that declares none: a `POST` of the whole request to the RPC's own
+/// path, `/<package>.<Service>/<Method>`, as the RPC protocols send it.
+fn rpc_http_rule(package: &str, service_name: &str, method_name: &str) -> HttpRule {
+    let service = match package {
+        "" => service_name.to_string(),
+        package => format!("{package}.{service_name}"),
+    };
+    HttpRule {
+        pattern: Some(crate::google::api::http_rule::Pattern::Post(format!(
+            "/{service}/{method_name}"
+        ))),
+        body: "*".to_string(),
+        ..Default::default()
+    }
+}
+
+/// Extract the method-level annotations:
+/// - HTTP method and path from the `google.api.http` extension, if the RPC declares one
 /// - Operation ID from gnostic.openapi.v3.operation extension
 fn extract_method_annotations(
     method: &MethodDescriptorProto,
     service_name: &str,
-) -> Result<(Option<Operation>, HttpRule, Option<AuthzRule>)> {
-    let missing_http_rule = || Error::MissingAnnotation {
-        object: method.name().to_string(),
-        message: "missing required google.api.http annotation".to_string(),
-    };
+) -> Result<(Option<Operation>, Option<HttpRule>, Option<AuthzRule>)> {
     let Some(options) = method.options.as_ref() else {
-        return Err(missing_http_rule());
+        return Ok((None, None, None));
     };
     let unknown_fields = options.unknown_fields();
 
@@ -163,8 +177,6 @@ fn extract_method_annotations(
         }
     }
 
-    let http_rule = http_rule.ok_or_else(missing_http_rule)?;
-
     Ok((operation, http_rule, authz))
 }
 
@@ -205,41 +217,41 @@ mod tests {
     }
 
     #[test]
-    fn test_missing_http_rule_causes_error() {
-        // Create a method without any HTTP rule annotation
-        let method = MethodDescriptorProto {
+    fn method_without_http_rule_gets_the_rpc_path() {
+        let no_rule = MethodDescriptorProto {
             name: Some("TestMethod".to_string()),
-            input_type: Some(".test.TestRequest".to_string()),
-            output_type: Some(".test.TestResponse".to_string()),
-            options: Some(MethodOptions::default()).into(), // Empty options, no HTTP rule
+            input_type: Some(".test.v1.TestRequest".to_string()),
+            output_type: Some(".test.v1.TestResponse".to_string()),
+            options: Some(MethodOptions::default()).into(),
             ..Default::default()
         };
-
-        // This should return an error since HTTP rule is required
-        let result = extract_method_annotations(&method, "TestService");
-        assert!(result.is_err());
-
-        let error_message = result.unwrap_err().to_string();
-        assert!(error_message.contains("missing required google.api.http annotation"));
-    }
-
-    #[test]
-    fn test_method_without_options_causes_error() {
-        // Create a method without any options at all
-        let method = MethodDescriptorProto {
-            name: Some("TestMethod".to_string()),
-            input_type: Some(".test.TestRequest".to_string()),
-            output_type: Some(".test.TestResponse".to_string()),
-            options: None.into(), // No options at all
-            ..Default::default()
+        let no_options = MethodDescriptorProto {
+            options: None.into(),
+            ..no_rule.clone()
         };
 
-        // This should return an error since HTTP rule is required
-        let result = extract_method_annotations(&method, "TestService");
-        assert!(result.is_err());
-        assert!(matches!(
-            result.unwrap_err(),
-            Error::MissingAnnotation { .. }
-        ));
+        for method in [no_rule, no_options] {
+            let mut metadata = CodeGenMetadata::default();
+            metadata.services.insert(
+                "TestService".to_string(),
+                ServiceInfo {
+                    name: "TestService".to_string(),
+                    package: "test.v1".to_string(),
+                    documentation: None,
+                    methods: Vec::new(),
+                },
+            );
+            process_method(&method, "test.v1", "TestService", &mut metadata, None, 0, 0).unwrap();
+
+            let parsed = &metadata.services["TestService"].methods[0];
+            assert!(!parsed.http_rule_declared);
+            assert_eq!(
+                parsed.http_rule.pattern,
+                Some(crate::google::api::http_rule::Pattern::Post(
+                    "/test.v1.TestService/TestMethod".to_string()
+                ))
+            );
+            assert_eq!(parsed.http_rule.body, "*");
+        }
     }
 }

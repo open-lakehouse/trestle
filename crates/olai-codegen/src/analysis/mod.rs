@@ -799,6 +799,7 @@ mod tests {
             input_type: "GetCatalogRequest".to_string(),
             output_type: "Catalog".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_rule: HttpRule {
@@ -849,6 +850,7 @@ mod tests {
             input_type: "UpdateCatalogRequest".to_string(),
             output_type: "Catalog".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_rule: HttpRule {
@@ -882,6 +884,7 @@ mod tests {
             input_type: "".to_string(),
             output_type: "".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_rule: HttpRule {
@@ -932,6 +935,7 @@ mod tests {
             input_type: "DoThingRequest".to_string(),
             output_type: "DoThingResponse".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_rule: HttpRule {
@@ -993,6 +997,7 @@ mod tests {
             input_type: "MakeReq".to_string(),
             output_type: "MakeResp".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_rule: HttpRule::default(),
@@ -1059,6 +1064,7 @@ mod tests {
             input_type: "".to_string(),
             output_type: "".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_rule: HttpRule {
@@ -1326,6 +1332,7 @@ mod tests {
                     input_type: "ListCatalogsRequest".to_string(),
                     output_type: "ListCatalogsResponse".to_string(),
                     server_streaming: false,
+                    http_rule_declared: true,
                     authz: None,
                     operation: None,
                     http_rule: HttpRule {
@@ -1344,6 +1351,7 @@ mod tests {
                     input_type: "GetCatalogRequest".to_string(),
                     output_type: "Catalog".to_string(),
                     server_streaming: false,
+                    http_rule_declared: true,
                     authz: None,
                     operation: None,
                     http_rule: HttpRule {
@@ -1370,6 +1378,7 @@ mod tests {
                     input_type: "ListSchemasRequest".to_string(),
                     output_type: "ListSchemasResponse".to_string(),
                     server_streaming: false,
+                    http_rule_declared: true,
                     authz: None,
                     operation: None,
                     http_rule: HttpRule {
@@ -1388,6 +1397,7 @@ mod tests {
                     input_type: "GetSchemaRequest".to_string(),
                     output_type: "Schema".to_string(),
                     server_streaming: false,
+                    http_rule_declared: true,
                     authz: None,
                     operation: None,
                     http_rule: HttpRule {
@@ -1414,6 +1424,7 @@ mod tests {
                     input_type: "ListTablesRequest".to_string(),
                     output_type: "ListTablesResponse".to_string(),
                     server_streaming: false,
+                    http_rule_declared: true,
                     authz: None,
                     operation: None,
                     http_rule: HttpRule {
@@ -1432,6 +1443,7 @@ mod tests {
                     input_type: "GetTableRequest".to_string(),
                     output_type: "Table".to_string(),
                     server_streaming: false,
+                    http_rule_declared: true,
                     authz: None,
                     operation: None,
                     http_rule: HttpRule {

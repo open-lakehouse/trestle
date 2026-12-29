@@ -149,6 +149,10 @@ pub struct MethodMetadata {
     pub output_type: String,
     pub operation: Option<Operation>,
     pub http_rule: HttpRule,
+    /// Whether the RPC declares `google.api.http`. Without one, `http_rule` is the stand-in
+    /// `post: "/<package>.<Service>/<Method>"` with `body: "*"`, which only non-REST output
+    /// may use.
+    pub http_rule_declared: bool,
     /// Pre-parsed HTTP URL pattern. Analysis should use this directly instead of re-parsing.
     pub http_pattern: HttpPattern,
     pub documentation: Option<String>,
@@ -225,6 +229,7 @@ mod tests {
             input_type: ".test.TestRequest".to_string(),
             output_type: ".test.TestResponse".to_string(),
             server_streaming: false,
+            http_rule_declared: true,
             authz: None,
             operation: None,
             http_pattern: crate::parsing::http::HttpPattern::parse("/test"),
