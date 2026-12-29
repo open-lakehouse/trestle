@@ -26,6 +26,8 @@ pub(crate) fn is_napi_supported_type(base_type: &BaseType) -> bool {
         BaseType::String
         | BaseType::Int32
         | BaseType::Int64
+        | BaseType::UInt32
+        | BaseType::UInt64
         | BaseType::Bool
         | BaseType::Float32
         | BaseType::Float64

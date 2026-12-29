@@ -34,6 +34,7 @@ pub(crate) fn generate(service: &ServiceHandler<'_>) -> Result<String> {
     let inner_path = service.connect_inner_client_path()?;
     let mod_path = service.models_path();
     let result_path: syn::Path = service.config.client_result_path();
+    let empty_import = service.empty_request_import();
 
     let method_tokens: Vec<TokenStream> = service.methods().map(connect_method).try_collect()?;
 
@@ -43,6 +44,7 @@ pub(crate) fn generate(service: &ServiceHandler<'_>) -> Result<String> {
         #![allow(unused_imports)]
         use #result_path;
         use #mod_path::*;
+        #empty_import
 
         /// ConnectRPC client for service operations.
         ///
@@ -85,7 +87,7 @@ fn connect_method(method: MethodHandler<'_>) -> Result<TokenStream> {
     let method_name = method.plan.base_method_ident();
     let input_type_ident = method.input_type().ok_or_else(|| {
         crate::Error::Build(format!(
-            "Connect method `{}` has no input type (Empty input is unsupported)",
+            "Connect method `{}` has no input type",
             method.plan.handler_function_name
         ))
     })?;

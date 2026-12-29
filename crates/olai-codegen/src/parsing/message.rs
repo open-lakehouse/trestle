@@ -63,8 +63,10 @@ pub(super) fn process_message(
             } else {
                 let base = match field.type_() {
                     Type::TYPE_STRING => BaseType::String,
-                    Type::TYPE_INT32 => BaseType::Int32,
-                    Type::TYPE_INT64 => BaseType::Int64,
+                    Type::TYPE_INT32 | Type::TYPE_SINT32 | Type::TYPE_SFIXED32 => BaseType::Int32,
+                    Type::TYPE_INT64 | Type::TYPE_SINT64 | Type::TYPE_SFIXED64 => BaseType::Int64,
+                    Type::TYPE_UINT32 | Type::TYPE_FIXED32 => BaseType::UInt32,
+                    Type::TYPE_UINT64 | Type::TYPE_FIXED64 => BaseType::UInt64,
                     Type::TYPE_BOOL => BaseType::Bool,
                     Type::TYPE_DOUBLE => BaseType::Float64,
                     Type::TYPE_FLOAT => BaseType::Float32,
@@ -496,8 +498,10 @@ fn collect_map_entries(
 fn proto_field_to_base_type(field: &FieldDescriptorProto) -> BaseType {
     match field.type_() {
         Type::TYPE_STRING => BaseType::String,
-        Type::TYPE_INT32 => BaseType::Int32,
-        Type::TYPE_INT64 => BaseType::Int64,
+        Type::TYPE_INT32 | Type::TYPE_SINT32 | Type::TYPE_SFIXED32 => BaseType::Int32,
+        Type::TYPE_INT64 | Type::TYPE_SINT64 | Type::TYPE_SFIXED64 => BaseType::Int64,
+        Type::TYPE_UINT32 | Type::TYPE_FIXED32 => BaseType::UInt32,
+        Type::TYPE_UINT64 | Type::TYPE_FIXED64 => BaseType::UInt64,
         Type::TYPE_BOOL => BaseType::Bool,
         Type::TYPE_DOUBLE => BaseType::Float64,
         Type::TYPE_FLOAT => BaseType::Float32,
@@ -562,6 +566,21 @@ mod tests {
     use protobuf::descriptor::{DescriptorProto, FieldDescriptorProto};
 
     use super::*;
+
+    #[test]
+    fn integer_fields_keep_their_width_and_sign() {
+        let base_type = |ty| {
+            let mut field = FieldDescriptorProto::new();
+            field.set_type(ty);
+            proto_field_to_base_type(&field)
+        };
+        assert!(matches!(base_type(Type::TYPE_UINT32), BaseType::UInt32));
+        assert!(matches!(base_type(Type::TYPE_FIXED32), BaseType::UInt32));
+        assert!(matches!(base_type(Type::TYPE_UINT64), BaseType::UInt64));
+        assert!(matches!(base_type(Type::TYPE_FIXED64), BaseType::UInt64));
+        assert!(matches!(base_type(Type::TYPE_SINT32), BaseType::Int32));
+        assert!(matches!(base_type(Type::TYPE_SFIXED64), BaseType::Int64));
+    }
 
     #[test]
     fn test_extract_message_resource_option_no_options() {

@@ -1164,6 +1164,8 @@ impl FieldAccessor {
         match &self.ty.base_type {
             BaseType::Int32
             | BaseType::Int64
+            | BaseType::UInt32
+            | BaseType::UInt64
             | BaseType::Bool
             | BaseType::Float32
             | BaseType::Float64 => quote! { #access },
@@ -1273,6 +1275,8 @@ impl FieldAccessor {
             // copies by value — `.clone()` here would trip `clippy::clone_on_copy`.
             BaseType::Int32
             | BaseType::Int64
+            | BaseType::UInt32
+            | BaseType::UInt64
             | BaseType::Bool
             | BaseType::Float32
             | BaseType::Float64 => quote! { #access },
@@ -1720,6 +1724,8 @@ fn py_type_for(ty: &UnifiedType, in_project: bool) -> TokenStream {
         BaseType::Bytes => quote! { ::std::vec::Vec<u8> },
         BaseType::Int32 => quote! { i32 },
         BaseType::Int64 => quote! { i64 },
+        BaseType::UInt32 => quote! { u32 },
+        BaseType::UInt64 => quote! { u64 },
         BaseType::Bool => quote! { bool },
         BaseType::Float32 => quote! { f32 },
         BaseType::Float64 => quote! { f64 },
