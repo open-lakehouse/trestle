@@ -132,6 +132,7 @@ impl GenerateConfig {
                 .as_ref()
                 .and_then(|r| r.connect_client_path.clone()),
             connect_client: self.connect_client_options(),
+            models_layout: self.models_layout(),
             rest_client: self.rest_client_options(),
             authz: self
                 .server
@@ -192,6 +193,14 @@ impl GenerateConfig {
                     skip: h.skip.clone(),
                 }
             }),
+        }
+    }
+
+    /// `models.layout`.
+    fn models_layout(&self) -> olai_codegen::ModelsLayout {
+        match self.models.layout {
+            super::ModelsLayout::Service => olai_codegen::ModelsLayout::Service,
+            super::ModelsLayout::Package => olai_codegen::ModelsLayout::Package,
         }
     }
 

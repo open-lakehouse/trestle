@@ -560,6 +560,22 @@ pub struct Models {
     /// `crate::models::{service}::{version}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_crate_template: Option<String>,
+    /// The module tree of the generated models `mod.rs`: `service` (a module per package with
+    /// a service, named by its last two segments) or `package` (a module per package segment,
+    /// for every package the services' messages refer to).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub layout: ModelsLayout,
+}
+
+/// The module tree of the generated models `mod.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelsLayout {
+    /// `my.catalogs.v1` → `catalogs::v1`, for the packages with a service.
+    #[default]
+    Service,
+    /// `k8s.io.api.core.v1` → `k8s::io::api::core::v1`, for every package in use.
+    Package,
 }
 
 /// Fixed subdirectory name for the generated model tree (under [`Models::dir`]).

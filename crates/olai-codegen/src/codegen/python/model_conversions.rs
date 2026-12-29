@@ -44,6 +44,7 @@ use quote::{format_ident, quote};
 
 use super::super::{doc_tokens, format_tokens};
 use crate::analysis::{GenerationPlan, ServicePlan};
+use crate::codegen::ModelsLayout;
 use crate::codegen::{CodeGenConfig, PythonOptions, Runtime};
 use crate::parsing::types::{BaseType, JsonType, UnifiedType};
 use crate::parsing::{
@@ -65,7 +66,7 @@ pub(crate) fn generate_pyo3_impls(
     let runtime = config.runtime;
     let options = config.python_options();
     let services: Vec<&ServicePlan> = plan.services.iter().collect();
-    let classes = ModelClasses::new(&services, metadata);
+    let classes = ModelClasses::new(&services, metadata, config.models_layout);
     let ctx = Ctx {
         options,
         classes: &classes,
@@ -76,7 +77,7 @@ pub(crate) fn generate_pyo3_impls(
 
     // Enums first so message getters can reference the enum wrappers.
     for name in &classes.enums {
-        let Some(rust_path) = type_rust_path(name, &classes.packages) else {
+        let Some(rust_path) = type_rust_path(name, &classes.packages, classes.layout) else {
             continue;
         };
         let info = &metadata.enums[*name];
@@ -84,7 +85,7 @@ pub(crate) fn generate_pyo3_impls(
     }
 
     for name in &classes.messages {
-        let Some(rust_path) = type_rust_path(name, &classes.packages) else {
+        let Some(rust_path) = type_rust_path(name, &classes.packages, classes.layout) else {
             continue;
         };
         let info = &metadata.messages[*name];
@@ -353,9 +354,10 @@ pub(crate) fn python_class_name(fq_name: &str) -> String {
 /// The models that the bindings wrap, shared by `pyo3_impls.rs`, the `#[pymodule]` and
 /// `_enums.py`.
 pub(crate) struct ModelClasses<'a> {
-    /// The project's own packages (those of the plan's services). Types of other packages
-    /// (google, gnostic, ...) get no wrapper: orphan rule, and no in-crate path.
+    /// The packages of the models crate (see [`crate::codegen::model_packages`]). Types of other
+    /// packages (google, gnostic, ...) get no wrapper: orphan rule, and no in-crate path.
     packages: BTreeSet<&'a str>,
+    layout: ModelsLayout,
     /// The project enums that have values, sorted by name.
     pub(crate) enums: Vec<&'a String>,
     /// The project messages that Python sees (see [`surfaced_messages`]), sorted by name.
@@ -365,13 +367,21 @@ pub(crate) struct ModelClasses<'a> {
 }
 
 impl<'a> ModelClasses<'a> {
-    pub(crate) fn new(services: &[&'a ServicePlan], metadata: &'a CodeGenMetadata) -> Self {
-        let packages: BTreeSet<&str> = services.iter().map(|s| s.package.as_str()).collect();
+    pub(crate) fn new(
+        services: &[&'a ServicePlan],
+        metadata: &'a CodeGenMetadata,
+        layout: ModelsLayout,
+    ) -> Self {
+        let packages = crate::codegen::model_packages(
+            services.iter().map(|s| s.package.as_str()),
+            metadata,
+            layout,
+        );
         let mut enums: Vec<&String> = metadata
             .enums
             .iter()
             .filter(|(name, info)| {
-                !info.values.is_empty() && type_rust_path(name, &packages).is_some()
+                !info.values.is_empty() && type_rust_path(name, &packages, layout).is_some()
             })
             .map(|(name, _)| name)
             .collect();
@@ -381,11 +391,14 @@ impl<'a> ModelClasses<'a> {
         let mut messages: Vec<&String> = metadata
             .messages
             .keys()
-            .filter(|name| type_rust_path(name, &packages).is_some() && surfaced.contains(*name))
+            .filter(|name| {
+                type_rust_path(name, &packages, layout).is_some() && surfaced.contains(*name)
+            })
             .collect();
         messages.sort();
         Self {
             packages,
+            layout,
             enums,
             messages,
             inputs,
@@ -428,16 +441,7 @@ fn has_hidden_zero(info: &EnumInfo) -> bool {
 
 /// The longest project package that prefixes `fq_name`.
 fn package_of<'a>(fq_name: &str, project_packages: &BTreeSet<&'a str>) -> Option<&'a str> {
-    let stripped = fq_name.strip_prefix('.').unwrap_or(fq_name);
-    project_packages
-        .iter()
-        .filter(|pkg| {
-            stripped
-                .strip_prefix(**pkg)
-                .is_some_and(|rest| rest.starts_with('.'))
-        })
-        .max_by_key(|pkg| pkg.len())
-        .copied()
+    crate::codegen::package_of_type(fq_name, project_packages)
 }
 
 /// The messages that a request takes: the message types of the RPC input fields and everything
@@ -703,7 +707,13 @@ fn message_wrapper(
         .filter(|f| f.oneof_variants.is_some())
         .collect();
 
-    let packages = metadata_packages(metadata);
+    let layout = ctx.classes.layout;
+    let packages = match layout {
+        ModelsLayout::Service => metadata_packages(metadata),
+        ModelsLayout::Package => (ctx.classes.packages.iter())
+            .map(|package| package.to_string())
+            .collect(),
+    };
     let project_pkg_refs: BTreeSet<&str> = packages.iter().map(String::as_str).collect();
     let boxed = boxed_fields(metadata, runtime);
     let accessors: Vec<FieldAccessor> = plain_fields
@@ -722,6 +732,7 @@ fn message_wrapper(
                 runtime,
                 &packages,
                 &project_pkg_refs,
+                layout,
                 is_boxed,
                 hidden_zero,
             )
@@ -913,6 +924,7 @@ impl FieldAccessor {
         runtime: Runtime,
         packages: &BTreeSet<String>,
         project_pkg_refs: &BTreeSet<&str>,
+        layout: ModelsLayout,
         is_boxed: bool,
         hidden_zero: bool,
     ) -> Self {
@@ -928,7 +940,7 @@ impl FieldAccessor {
         };
         let inner_rust_path = match &field.unified_type.base_type {
             BaseType::Message(n) | BaseType::Enum(n) if in_project => {
-                type_rust_path(n, project_pkg_refs)
+                type_rust_path(n, project_pkg_refs, layout)
                     .and_then(|p| syn::parse_str::<syn::Path>(&p).ok())
                     .map(|p| quote! { #p })
             }
@@ -1871,7 +1883,11 @@ fn is_in_project(fq_name: &str, packages: &BTreeSet<String>) -> bool {
 ///
 /// Returns `None` for types outside the project's own packages (e.g. imported
 /// google/gnostic types), which have no in-crate path and must be skipped.
-fn type_rust_path(fq_name: &str, project_packages: &BTreeSet<&str>) -> Option<String> {
+fn type_rust_path(
+    fq_name: &str,
+    project_packages: &BTreeSet<&str>,
+    layout: ModelsLayout,
+) -> Option<String> {
     let stripped = fq_name.strip_prefix('.').unwrap_or(fq_name);
     let package = package_of(fq_name, project_packages)?;
     let remainder = stripped.strip_prefix(package)?.trim_start_matches('.');
@@ -1880,7 +1896,13 @@ fn type_rust_path(fq_name: &str, project_packages: &BTreeSet<&str>) -> Option<St
     }
 
     let pkg_parts: Vec<&str> = package.split('.').collect();
-    let module_path = if pkg_parts.len() >= 2 {
+    let module_path = if layout == ModelsLayout::Package {
+        // A module per package segment.
+        (pkg_parts.iter())
+            .map(|segment| crate::utils::field_ident(segment).to_string())
+            .collect::<Vec<_>>()
+            .join("::")
+    } else if pkg_parts.len() >= 2 {
         format!(
             "{}::{}",
             pkg_parts[pkg_parts.len() - 2],
@@ -1940,7 +1962,7 @@ mod tests {
     fn three_segment_package_maps_to_service_version_module() {
         let p = pkgs(&["example.catalog.v1"]);
         assert_eq!(
-            type_rust_path(".example.catalog.v1.Catalog", &p).as_deref(),
+            type_rust_path(".example.catalog.v1.Catalog", &p, ModelsLayout::Service).as_deref(),
             Some("super::catalog::v1::Catalog")
         );
     }
@@ -1949,7 +1971,7 @@ mod tests {
     fn two_segment_package_keeps_first_segment_as_module() {
         let p = pkgs(&["demo.v1"]);
         assert_eq!(
-            type_rust_path(".demo.v1.Widget", &p).as_deref(),
+            type_rust_path(".demo.v1.Widget", &p, ModelsLayout::Service).as_deref(),
             Some("super::demo::v1::Widget")
         );
     }
@@ -1960,7 +1982,12 @@ mod tests {
         // A type defined inside a message is nested under a snake_case module named
         // after the parent message; only the leaf keeps its proto name.
         assert_eq!(
-            type_rust_path(".example.catalog.v1.Catalog.Nested", &p).as_deref(),
+            type_rust_path(
+                ".example.catalog.v1.Catalog.Nested",
+                &p,
+                ModelsLayout::Service
+            )
+            .as_deref(),
             Some("super::catalog::v1::catalog::Nested")
         );
     }
@@ -1971,7 +1998,8 @@ mod tests {
         assert_eq!(
             type_rust_path(
                 ".example.creds.v1.GenerateTableCredentialsRequest.Operation",
-                &p
+                &p,
+                ModelsLayout::Service
             )
             .as_deref(),
             Some("super::creds::v1::generate_table_credentials_request::Operation")
@@ -1981,7 +2009,10 @@ mod tests {
     #[test]
     fn foreign_package_is_skipped() {
         let p = pkgs(&["example.catalog.v1"]);
-        assert_eq!(type_rust_path(".google.protobuf.Any", &p), None);
+        assert_eq!(
+            type_rust_path(".google.protobuf.Any", &p, ModelsLayout::Service),
+            None
+        );
     }
 
     #[test]

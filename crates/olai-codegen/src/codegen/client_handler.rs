@@ -145,6 +145,7 @@ mod tests {
             client_protocols: Default::default(),
             connect_client_path: None,
             connect_client: Default::default(),
+            models_layout: Default::default(),
             authz: None,
             rest_client: RestClientOptions {
                 error_module: error_module.then(Default::default),

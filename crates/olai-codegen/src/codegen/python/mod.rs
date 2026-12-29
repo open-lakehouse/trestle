@@ -51,7 +51,7 @@ pub(crate) fn package_files(
 ) -> Vec<(String, String)> {
     let python = config.python_options();
     let services: Vec<_> = plan.services.iter().collect();
-    let classes = model_conversions::ModelClasses::new(&services, metadata);
+    let classes = model_conversions::ModelClasses::new(&services, metadata, config.models_layout);
     let mut files = Vec::new();
     if !classes.enums.is_empty() {
         files.push((

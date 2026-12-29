@@ -478,6 +478,7 @@ fn emit_project_config(
                 crate_name: None,
                 path_template: None,
                 path_crate_template: None,
+                layout: Default::default(),
             },
             server: Server {
                 output: Some("crates/server/src".to_string()),

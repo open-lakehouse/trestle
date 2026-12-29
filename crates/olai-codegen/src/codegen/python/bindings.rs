@@ -87,7 +87,11 @@ impl<'a> PyBackend<'a> {
         // Classes per package segment: the model wrappers, then the scoped clients.
         let mut groups: BTreeMap<&str, Vec<Ident>> = BTreeMap::new();
         let plans: Vec<_> = services.iter().map(|s| s.plan).collect();
-        let classes = super::model_conversions::ModelClasses::new(&plans, first.metadata);
+        let classes = super::model_conversions::ModelClasses::new(
+            &plans,
+            first.metadata,
+            first.config.models_layout,
+        );
         for (segment, wrapper) in classes.pyclasses() {
             groups.entry(segment).or_default().push(wrapper);
         }

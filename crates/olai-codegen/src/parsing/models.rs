@@ -12,6 +12,8 @@ pub struct CodeGenMetadata {
     pub messages: HashMap<String, MessageInfo>,
     pub enums: HashMap<String, EnumInfo>,
     pub services: HashMap<String, ServiceInfo>,
+    /// The proto package of every file, imports included.
+    pub packages: std::collections::BTreeSet<String>,
 }
 
 impl CodeGenMetadata {
@@ -205,6 +207,7 @@ mod tests {
             messages: HashMap::new(),
             services: HashMap::new(),
             enums: HashMap::new(),
+            packages: Default::default(),
         };
 
         // Create a test service with methods

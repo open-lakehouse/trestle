@@ -63,6 +63,7 @@ fn main() {
         client_protocols: olai_codegen::ClientProtocols::default(),
         connect_client_path: None,
         connect_client: Default::default(),
+        models_layout: Default::default(),
         authz: None,
         // The Python exception classes raise the errors of the client error module, so the
         // Python output needs it; the client then carries `codegen/error.rs`.

@@ -62,8 +62,8 @@ mod wasm;
 pub use config::{
     AuthzConfig, BindingsConfig, ClientHandlerImpls, ClientProtocol, ClientProtocols,
     CodeGenConfig, CodeGenOutput, ConnectClientOptions, ConnectProtocol, DEFAULT_AUTHZ_MODULE_PATH,
-    DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, ModelsPath, PyPackageConfig, PythonOptions,
-    RestClientOptions, Runtime,
+    DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, ModelsLayout, ModelsPath, PyPackageConfig,
+    PythonOptions, RestClientOptions, Runtime,
 };
 pub(crate) use tokens::{doc_tokens, format_tokens, format_tokens_static};
 pub use transport::REQWEST_TRANSPORT_TYPE_PATH;
@@ -329,6 +329,7 @@ fn write_models(
         config.output.common.is_some(),
         metadata,
         config.runtime,
+        config.models_layout,
     );
     if config.rest_client.json_int64_as_number {
         mod_content.push_str(&json_int64::module());
@@ -928,6 +929,117 @@ fn generate_client_main_module(
     format_tokens_static(tokens)
 }
 
+/// The proto packages whose models the models `mod.rs` mounts: with [`ModelsLayout::Service`],
+/// those of the services; with [`ModelsLayout::Package`], also every package that their
+/// messages refer to, and so on, except `google.protobuf` (in the runtime's own crate).
+pub(crate) fn model_packages<'a>(
+    service_packages: impl Iterator<Item = &'a str>,
+    metadata: &'a CodeGenMetadata,
+    layout: ModelsLayout,
+) -> BTreeSet<&'a str> {
+    let mut packages: BTreeSet<&str> = service_packages.collect();
+    if layout == ModelsLayout::Service {
+        return packages;
+    }
+    let all: BTreeSet<&str> = metadata.packages.iter().map(String::as_str).collect();
+    loop {
+        let mut found = Vec::new();
+        for (name, info) in &metadata.messages {
+            if package_of_type(name, &packages).is_none() {
+                continue;
+            }
+            for field in &info.fields {
+                let variants = field.oneof_variants.iter().flatten().map(|v| &v.field_type);
+                for ty in std::iter::once(&field.unified_type).chain(variants) {
+                    let ty = match &ty.base_type {
+                        crate::BaseType::Map(_, value) => value,
+                        _ => ty,
+                    };
+                    let (crate::BaseType::Message(name) | crate::BaseType::Enum(name)) =
+                        &ty.base_type
+                    else {
+                        continue;
+                    };
+                    match package_of_type(name, &all) {
+                        Some(package)
+                            if package != "google.protobuf" && !packages.contains(package) =>
+                        {
+                            found.push(package)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if found.is_empty() {
+            return packages;
+        }
+        packages.extend(found);
+    }
+}
+
+/// The package among `packages` that the fully-qualified type `fq_name` is in: the longest one
+/// that is a prefix of the name.
+pub(crate) fn package_of_type<'a>(fq_name: &str, packages: &BTreeSet<&'a str>) -> Option<&'a str> {
+    let stripped = fq_name.strip_prefix('.').unwrap_or(fq_name);
+    packages
+        .iter()
+        .filter(|pkg| {
+            stripped
+                .strip_prefix(**pkg)
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+        .max_by_key(|pkg| pkg.len())
+        .copied()
+}
+
+/// A module of the [`ModelsLayout::Package`] tree: one package segment.
+#[derive(Default)]
+struct PackageModule {
+    /// The package whose model file this module includes.
+    package: Option<String>,
+    children: BTreeMap<String, PackageModule>,
+}
+
+impl PackageModule {
+    fn insert(&mut self, package: &str) {
+        let mut node = self;
+        for segment in package.split('.') {
+            node = node.children.entry(segment.to_string()).or_default();
+        }
+        node.package = Some(package.to_string());
+    }
+
+    /// The `pub mod` items of the child modules.
+    fn children(&self, runtime: Runtime) -> Vec<TokenStream> {
+        self.children
+            .iter()
+            .map(|(segment, module)| {
+                let ident = crate::utils::field_ident(segment);
+                let include = module.package.as_ref().map(|package| {
+                    let main_include = format!("./{package}.rs");
+                    // See the `Service` layout below for the tonic file.
+                    let tonic = (runtime == Runtime::Prost).then(|| {
+                        let tonic_include = format!("./{package}.tonic.rs");
+                        quote! {
+                            #[cfg(feature = "grpc")]
+                            include!(#tonic_include);
+                        }
+                    });
+                    quote! { include!(#main_include); #tonic }
+                });
+                let children = module.children(runtime);
+                quote! {
+                    pub mod #ident {
+                        #include
+                        #(#children)*
+                    }
+                }
+            })
+            .collect()
+    }
+}
+
 /// Generate the `mod.rs` for `crates/common/src/models/`.
 ///
 /// Emits `pub mod <service> { pub mod <version> { include!("./<pkg>.rs") } }` blocks
@@ -947,6 +1059,7 @@ pub fn generate_models_mod(
     include_extractors: bool,
     metadata: &CodeGenMetadata,
     runtime: Runtime,
+    layout: ModelsLayout,
 ) -> String {
     // Services are keyed by proto package, not by service: multiple services can share a
     // package (e.g. `CatalogService` and `SchemaService` both in `example.catalog.v1`), and
@@ -995,6 +1108,23 @@ pub fn generate_models_mod(
 
     let mut service_mods: Vec<TokenStream> = Vec::new();
     let mut reexports: Vec<TokenStream> = Vec::new();
+    if layout == ModelsLayout::Package {
+        let service_packages = services.iter().map(|s| s.package.as_str());
+        let mut tree = PackageModule::default();
+        for package in model_packages(service_packages, metadata, layout) {
+            tree.insert(package);
+        }
+        service_mods.extend(tree.children(runtime));
+        for (package, (_, _, type_names)) in &packages {
+            let path = package.split('.').map(crate::utils::field_ident);
+            let path = quote! { #(#path)::* };
+            reexports.extend(type_names.iter().map(|type_name| {
+                let type_ident = format_ident!("{}", type_name);
+                quote! { pub use #path::#type_ident; }
+            }));
+        }
+        packages.clear();
+    }
     for (package, (svc_seg, ver_seg, type_names)) in &packages {
         let svc_mod = format_ident!("{}", svc_seg);
         let ver_mod = format_ident!("{}", ver_seg);
@@ -1789,6 +1919,98 @@ pub(crate) fn extract_type_ident(full_type: &str) -> Ident {
 #[cfg(test)]
 mod tests {
     use super::message_package;
+
+    /// A message `name` with one field of each of the message types `refs`.
+    fn message(name: &str, refs: &[&str]) -> (String, crate::parsing::MessageInfo) {
+        let fields = refs
+            .iter()
+            .map(|ty| crate::parsing::MessageField {
+                name: "field".into(),
+                json_name: None,
+                response_header: None,
+                request_header: None,
+                emit_unpopulated: false,
+                raw_body: false,
+                unified_type: crate::UnifiedType {
+                    base_type: crate::BaseType::Message(ty.to_string()),
+                    is_optional: false,
+                    is_repeated: false,
+                },
+                documentation: None,
+                oneof_variants: None,
+                field_behavior: vec![],
+                is_sensitive: false,
+                resource_reference: None,
+            })
+            .collect();
+        let info = crate::parsing::MessageInfo {
+            name: name.into(),
+            fields,
+            resource_descriptor: None,
+            documentation: None,
+        };
+        (name.to_string(), info)
+    }
+
+    #[test]
+    fn package_layout_mounts_every_package_in_use_by_its_segments() {
+        let metadata = crate::CodeGenMetadata {
+            messages: [
+                message(
+                    ".api.Job",
+                    &[".k8s.io.api.core.v1.PodSpec", ".google.protobuf.Timestamp"],
+                ),
+                message(
+                    ".k8s.io.api.core.v1.PodSpec",
+                    &[".k8s.io.api.resource.Quantity"],
+                ),
+                message(".k8s.io.api.resource.Quantity", &[]),
+                message(".unused.v1.Thing", &[]),
+            ]
+            .into(),
+            packages: [
+                "api",
+                "k8s.io.api.core.v1",
+                "k8s.io.api.resource",
+                "google.protobuf",
+                "unused.v1",
+            ]
+            .map(String::from)
+            .into(),
+            ..Default::default()
+        };
+        let service_packages = || ["api"].into_iter();
+
+        let of_services =
+            super::model_packages(service_packages(), &metadata, super::ModelsLayout::Service);
+        assert_eq!(of_services.into_iter().collect::<Vec<_>>(), ["api"]);
+
+        // `PodSpec` brings in its package, which brings in that of `Quantity`. `google.protobuf`
+        // is in the runtime's crate, and nothing refers to `unused.v1`.
+        let packages =
+            super::model_packages(service_packages(), &metadata, super::ModelsLayout::Package);
+        assert_eq!(
+            packages.iter().copied().collect::<Vec<_>>(),
+            ["api", "k8s.io.api.core.v1", "k8s.io.api.resource"]
+        );
+
+        let mut tree = super::PackageModule::default();
+        for package in packages {
+            tree.insert(package);
+        }
+        let modules = tree.children(super::Runtime::Buffa);
+        let rendered = quote::quote! { #(#modules)* }.to_string().replace(' ', "");
+        assert_eq!(
+            rendered,
+            concat!(
+                r#"pubmodapi{include!("./api.rs");}"#,
+                r#"pubmodk8s{pubmodio{pubmodapi{"#,
+                r#"pubmodcore{pubmodv1{include!("./k8s.io.api.core.v1.rs");}}"#,
+                r#"pubmodresource{include!("./k8s.io.api.resource.rs");}"#,
+                r#"}}}"#,
+            )
+        );
+    }
 
     #[test]
     fn message_package_stops_at_the_message_name() {
