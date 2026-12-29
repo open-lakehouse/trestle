@@ -108,6 +108,7 @@ fn connect_config(client_dir: &Path) -> CodeGenConfig {
             connect: true,
         },
         connect_client_path: Some("myproto::connect_gen::example::read::v1".into()),
+        connect_client: Default::default(),
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -374,4 +375,131 @@ fn builder_takes_a_repeated_enum_and_an_empty_request() {
     let import = "use ::buffa_types::google::protobuf::Empty;";
     assert!(client_rs.contains(import), "{client_rs}");
     assert!(builders_rs.contains(import), "{builders_rs}");
+}
+
+/// `connect_config` with the bindings identity that makes codegen emit the aggregate client.
+fn aggregate_config(client_dir: &Path) -> CodeGenConfig {
+    let mut config = connect_config(client_dir);
+    config.bindings = Some(olai_codegen::BindingsConfig {
+        aggregate_client_name: "ExampleClient".into(),
+        client_crate_name: "example-client".into(),
+        py_error_type: "PyExampleError".into(),
+        py_result_type: "PyExampleResult".into(),
+        napi_error_ext_trait: String::new(),
+        ts_error_base_class: String::new(),
+        ts_error_code_prefix: String::new(),
+        python: Default::default(),
+    });
+    config
+}
+
+fn generate_aggregate(config: &CodeGenConfig, client_dir: &Path) -> String {
+    std::fs::create_dir_all(client_dir.join("common")).unwrap();
+    generate_code(&connect_metadata(), config).expect("connect generation succeeds");
+    let aggregate = read(&client_dir.join("client.rs"));
+    syn::parse_file(&aggregate).unwrap_or_else(|e| panic!("client.rs: {e}\n{aggregate}"));
+    aggregate
+}
+
+#[test]
+fn aggregate_client_is_built_on_the_connect_clients() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let mut config = aggregate_config(&client);
+    config.connect_client.protocol = olai_codegen::ConnectProtocol::Grpc;
+    let aggregate = generate_aggregate(&config, &client);
+
+    // The per-service client is the Connect adapter over a `CloudTransport`, in gRPC.
+    assert!(
+        aggregate.contains(
+            "pub fn read_client(&self) -> crate::codegen::read::ReadServiceConnectClient"
+        ),
+        "{aggregate}"
+    );
+    assert!(
+        aggregate.contains("CloudTransport::new(self.client.clone())"),
+        "{aggregate}"
+    );
+    assert!(
+        aggregate.contains("::connectrpc::Protocol::Grpc"),
+        "{aggregate}"
+    );
+    // gRPC needs HTTP/2, so every constructor takes the settings of `client_options()`.
+    assert!(aggregate.contains(".with_http2_only()"), "{aggregate}");
+    assert!(
+        !aggregate.contains("CloudClient::new_unauthenticated()"),
+        "{aggregate}"
+    );
+    // The method of the HTTP-rule-less RPC is on the root client.
+    assert!(aggregate.contains("pub fn get_thing(&self"), "{aggregate}");
+
+    // Without the option, the Connect protocol and HTTP/1.1 stay possible.
+    let aggregate = generate_aggregate(&aggregate_config(&client), &client);
+    assert!(
+        aggregate.contains("::connectrpc::Protocol::Connect"),
+        "{aggregate}"
+    );
+    assert!(!aggregate.contains("with_http2_only"), "{aggregate}");
+}
+
+#[test]
+fn rest_stays_the_aggregate_protocol_unless_connect_is_asked_for() {
+    let tmp = TempDir::new().unwrap();
+    let mut config = aggregate_config(tmp.path());
+    assert_eq!(
+        config.aggregate_protocol(),
+        olai_codegen::ClientProtocol::Connect
+    );
+    config.client_protocols.rest = true;
+    assert_eq!(
+        config.aggregate_protocol(),
+        olai_codegen::ClientProtocol::Rest
+    );
+    config.connect_client.aggregate = true;
+    assert_eq!(
+        config.aggregate_protocol(),
+        olai_codegen::ClientProtocol::Connect
+    );
+}
+
+#[test]
+fn service_clients_keep_each_service_apart() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let mut config = aggregate_config(&client);
+    config.rest_client.service_clients = true;
+    let aggregate = generate_aggregate(&config, &client);
+
+    assert!(aggregate.contains("pub struct ReadService"), "{aggregate}");
+    assert!(
+        aggregate.contains("pub fn read(&self) -> ReadService"),
+        "{aggregate}"
+    );
+    // The method moved from the root client to the service client, which names its builder by
+    // module: another service may have a `GetThingBuilder` too.
+    let root = &aggregate[..aggregate.find("pub struct ReadService").unwrap()];
+    assert!(!root.contains("fn get_thing"), "{root}");
+    assert!(
+        aggregate.contains("-> crate::codegen::read::GetThingBuilder"),
+        "{aggregate}"
+    );
+}
+
+#[test]
+fn connect_aggregate_bindings_need_python_and_the_cloud_transport() {
+    let tmp = TempDir::new().unwrap();
+    let mut config = aggregate_config(tmp.path());
+    config.output.node_ts = Some(tmp.path().join("node_ts"));
+    assert!(matches!(
+        config.validate(),
+        Err(olai_codegen::Error::BindingsRequireRest)
+    ));
+
+    let mut config = aggregate_config(tmp.path());
+    config.output.python = Some(tmp.path().join("python"));
+    config.transport_type_path = olai_codegen::REQWEST_TRANSPORT_TYPE_PATH.into();
+    assert!(matches!(
+        config.validate(),
+        Err(olai_codegen::Error::ConnectAggregateTransport)
+    ));
 }

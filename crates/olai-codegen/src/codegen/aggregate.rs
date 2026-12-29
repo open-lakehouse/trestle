@@ -18,7 +18,7 @@ use itertools::Itertools;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use super::config::CodeGenConfig;
+use super::config::{ClientProtocol, CodeGenConfig, ConnectProtocol};
 use super::{BindingMode, MethodHandler, ServiceHandler, doc_tokens, format_tokens};
 use crate::analysis::{GenerationPlan, RequestParam};
 use crate::parsing::CodeGenMetadata;
@@ -37,13 +37,10 @@ pub(crate) fn generate(
         return Ok(None);
     };
 
-    // The aggregate root client is REST-shaped: it stores a `CloudClient` + base `Url` and builds
-    // HTTP low-level clients on demand. It is only meaningful for the REST client; when REST is not
-    // emitted there is no REST per-service client for it to aggregate. (A ConnectRPC aggregate is a
-    // follow-up; ConnectRPC dispatch owns its own transport.)
-    if !config.client_protocols.rest {
-        return Ok(None);
-    }
+    // The aggregate stores a `CloudClient` + base `Url` and builds the per-service low-level
+    // clients on demand: the REST ones, or the Connect ones over a `CloudTransport` (see
+    // [`CodeGenConfig::aggregate_protocol`]).
+    let connect = config.aggregate_protocol() == ClientProtocol::Connect;
 
     let aggregate_ident = format_ident!("{}", bindings.aggregate_client_name);
 
@@ -79,6 +76,12 @@ pub(crate) fn generate(
 
     let (transport_import, transport_ident) = super::client::transport_tokens(config);
     let convenience_ctors = convenience_ctors(config, &transport_ident);
+    let connect_config = connect.then(|| connect_config_method(config));
+    let service_clients = services
+        .iter()
+        .filter(|s| s.has_service_client())
+        .map(|s| service_client(s, &aggregate_ident))
+        .collect_vec();
 
     let imports = generate_imports(&services, &transport_import);
 
@@ -111,12 +114,16 @@ pub(crate) fn generate(
 
             #convenience_ctors
 
+            #connect_config
+
             #(#passthrough_accessors)*
 
             #(#methods)*
         }
 
         #(#gated_blocks)*
+
+        #(#service_clients)*
     };
 
     Ok(Some(format_tokens(tokens)?))
@@ -156,8 +163,11 @@ fn convenience_ctors(config: &CodeGenConfig, transport_ident: &syn::Ident) -> To
     let cloud_user_agent = (config.rest_client.user_agent.as_ref())
         .filter(|_| config.uses_cloud_client())
         .map(|product| format!("{product}/"));
-    let token_ctors = match (&cloud_user_agent, token_ctors) {
-        (Some(_), Some(_)) => Some((
+    // The Connect aggregate needs the settings of `client_options()` too (HTTP/2 for gRPC).
+    let through_options = config.uses_cloud_client()
+        && (cloud_user_agent.is_some() || config.aggregate_protocol() == ClientProtocol::Connect);
+    let token_ctors = match (through_options, token_ctors) {
+        (true, Some(_)) => Some((
             quote! {
                 #transport_ident::new_unauthenticated_with_options(
                     &Self::client_options(),
@@ -204,6 +214,10 @@ fn convenience_ctors(config: &CodeGenConfig, transport_ident: &syn::Ident) -> To
                 )
             }
         });
+        // gRPC runs on HTTP/2 only; without TLS there is no ALPN to pick it.
+        let http2_only = (config.aggregate_protocol() == ClientProtocol::Connect
+            && config.connect_client.protocol == ConnectProtocol::Grpc)
+            .then(|| quote! { .with_http2_only() });
         let user_agent_doc = cloud_user_agent.as_ref().map(|prefix| {
             let doc = format!(" The `User-Agent` is `{prefix}<client crate version>`.");
             quote! { #[doc = #doc] }
@@ -217,6 +231,7 @@ fn convenience_ctors(config: &CodeGenConfig, transport_ident: &syn::Ident) -> To
                 ::olai_http::ClientOptions::new()
                     .with_allow_http(true)
                     .with_timeout_disabled()
+                    #http2_only
                     #user_agent
             }
 
@@ -301,20 +316,54 @@ fn passthrough_accessor(service: &ServiceHandler<'_>) -> TokenStream {
     }
 }
 
-/// The fully-qualified path to a service's generated low-level per-service client,
-/// e.g. `crate::codegen::catalogs::CatalogServiceClient`.
+/// The fully-qualified path to a service's generated low-level per-service client of the
+/// aggregate's protocol, e.g. `crate::codegen::catalogs::CatalogServiceClient`.
 fn low_level_client_path(service: &ServiceHandler<'_>) -> TokenStream {
     let module = format_ident!("{}", service.plan.base_path);
-    let client = service.low_level_client_type(crate::codegen::ClientProtocol::Rest);
+    let client = service.low_level_client_type(service.config.aggregate_protocol());
     quote! { crate::codegen::#module::#client }
 }
 
 /// An expression constructing a fresh low-level per-service client from the aggregate's stored
 /// `CloudClient` + `base_url` (both cheaply cloneable), e.g.
-/// `crate::codegen::catalogs::CatalogServiceClient::new(self.client.clone(), self.base_url.clone())`.
+/// `crate::codegen::catalogs::CatalogServiceClient::new(self.client.clone(), self.base_url.clone())`,
+/// or the Connect client over a `CloudTransport` of that `CloudClient`.
 fn low_level_client_ctor(service: &ServiceHandler<'_>) -> TokenStream {
     let path = low_level_client_path(service);
-    quote! { #path::new(self.client.clone(), self.base_url.clone()) }
+    match service.config.aggregate_protocol() {
+        ClientProtocol::Rest => {
+            quote! { #path::new(self.client.clone(), self.base_url.clone()) }
+        }
+        ClientProtocol::Connect => quote! {
+            #path::from_transport(
+                ::olai_http::connectrpc::CloudTransport::new(self.client.clone()),
+                self.connect_config(),
+            )
+        },
+    }
+}
+
+/// `connect_config()` of a Connect aggregate: the base URL and the configured wire protocol.
+fn connect_config_method(config: &CodeGenConfig) -> TokenStream {
+    let protocol = match config.connect_client.protocol {
+        ConnectProtocol::Connect => quote! { Connect },
+        ConnectProtocol::Grpc => quote! { Grpc },
+        ConnectProtocol::GrpcWeb => quote! { GrpcWeb },
+    };
+    quote! {
+        /// The ConnectRPC settings of the per-service clients: the base URL and the wire
+        /// protocol.
+        pub fn connect_config(&self) -> ::connectrpc::client::ClientConfig {
+            let base_uri = self
+                .base_url
+                .as_str()
+                .trim_end_matches('/')
+                .parse()
+                .expect("a URL is a URI");
+            ::connectrpc::client::ClientConfig::new(base_uri)
+                .with_protocol(::connectrpc::Protocol::#protocol)
+        }
+    }
 }
 
 /// Emit `use` statements the aggregate needs: cloud client + url, per-service low-level clients,
@@ -354,14 +403,25 @@ fn generate_imports(
 
 /// Emit all aggregate methods contributed by a single service.
 fn service_methods(service: &ServiceHandler<'_>) -> Vec<TokenStream> {
+    // Its methods are on its own client; see `service_client`.
+    if service.has_service_client() {
+        return Vec::new();
+    }
+    service_builder_methods(service)
+}
+
+/// The builder constructors and the resource accessor of a single service.
+fn service_builder_methods(service: &ServiceHandler<'_>) -> Vec<TokenStream> {
     let mode = service.binding_mode();
 
-    // The aggregate is REST-only, so it surfaces only routed methods. Scoped services contribute
+    // A REST aggregate surfaces only routed methods. Scoped services contribute
     // only collection-style methods (list/create/factory); their instance methods live on the
     // generated scoped client. Resource-less services contribute every method, lowered flat (all
     // params passed, including path params).
+    let connect = service.config.aggregate_protocol() == ClientProtocol::Connect;
     service
-        .rest_methods()
+        .methods()
+        .filter(|method| connect || method.plan.has_http_route)
         .filter(|method| mode == BindingMode::Flat || method.is_collection_method())
         .map(|method| builder_constructor_method(service, &method))
         .chain(resource_accessor_method(service))
@@ -441,15 +501,62 @@ fn builder_constructor_method(
 ) -> TokenStream {
     let doc = doc_with_arguments(method);
     let method_name = method.binding_method_name();
-    let builder_ty = method.builder_type();
     let params: Vec<&RequestParam> = method.required_parameters().collect();
     let (param_defs, args) = builder_params(method, &params);
-    let ctor = low_level_client_ctor(service);
+    // A service client holds its low-level client, and names the builder by its module: two
+    // services may have a builder of the same name, and the glob imports can't tell them apart.
+    let (builder_ty, ctor) = if service.has_service_client() {
+        let module = format_ident!("{}", service.plan.base_path);
+        let builder = method.builder_type();
+        (
+            quote! { crate::codegen::#module::#builder },
+            quote! { self.client.clone() },
+        )
+    } else {
+        let builder = method.builder_type();
+        (quote! { #builder }, low_level_client_ctor(service))
+    };
 
     quote! {
         #doc
         pub fn #method_name(&self, #(#param_defs),*) -> #builder_ty {
             #builder_ty::new(#ctor, #(#args),*)
+        }
+    }
+}
+
+/// The client of one resource-less service ([`ServiceHandler::has_service_client`]): the struct
+/// with the service's builder constructors, and its accessor on the aggregate root client.
+fn service_client(service: &ServiceHandler<'_>, aggregate_ident: &syn::Ident) -> TokenStream {
+    let client_ty = service.service_client_type();
+    let accessor = service.service_client_accessor();
+    let low_level_ty = low_level_client_path(service);
+    let ctor = low_level_client_ctor(service);
+    let methods = service_builder_methods(service);
+    let cfg = service.client_feature_cfg();
+    let doc = format!(
+        " The requests of the `{}` service.",
+        service.plan.service_name
+    );
+    quote! {
+        #cfg
+        #[doc = #doc]
+        #[derive(Clone)]
+        pub struct #client_ty {
+            pub(crate) client: #low_level_ty,
+        }
+
+        #cfg
+        impl #client_ty {
+            #(#methods)*
+        }
+
+        #cfg
+        impl #aggregate_ident {
+            #[doc = #doc]
+            pub fn #accessor(&self) -> #client_ty {
+                #client_ty { client: #ctor }
+            }
         }
     }
 }

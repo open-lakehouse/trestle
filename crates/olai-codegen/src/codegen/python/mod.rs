@@ -61,7 +61,7 @@ pub(crate) fn package_files(
     }
     if python.public_modules {
         let handlers = crate::codegen::ServiceHandler::for_plan(plan, metadata, config);
-        let clients = handlers
+        let scoped = handlers
             .iter()
             .filter(|s| s.emits_scoped_binding())
             .map(|s| {
@@ -70,6 +70,13 @@ pub(crate) fn package_files(
                     s.client_type().to_string(),
                 )
             });
+        let of_services = handlers.iter().filter(|s| s.has_service_client()).map(|s| {
+            (
+                package_segment(&s.plan.package),
+                s.service_client_type().to_string(),
+            )
+        });
+        let clients = scoped.chain(of_services);
         files.extend(package::public_modules(
             &python.module,
             &python.package.name,

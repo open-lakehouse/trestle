@@ -68,7 +68,7 @@ pub(crate) fn generate(
 ) -> String {
     let error = format_ident!("{}", bindings.py_error_type);
     let result = format_ident!("{}", bindings.py_result_type);
-    let client_crate = format_ident!("{}", bindings.client_crate_name);
+    let client_crate = bindings.client_crate_ident();
     let base_name = &python.error_base_class;
     let base = format_ident!("{}", python.error_base_class);
     let module_arg = super::module_arg(python, None);

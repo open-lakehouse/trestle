@@ -57,9 +57,9 @@ pub mod utils;
 
 pub use codegen::{
     AuthzConfig, BindingsConfig, ClientHandlerImpls, ClientProtocol, ClientProtocols,
-    CodeGenConfig, CodeGenOutput, DEFAULT_AUTHZ_MODULE_PATH, DEFAULT_TRANSPORT_TYPE_PATH,
-    ErrorModuleConfig, GeneratedCode, PyPackageConfig, PythonOptions, REQWEST_TRANSPORT_TYPE_PATH,
-    RestClientOptions, Runtime, generate_code, generate_models_mod,
+    CodeGenConfig, CodeGenOutput, ConnectClientOptions, ConnectProtocol, DEFAULT_AUTHZ_MODULE_PATH,
+    DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, GeneratedCode, PyPackageConfig, PythonOptions,
+    REQWEST_TRANSPORT_TYPE_PATH, RestClientOptions, Runtime, generate_code, generate_models_mod,
 };
 
 pub use analysis::{

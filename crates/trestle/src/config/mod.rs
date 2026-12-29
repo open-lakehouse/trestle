@@ -246,6 +246,23 @@ pub enum ClientProtocol {
     Connect,
 }
 
+/// The wire protocol of a Connect client: what the server speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectProtocol {
+    /// The Connect protocol.
+    #[default]
+    Connect,
+    /// gRPC (over HTTP/2).
+    Grpc,
+    /// gRPC-Web.
+    GrpcWeb,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 /// Rust client config.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -276,6 +293,15 @@ pub struct RustClient {
     /// `"my_proto::connect_gen::my::pkg::v1"`). Required when `protocols` includes `connect`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect_client_path: Option<String>,
+    /// Which protocol's clients the aggregate root client, and so the language bindings, are
+    /// built on. Defaults to `rest` when `protocols` has it, else `connect`. With `connect`,
+    /// only the Python bindings are supported, over the `cloud` transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate_protocol: Option<ClientProtocol>,
+    /// The wire protocol of the Connect aggregate root client: `connect` (default), `grpc` for
+    /// a gRPC server, or `grpc_web`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub connect_protocol: ConnectProtocol,
     /// An unknown enum name in a response becomes the zero value instead of failing. Buffa only.
     #[serde(default)]
     pub ignore_unknown_enum_values: bool,
@@ -297,6 +323,11 @@ pub struct RustClient {
     /// (`my.catalogs.v1` → `catalogs`). The client crate declares the features.
     #[serde(default)]
     pub resource_features: bool,
+    /// Give each resource-less service a client of its own on the aggregate root client
+    /// (`client.<service>().<method>(…)`), instead of putting the methods of all of them on
+    /// the root client. For an API whose services share method names.
+    #[serde(default)]
+    pub service_clients: bool,
     /// Implement the server handler traits for the per-service clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handler_impls: Option<RustClientHandlerImpls>,

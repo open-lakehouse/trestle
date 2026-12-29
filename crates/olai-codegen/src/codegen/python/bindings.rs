@@ -97,6 +97,12 @@ impl<'a> PyBackend<'a> {
                 .or_default()
                 .push(format_ident!("Py{}", service.client_type().to_string()));
         }
+        for service in services.iter().filter(|s| s.has_service_client()) {
+            groups
+                .entry(super::package_segment(&service.plan.package))
+                .or_default()
+                .push(format_ident!("Py{}", service.service_client_type()));
+        }
 
         let full_name = &self.python.module;
         let (parent, name) = match full_name.rsplit_once('.') {
@@ -407,7 +413,7 @@ impl BindingBackend for PyBackend<'_> {
         let client_ident = format_ident!("Py{}", rust_client_ident);
         let rust_client_name = rust_client_ident.to_string();
 
-        let client_crate = format_ident!("{}", bindings.client_crate_name);
+        let client_crate = bindings.client_crate_ident();
         let py_error_type = &self.py_error_type;
         let py_result_type = &self.py_result_type;
 
@@ -487,7 +493,7 @@ impl BindingBackend for PyBackend<'_> {
             .bindings_config();
 
         let aggregate_client_name = &bindings.aggregate_client_name;
-        let client_crate = format_ident!("{}", bindings.client_crate_name);
+        let client_crate = bindings.client_crate_ident();
         let aggregate_client_ident = format_ident!("{}", aggregate_client_name);
         let py_aggregate_client_ident = format_ident!("Py{}", aggregate_client_name);
         let py_error_type = &self.py_error_type;
@@ -506,6 +512,41 @@ impl BindingBackend for PyBackend<'_> {
 
         let methods = driver::root_client_methods(self, &sorted_services);
         let resource_accessor_methods = driver::resource_accessor_methods(self, &sorted_services);
+        // A class per service with a client of its own, behind a property of the root client.
+        let with_client = sorted_services.iter().filter(|s| s.has_service_client());
+        let service_client_properties = with_client.clone().map(|s| {
+            let accessor = s.service_client_accessor();
+            let class = format_ident!("Py{}", s.service_client_type());
+            let doc = format!(" The requests of the `{}` service.", s.plan.service_name);
+            quote! {
+                #[doc = #doc]
+                #[getter]
+                pub fn #accessor(&self) -> #class {
+                    #class { client: self.client.#accessor() }
+                }
+            }
+        });
+        let service_client_classes = with_client.map(|s| {
+            let rust_ty = s.service_client_type();
+            let class = format_ident!("Py{}", rust_ty);
+            let name = rust_ty.to_string();
+            let module_arg =
+                super::module_arg(self.python, Some(super::package_segment(&s.plan.package)));
+            let doc = format!(" The requests of the `{}` service.", s.plan.service_name);
+            let methods = driver::service_client_methods(self, s);
+            quote! {
+                #[doc = #doc]
+                #[pyclass(name = #name, #module_arg)]
+                pub struct #class {
+                    pub(crate) client: #client_crate::#rust_ty,
+                }
+
+                #[pymethods]
+                impl #class {
+                    #(#methods)*
+                }
+            }
+        });
 
         let root_module_arg = super::module_arg(self.python, None);
         let helper_modules = {
@@ -577,7 +618,11 @@ impl BindingBackend for PyBackend<'_> {
                 #(#methods)*
 
                 #(#resource_accessor_methods)*
+
+                #(#service_client_properties)*
             }
+
+            #(#service_client_classes)*
 
             #token_provider
 

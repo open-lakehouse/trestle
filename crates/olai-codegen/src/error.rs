@@ -12,9 +12,14 @@ pub enum Error {
     MissingConnectClientPath,
 
     #[error(
-        "language bindings (python/node/node_ts/wasm) build on the REST client; they require the REST client protocol to be enabled"
+        "the node, node_ts and wasm bindings build on the REST client; they require the aggregate client to be the REST one"
     )]
     BindingsRequireRest,
+
+    #[error(
+        "the Connect aggregate client sends through `olai_http::connectrpc::CloudTransport`; it requires the default transport (`olai_http::CloudClient`)"
+    )]
+    ConnectAggregateTransport,
 
     #[error("Missing annotation for {object}: {message}")]
     MissingAnnotation { object: String, message: String },

@@ -70,6 +70,15 @@ impl TrestleConfig {
             }
         }
 
+        if let Some(rust) = &self.generate.clients.rust
+            && let Some(aggregate) = rust.aggregate_protocol
+            && !rust.protocols.contains(&aggregate)
+        {
+            return Err(Error::other(
+                "`clients.rust.aggregate_protocol` must be one of `clients.rust.protocols`",
+            ));
+        }
+
         // The reqwest transport already builds for native and wasm32.
         if let Some(rust) = &self.generate.clients.rust
             && rust.transport == Transport::Reqwest

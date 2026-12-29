@@ -97,12 +97,26 @@ pub(crate) fn root_client_methods(
 ) -> Vec<TokenStream> {
     services
         .iter()
+        // Its methods are on the binding of its own client.
+        .filter(|s| !s.has_service_client())
         .flat_map(|s| {
             let mode = s.binding_mode();
             s.methods()
                 .filter_map(move |m| root_method(backend, m, mode))
                 .collect::<Vec<_>>()
         })
+        .collect()
+}
+
+/// The methods of the binding of a service's own client
+/// ([`ServiceHandler::has_service_client`]): every method, lowered flat.
+pub(crate) fn service_client_methods(
+    backend: &dyn BindingBackend,
+    service: &ServiceHandler<'_>,
+) -> Vec<TokenStream> {
+    service
+        .methods()
+        .filter_map(|m| root_method(backend, m, BindingMode::Flat))
         .collect()
 }
 
