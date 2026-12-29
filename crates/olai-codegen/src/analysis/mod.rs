@@ -643,6 +643,7 @@ fn body_field(field: &MessageField) -> BodyField {
             field_type: field.unified_type.clone().optional(),
             repeated: false,
             required: false,
+            defaulted: false,
             oneof_variants: field.oneof_variants.clone(),
             documentation: field.documentation.clone(),
         };
@@ -662,6 +663,7 @@ fn body_field(field: &MessageField) -> BodyField {
         field_type,
         repeated: field.unified_type.is_repeated,
         required,
+        defaulted: false,
         oneof_variants: None,
         documentation: field.documentation.clone(),
     }

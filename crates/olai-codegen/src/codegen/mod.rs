@@ -63,7 +63,7 @@ pub use config::{
     AuthzConfig, BindingsConfig, ClientHandlerImpls, ClientProtocol, ClientProtocols,
     CodeGenConfig, CodeGenOutput, ConnectClientOptions, ConnectProtocol, DEFAULT_AUTHZ_MODULE_PATH,
     DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, ModelsLayout, ModelsPath, PyPackageConfig,
-    PythonOptions, RestClientOptions, Runtime,
+    PythonOptions, RequiredFields, RestClientOptions, Runtime,
 };
 pub(crate) use tokens::{doc_tokens, format_tokens, format_tokens_static};
 pub use transport::REQWEST_TRANSPORT_TYPE_PATH;
@@ -188,7 +188,19 @@ pub fn generate_code(metadata: &CodeGenMetadata, config: &CodeGenConfig) -> Resu
     let models_path_crate = ModelsPath::new(&config.models_path_crate_template)?;
 
     require_http_rules(metadata, config)?;
-    let plan = analyze_metadata(metadata)?;
+    let mut plan = analyze_metadata(metadata)?;
+    if config.required_fields == RequiredFields::Annotated {
+        for field in plan
+            .services
+            .iter_mut()
+            .flat_map(|service| &mut service.methods)
+            .flat_map(|method| &mut method.parameters)
+        {
+            if let crate::analysis::RequestParam::Body(field) = field {
+                field.defaulted = !field.is_optional();
+            }
+        }
+    }
 
     // Validate every service's `{service}` substitution up front so a base path that isn't a
     // valid Rust path segment fails cleanly here rather than panicking inside per-service codegen.

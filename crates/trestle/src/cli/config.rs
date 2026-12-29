@@ -263,6 +263,7 @@ fn rust_client(output: &str, transport: Transport) -> RustClient {
         dual_transport: false,
         resource_features: false,
         service_clients: false,
+        required_fields: Default::default(),
         handler_impls: None,
         protocols: vec![crate::config::ClientProtocol::Rest],
         connect_client_path: None,

@@ -429,6 +429,9 @@ pub struct CodeGenConfig {
     /// The module tree of the models `mod.rs`. See [`ModelsLayout`].
     pub models_layout: ModelsLayout,
 
+    /// Which request fields are required arguments of a client method. See [`RequiredFields`].
+    pub required_fields: RequiredFields,
+
     /// Wire-format and error options of the REST client. See [`RestClientOptions`].
     pub rest_client: RestClientOptions,
 
@@ -505,6 +508,18 @@ pub enum ModelsLayout {
     /// a service and every package their messages refer to, `google.protobuf` aside; the
     /// Python bindings get the classes of all of them.
     Package,
+}
+
+/// Which fields of a request body are required arguments of the client method (and positional
+/// arguments in the bindings). A field marked `(google.api.field_behavior) = REQUIRED` always is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RequiredFields {
+    /// Also every scalar and enum field without presence (a plain proto3 field).
+    #[default]
+    Implicit,
+    /// Only the fields marked `REQUIRED`. A field without presence gets a `with_*` setter and is
+    /// left at its default when not set: for protos without `google.api.field_behavior`.
+    Annotated,
 }
 
 /// Wire-format and error options of the generated REST client. Every option is off by default.

@@ -328,6 +328,11 @@ pub struct RustClient {
     /// the root client. For an API whose services share method names.
     #[serde(default)]
     pub service_clients: bool,
+    /// Which request fields are required arguments of a client method: `implicit` (those marked
+    /// `REQUIRED`, and every plain scalar and enum field) or `annotated` (only those marked
+    /// `REQUIRED`: for protos without `google.api.field_behavior`).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub required_fields: RequiredFields,
     /// Implement the server handler traits for the per-service clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handler_impls: Option<RustClientHandlerImpls>,
@@ -565,6 +570,17 @@ pub struct Models {
     /// for every package the services' messages refer to).
     #[serde(default, skip_serializing_if = "is_default")]
     pub layout: ModelsLayout,
+}
+
+/// Which request fields are required arguments of a client method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequiredFields {
+    /// The fields marked `REQUIRED`, and every scalar and enum field without presence.
+    #[default]
+    Implicit,
+    /// Only the fields marked `REQUIRED`.
+    Annotated,
 }
 
 /// The module tree of the generated models `mod.rs`.

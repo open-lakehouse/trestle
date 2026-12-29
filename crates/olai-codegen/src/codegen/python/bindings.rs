@@ -1053,11 +1053,19 @@ fn python_params<'p>(method: &'p MethodHandler<'_>, mode: BindingMode) -> Vec<Py
                     optional: true,
                 })
                 .collect::<Vec<_>>(),
-            None => vec![PyParam {
-                name: p.name(),
-                ty: p.field_type().clone(),
-                optional: p.is_optional(),
-            }],
+            None => {
+                let optional = p.is_optional();
+                let mut ty = p.field_type().clone();
+                // An optional scalar without presence (`BodyField::defaulted`) is still an
+                // `Option` argument: `None` leaves the field at its default.
+                let plain = !ty.is_repeated && !matches!(ty.base_type, BaseType::Map(_, _));
+                ty.is_optional |= optional && plain;
+                vec![PyParam {
+                    name: p.name(),
+                    ty,
+                    optional,
+                }]
+            }
         })
         .collect()
 }

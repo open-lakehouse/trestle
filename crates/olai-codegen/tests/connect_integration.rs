@@ -111,6 +111,7 @@ fn connect_config(client_dir: &Path) -> CodeGenConfig {
         connect_client_path: Some("myproto::connect_gen::example::read::v1".into()),
         connect_client: Default::default(),
         models_layout: Default::default(),
+        required_fields: Default::default(),
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -604,7 +605,7 @@ fn arguments_and_setters_are_snake_case() {
     config.bindings.as_mut().unwrap().python = Some(python_options(tmp.path()));
     generate_code(&camel_case_metadata(), &config).expect("generation succeeds");
 
-    // The arguments are in snake case; the model keeps the proto name.
+    // A field without presence is a required argument; the model keeps the proto name.
     let builders = read(&client.join("read/builders.rs"));
     syn::parse_file(&builders).unwrap_or_else(|e| panic!("builders.rs: {e}\n{builders}"));
     assert!(builders.contains("error_if_missing: bool"), "{builders}");
@@ -615,6 +616,33 @@ fn arguments_and_setters_are_snake_case() {
     let module = read(&python.join("mod.rs"));
     assert!(
         module.contains("signature = (name, error_if_missing, *, filter = None)"),
+        "{module}"
+    );
+
+    // With `RequiredFields::Annotated` it is a setter, which leaves the default when given nothing.
+    config.required_fields = olai_codegen::RequiredFields::Annotated;
+    generate_code(&camel_case_metadata(), &config).expect("generation succeeds");
+    let builders = read(&client.join("read/builders.rs"));
+    syn::parse_file(&builders).unwrap_or_else(|e| panic!("builders.rs: {e}\n{builders}"));
+    assert!(
+        builders.contains("pub fn with_error_if_missing("),
+        "{builders}"
+    );
+    assert!(
+        builders.contains("if let Some(error_if_missing) = error_if_missing.into()"),
+        "{builders}"
+    );
+    assert!(
+        builders.contains("self.request.errorIfMissing = error_if_missing"),
+        "{builders}"
+    );
+    let module = read(&python.join("mod.rs"));
+    assert!(
+        module.contains("signature = (name, *, filter = None, error_if_missing = None)"),
+        "{module}"
+    );
+    assert!(
+        module.contains(".with_error_if_missing(error_if_missing)"),
         "{module}"
     );
 }

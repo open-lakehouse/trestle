@@ -340,6 +340,22 @@ fn builder_with_impl(method: &MethodHandler<'_>, field: &BodyField) -> TokenStre
 
     let doc_attr = field_doc_attr(field.documentation.as_deref(), field_name);
 
+    // A field without presence: `None` leaves it at its default.
+    if field.defaulted {
+        let field_type = method.field_type(&field.field_type, RenderContext::BuilderMethod);
+        let assignment =
+            method.field_assignment(&field.field_type, &arg, &RenderContext::Constructor);
+        return quote! {
+            #doc_attr
+            pub fn #method_name(mut self, #arg: impl Into<Option<#field_type>>) -> Self {
+                if let Some(#arg) = #arg.into() {
+                    self.request.#field_ident = #assignment;
+                }
+                self
+            }
+        };
+    }
+
     if let BaseType::Map(_, value) = &field.field_type.base_type {
         let value_type = method.field_type(value, RenderContext::BuilderMethod);
         quote! {
