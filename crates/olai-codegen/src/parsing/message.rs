@@ -19,6 +19,7 @@ pub(super) fn process_message(
     type_prefix: &str,
     source_code_info: Option<&SourceCodeInfo>,
     path_prefix: &[i32],
+    proto2: bool,
 ) -> Result<()> {
     let message_name = message.name();
     // An empty prefix (no package) yields `.<message>`.
@@ -97,7 +98,7 @@ pub(super) fn process_message(
         }
 
         // Add regular field (including proto3_optional fields)
-        let unified_type = parse_field_to_unified_type(field, &map_entries);
+        let unified_type = parse_field_to_unified_type(field, &map_entries, proto2);
 
         // Extract field behavior annotations
         let field_behavior = extract_field_behavior_option(field)?;
@@ -197,6 +198,7 @@ pub(super) fn process_message(
             &full_type_name,
             source_code_info,
             &nested_path,
+            proto2,
         )?;
     }
 
@@ -526,6 +528,7 @@ fn proto_field_to_base_type(field: &FieldDescriptorProto) -> BaseType {
 fn parse_field_to_unified_type(
     field: &FieldDescriptorProto,
     map_entries: &HashMap<String, (BaseType, BaseType)>,
+    proto2: bool,
 ) -> UnifiedType {
     let map_entry = (field.type_() == Type::TYPE_MESSAGE)
         .then(|| map_entries.get(field.type_name()))
@@ -552,7 +555,11 @@ fn parse_field_to_unified_type(
     // Map types are encoded as repeated fields in proto, but we handle them as maps.
     let is_repeated =
         field.label() == Label::LABEL_REPEATED && !matches!(base_type, BaseType::Map(_, _));
-    let is_optional = field.label() == Label::LABEL_OPTIONAL && field.proto3_optional();
+    // Explicit presence, which the model plugins store as an `Option`: a proto3 `optional`
+    // field, or a proto2 `optional` scalar or enum.
+    let proto2_optional = proto2 && !matches!(field.type_(), Type::TYPE_MESSAGE | Type::TYPE_GROUP);
+    let is_optional =
+        field.label() == Label::LABEL_OPTIONAL && (field.proto3_optional() || proto2_optional);
 
     UnifiedType {
         base_type,
@@ -566,6 +573,39 @@ mod tests {
     use protobuf::descriptor::{DescriptorProto, FieldDescriptorProto};
 
     use super::*;
+
+    #[test]
+    fn proto2_optional_scalar_has_presence() {
+        let field = |ty, label, proto3_optional| {
+            let mut field = FieldDescriptorProto::new();
+            field.set_type(ty);
+            field.set_label(label);
+            if proto3_optional {
+                field.set_proto3_optional(true);
+            }
+            field
+        };
+        let optional = |field: &FieldDescriptorProto, proto2| {
+            parse_field_to_unified_type(field, &HashMap::new(), proto2).is_optional
+        };
+        let scalar = field(Type::TYPE_STRING, Label::LABEL_OPTIONAL, false);
+        assert!(optional(&scalar, true));
+        // An implicit-presence proto3 field has the same label.
+        assert!(!optional(&scalar, false));
+        assert!(optional(
+            &field(Type::TYPE_STRING, Label::LABEL_OPTIONAL, true),
+            false
+        ));
+        // A message has presence either way, and is not an `Option` of the builders.
+        assert!(!optional(
+            &field(Type::TYPE_MESSAGE, Label::LABEL_OPTIONAL, false),
+            true
+        ));
+        assert!(!optional(
+            &field(Type::TYPE_STRING, Label::LABEL_REPEATED, false),
+            true
+        ));
+    }
 
     #[test]
     fn integer_fields_keep_their_width_and_sign() {
