@@ -47,7 +47,12 @@ pub(crate) fn helper_files(config: &crate::codegen::CodeGenConfig) -> Vec<(Strin
     let mut files = vec![
         (
             "error.rs".to_string(),
-            errors::generate(bindings, python, config.rest_client.error_module.is_some()),
+            errors::generate(
+                bindings,
+                python,
+                config.rest_client.error_module.is_some(),
+                config.connect_error_module(),
+            ),
         ),
         (
             "runtime.rs".to_string(),

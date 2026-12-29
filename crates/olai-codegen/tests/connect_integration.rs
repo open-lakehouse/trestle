@@ -646,3 +646,45 @@ fn arguments_and_setters_are_snake_case() {
         "{module}"
     );
 }
+
+#[test]
+fn error_module_of_a_connect_only_client_holds_the_connect_error() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let python = tmp.path().join("python");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+    let mut config = aggregate_config(&client);
+    config.output.python = Some(python.clone());
+    config.bindings.as_mut().unwrap().python = Some(python_options(tmp.path()));
+
+    // Without the option, the crate writes `crate::error` and its reading for Python.
+    generate_code(&connect_metadata(), &config).expect("generation succeeds");
+    assert!(!client.join("error.rs").exists());
+    let adapter = read(&client.join("read/client.rs"));
+    assert!(
+        adapter.contains("crate::error::from_connect_error"),
+        "{adapter}"
+    );
+    assert!(!read(&python.join("error.rs")).contains("impl ApiErrorAnswer for"));
+
+    config.rest_client.error_module = Some(Default::default());
+    generate_code(&connect_metadata(), &config).expect("generation succeeds");
+    let errors = read(&client.join("error.rs"));
+    syn::parse_file(&errors).unwrap_or_else(|e| panic!("error.rs: {e}\n{errors}"));
+    assert!(
+        errors.contains("Rpc(::connectrpc::ConnectError)"),
+        "{errors}"
+    );
+    assert!(errors.contains("Transport(::olai_http::Error)"), "{errors}");
+    assert!(!errors.contains("reqwest"), "{errors}");
+    let adapter = read(&client.join("read/client.rs"));
+    assert!(
+        adapter.contains("crate::codegen::error::from_connect_error"),
+        "{adapter}"
+    );
+    // The exception classes read the code, the status of the code and the details.
+    let py_errors = read(&python.join("error.rs"));
+    syn::parse_file(&py_errors).unwrap_or_else(|e| panic!("error.rs: {e}\n{py_errors}"));
+    assert!(py_errors.contains("ClientError::Rpc(e)"), "{py_errors}");
+    assert!(py_errors.contains("e.code.as_str()"), "{py_errors}");
+}

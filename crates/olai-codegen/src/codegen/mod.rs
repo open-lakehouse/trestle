@@ -640,7 +640,12 @@ fn generate_client_code(
             transport::generate(config.rest_client.user_agent.as_deref()),
         );
     }
-    if let Some(errors) = &config.rest_client.error_module {
+    if config.connect_error_module() {
+        files.insert(
+            "error.rs".to_string(),
+            error_module::generate_connect(config)?,
+        );
+    } else if let Some(errors) = &config.rest_client.error_module {
         files.insert(
             "error.rs".to_string(),
             error_module::generate(config, errors, metadata)?,
