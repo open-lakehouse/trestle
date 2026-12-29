@@ -720,7 +720,6 @@ fn python_module_of_a_package_can_be_named() {
         .module_names
         .insert("example.read.v1".into(), "models".into());
     config.bindings.as_mut().unwrap().python = Some(options);
-    std::fs::remove_dir_all(tmp.path().join("package")).unwrap();
     generate_code(&connect_metadata(), &config).expect("generation succeeds");
     let module = read(&python.join("mod.rs"));
     assert!(!module.contains("example._core.read"), "{module}");

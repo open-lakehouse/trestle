@@ -237,13 +237,17 @@ pub fn generate_code(metadata: &CodeGenMetadata, config: &CodeGenConfig) -> Resu
         let python_code = generate_python_code(&plan, metadata, config)?;
         output::write_generated_code(&python_code, python_dir)?;
 
-        let package_files = python::package_files(config, &plan, metadata);
-        if !package_files.is_empty() {
-            let files = GeneratedCode {
-                files: package_files.into_iter().collect(),
-            };
-            output::write_generated_code(&files, &config.python_options().package.dir)?;
+        let package_dir = &config.python_options().package.dir;
+        let files = GeneratedCode {
+            files: python::package_files(config, &plan, metadata)
+                .into_iter()
+                .collect(),
+        };
+        if !files.files.is_empty() {
+            output::write_generated_code(&files, package_dir)?;
         }
+        // The module of a package that was renamed or is no longer in use.
+        output::remove_stale_generated_modules(&files, package_dir)?;
     }
 
     if let Some(ref node_dir) = config.output.node {
