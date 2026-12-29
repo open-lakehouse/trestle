@@ -372,6 +372,15 @@ fn lower_python(
         default_signer: options.default_signer.clone(),
         submodules: options.submodules.clone(),
         module_names: options.module_names.clone(),
+        value_types: (options.value_types.iter())
+            .map(|(message, value)| {
+                let value = olai_codegen::ValueType {
+                    fields: value.fields.clone(),
+                    tag: value.tag.clone(),
+                };
+                (message.clone(), value)
+            })
+            .collect(),
     })
 }
 

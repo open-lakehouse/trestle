@@ -304,6 +304,22 @@ pub struct PythonOptions {
     /// whose default is not wanted: the segment before the version, else the last
     /// (`my.catalogs.v1` → `catalogs`). Packages with the same name share a submodule.
     pub module_names: std::collections::BTreeMap<String, String>,
+    /// The messages that Python sees as a plain value and not as a class, by message
+    /// (`k8s.io.apimachinery.pkg.api.resource.Quantity`): a message that only wraps a scalar.
+    pub value_types: std::collections::BTreeMap<String, ValueType>,
+}
+
+/// A message that Python sees as the value of one of its scalar fields (see
+/// [`PythonOptions::value_types`]): a `str` for a message with one string field, `int | str`
+/// for one that holds either.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ValueType {
+    /// The scalar fields that hold the value. Python passes a value of the type of one of them,
+    /// which sets the first field that takes it.
+    pub fields: Vec<String>,
+    /// The integer field that says which of [`fields`](Self::fields) holds the value, by its
+    /// position in the list. Without one, the value read is the first field that is set.
+    pub tag: Option<String>,
 }
 
 /// Where the generated pure-Python files go.

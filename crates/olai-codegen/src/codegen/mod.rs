@@ -63,7 +63,7 @@ pub use config::{
     AuthzConfig, BindingsConfig, ClientHandlerImpls, ClientProtocol, ClientProtocols,
     CodeGenConfig, CodeGenOutput, ConnectClientOptions, ConnectProtocol, DEFAULT_AUTHZ_MODULE_PATH,
     DEFAULT_TRANSPORT_TYPE_PATH, ErrorModuleConfig, ModelsLayout, ModelsPath, PyPackageConfig,
-    PythonOptions, RequiredFields, RestClientOptions, Runtime,
+    PythonOptions, RequiredFields, RestClientOptions, Runtime, ValueType,
 };
 pub(crate) use tokens::{doc_tokens, format_tokens, format_tokens_static};
 pub use transport::REQWEST_TRANSPORT_TYPE_PATH;

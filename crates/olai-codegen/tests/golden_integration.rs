@@ -145,6 +145,7 @@ fn full_config(tmp: &Path, runtime: Runtime) -> CodeGenConfig {
                 default_signer: None,
                 submodules: vec![],
                 module_names: Default::default(),
+                value_types: Default::default(),
             }),
         }),
     }
