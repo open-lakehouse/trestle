@@ -117,6 +117,14 @@ impl<'a> PyBackend<'a> {
         let module_doc = format!(" The extension module `{full_name}`.");
         let exceptions = super::errors::class_idents(self.python);
         // The `TokenProvider` class of `token_provider=`, with `CloudClient`.
+        let stream_export = (services.iter())
+            .any(|s| s.methods().any(|m| super::streams_messages(&m)))
+            .then(|| {
+                quote! {
+                    #[pymodule_export]
+                    use crate::codegen::py_stream::MessageStream;
+                }
+            });
         let token_provider_export = first.config.uses_cloud_client().then(|| {
             quote! {
                 #[pymodule_export]
@@ -172,6 +180,8 @@ impl<'a> PyBackend<'a> {
                 use super::#aggregate;
 
                 #token_provider_export
+
+                #stream_export
 
                 #[pymodule_export]
                 use crate::codegen::error::{#(#exceptions),*};
@@ -558,7 +568,8 @@ impl BindingBackend for PyBackend<'_> {
                 .python
                 .async_methods
                 .then(|| quote! { pub mod py_future; });
-            quote! { pub mod error; #future pub mod runtime; }
+            let stream = super::has_streams(services).then(|| quote! { pub mod py_stream; });
+            quote! { pub mod error; #future #stream pub mod runtime; }
         };
         let user_agent = self.python.user_agent.as_ref().map(|product| {
             let prefix = format!("{product}/");
@@ -745,11 +756,80 @@ impl PyBackend<'_> {
         method_name: Ident,
         value: Option<(TokenStream, TokenStream)>,
     ) -> TokenStream {
+        if super::streams_messages(parts.method) {
+            return self.stream_methods(parts, method_name);
+        }
         let output = MethodOutput {
             future: quote! { request.into_future() },
             value,
         };
         self.methods(parts, method_name, false, output)
+    }
+
+    /// The methods of a server-streaming RPC: an iterator of the messages and, with
+    /// [`PythonOptions::async_methods`], an async iterator from the `_async` twin. Neither sends
+    /// the request before the first message is read.
+    ///
+    /// [`PythonOptions::async_methods`]: crate::codegen::PythonOptions::async_methods
+    fn stream_methods(&self, parts: &ShapeParts<'_>, method_name: Ident) -> TokenStream {
+        let method = parts.method;
+        let py_error_type = &self.py_error_type;
+        let param_defs = &parts.param_defs;
+        let signature = pyo3_signature(method, parts.mode, self.python.keyword_only);
+        let client_call = &parts.client_call;
+        let builder_calls = generate_builder_pattern(method, false, self);
+        let (oneof_checks, oneof_setters) = oneof_variant_setters(method, parts.mode);
+        let docs = method_doc_attrs(method);
+        let message = match method.output_type() {
+            Some(output) => {
+                let wrapper = wrapper_ident(&output);
+                quote! { #wrapper }
+            }
+            None => quote! { crate::codegen::py_future::NoResult },
+        };
+        let body = quote! {
+            #(#oneof_checks)*
+            let request = #client_call #(#builder_calls)*;
+            #(#oneof_setters)*
+            let messages = ::futures::StreamExt::map(request.into_stream(), |message| {
+                message
+                    .map(#message::from)
+                    .map_err(|e| ::pyo3::PyErr::from(#py_error_type::from(e)))
+            });
+        };
+        let sync = quote! {
+            #docs
+            #signature
+            pub fn #method_name(
+                &self,
+                #(#param_defs,)*
+            ) -> ::pyo3::PyResult<crate::codegen::py_stream::PyStream<#message>> {
+                #body
+                Ok(crate::codegen::py_stream::PyStream::new(messages))
+            }
+        };
+        if !self.python.async_methods {
+            return sync;
+        }
+        let async_name = format_ident!("{}_async", method_name);
+        let async_doc = format!(
+            " Like `{method_name}`, but returns an async iterator. Read it in a running event loop."
+        );
+        quote! {
+            #sync
+
+            #[doc = #async_doc]
+            #signature
+            pub fn #async_name(
+                &self,
+                #(#param_defs,)*
+            ) -> ::pyo3::PyResult<crate::codegen::py_stream::PyAsyncStream<#message>> {
+                #body
+                Ok(crate::codegen::py_stream::PyAsyncStream(
+                    crate::codegen::py_stream::PyStream::new(messages),
+                ))
+            }
+        }
     }
 
     /// The sync binding method and, with [`PythonOptions::async_methods`], its `_async` twin.
