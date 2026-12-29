@@ -78,6 +78,33 @@ pub fn remove_stale_generated(
     Ok(())
 }
 
+/// Removes the generated Python files of `output_dir` itself (they start with the generated
+/// header) that this generation didn't emit: the public module of a package that got another
+/// name. A hand-written file stays.
+pub fn remove_stale_generated_modules(
+    generated_code: &GeneratedCode,
+    output_dir: &Path,
+) -> Result<()> {
+    let Ok(entries) = fs::read_dir(output_dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".py") || generated_code.files.contains_key(&name) {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if content.starts_with(generated_header(&name)) {
+            fs::remove_file(&path)?;
+            tracing::info!(path = %path.display(), "removed a stale generated file");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +148,28 @@ mod tests {
             dir.path().join("authz.rs").exists(),
             "a hand-written file is kept"
         );
+    }
+
+    #[test]
+    fn removes_stale_generated_modules_only() {
+        let dir = TempDir::new().unwrap();
+        let generated = "# @generated — do not edit by hand.\n";
+        for name in ["api.py", "models.py", "sub/api.py"] {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, generated).unwrap();
+        }
+        fs::write(dir.path().join("__init__.py"), "hand-written\n").unwrap();
+        let mut files = HashMap::new();
+        files.insert("models.py".to_string(), "x".to_string());
+        remove_stale_generated_modules(&GeneratedCode { files }, dir.path()).unwrap();
+        assert!(
+            !dir.path().join("api.py").exists(),
+            "the stale module is removed"
+        );
+        for kept in ["models.py", "__init__.py", "sub/api.py"] {
+            assert!(dir.path().join(kept).exists(), "{kept} is kept");
+        }
     }
 
     #[test]
