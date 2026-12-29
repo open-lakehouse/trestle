@@ -1,6 +1,7 @@
 //! The generated `codegen/error.rs` of the Python bindings: the error/result types the binding
 //! methods return, and the PyO3 exception classes a client error is raised as (a base class,
-//! [`PythonOptions::error_base_class`], and one subclass per kind of HTTP error status).
+//! [`PythonOptions::error_base_class`], and one subclass per kind of HTTP error status, or per
+//! error code for a Connect client).
 //!
 //! [`PythonOptions::error_base_class`]: crate::codegen::PythonOptions::error_base_class
 
@@ -47,10 +48,92 @@ const ERROR_CLASSES: &[(&str, &[u16], &str)] = &[
     ),
 ];
 
-/// The exception classes: the base class, then its subclasses.
-pub(crate) fn class_idents(python: &PythonOptions) -> Vec<proc_macro2::Ident> {
+/// The exception subclasses of a Connect client: `(name, code, doc)`, one per error code of
+/// the Connect and gRPC protocols.
+const CONNECT_ERROR_CLASSES: &[(&str, &str, &str)] = &[
+    ("CanceledError", "canceled", "The call was canceled."),
+    (
+        "UnknownError",
+        "unknown",
+        "The server gave an error without a known code.",
+    ),
+    (
+        "InvalidArgumentError",
+        "invalid_argument",
+        "The request is not valid, whatever the state of the server.",
+    ),
+    (
+        "DeadlineExceededError",
+        "deadline_exceeded",
+        "The deadline passed before the call was done.",
+    ),
+    ("NotFoundError", "not_found", "The resource does not exist."),
+    (
+        "AlreadyExistsError",
+        "already_exists",
+        "The resource to create exists already.",
+    ),
+    (
+        "PermissionDeniedError",
+        "permission_denied",
+        "The caller may not do this.",
+    ),
+    (
+        "ResourceExhaustedError",
+        "resource_exhausted",
+        "A quota or a rate limit is used up.",
+    ),
+    (
+        "FailedPreconditionError",
+        "failed_precondition",
+        "The server is not in the state that the call needs.",
+    ),
+    (
+        "AbortedError",
+        "aborted",
+        "The call was aborted, such as by a concurrent change.",
+    ),
+    (
+        "OutOfRangeError",
+        "out_of_range",
+        "The call went past the valid range.",
+    ),
+    (
+        "UnimplementedError",
+        "unimplemented",
+        "The server does not have this call.",
+    ),
+    ("InternalError", "internal", "The server failed."),
+    (
+        "UnavailableError",
+        "unavailable",
+        "The server is not available now; the call can be tried again.",
+    ),
+    ("DataLossError", "data_loss", "Data was lost or is corrupt."),
+    (
+        "UnauthenticatedError",
+        "unauthenticated",
+        "The request has no valid credentials.",
+    ),
+];
+
+/// The names and docs of the exception subclasses: per error code for a client over the Connect
+/// clients (`connect`), else per kind of HTTP status.
+fn subclasses(connect: bool) -> Vec<(&'static str, &'static str)> {
+    match connect {
+        true => (CONNECT_ERROR_CLASSES.iter())
+            .map(|(name, _, doc)| (*name, *doc))
+            .collect(),
+        false => (ERROR_CLASSES.iter())
+            .map(|(name, _, doc)| (*name, *doc))
+            .collect(),
+    }
+}
+
+/// The exception classes: the base class, then its subclasses (see [`subclasses`]).
+pub(crate) fn class_idents(python: &PythonOptions, connect: bool) -> Vec<proc_macro2::Ident> {
     std::iter::once(python.error_base_class.as_str())
-        .chain(ERROR_CLASSES.iter().map(|(name, _, _)| *name))
+        .chain(subclasses(connect).into_iter().map(|(name, _)| name))
         .map(|name| format_ident!("{}", name))
         .collect()
 }
@@ -59,13 +142,15 @@ pub(crate) fn class_idents(python: &PythonOptions) -> Vec<proc_macro2::Ident> {
 ///
 /// The exception classes read a client error through the generated `ApiErrorAnswer` trait.
 /// With `generated_client_errors` (the client has the generated error module, the one of the
-/// Connect clients with `connect`) the file also implements it for that error; otherwise the binding crate implements it for its client's
-/// error type.
+/// Connect clients with `connect`) the file also implements it for that error; otherwise the
+/// binding crate implements it for its client's error type. With `code_classes` (the client is
+/// built on the Connect clients) the subclasses are those of the error codes.
 pub(crate) fn generate(
     bindings: &BindingsConfig,
     python: &PythonOptions,
     generated_client_errors: bool,
     connect: bool,
+    code_classes: bool,
 ) -> String {
     let error = format_ident!("{}", bindings.py_error_type);
     let result = format_ident!("{}", bindings.py_result_type);
@@ -77,7 +162,7 @@ pub(crate) fn generate(
         " The error of a binding call: a client error (raised as a `{base_name}`) or a Python error."
     );
 
-    let subclasses = ERROR_CLASSES.iter().map(|(name, _, doc)| {
+    let subclasses = subclasses(code_classes).into_iter().map(|(name, doc)| {
         let ident = format_ident!("{}", name);
         let doc = format!(" {doc}");
         quote! {
@@ -112,6 +197,33 @@ pub(crate) fn generate(
         };
         quote! { #pattern => Bound::new(py, base.add_subclass(#ident))?.into_any(), }
     });
+    let code_arms = CONNECT_ERROR_CLASSES.iter().map(|(name, code, _)| {
+        let ident = format_ident!("{}", name);
+        quote! { Some(#code) => Bound::new(py, base.add_subclass(#ident))?.into_any(), }
+    });
+    // A Connect client raises the subclass of the error code, a REST one that of the status.
+    // The code, kept for the match: `base` takes it.
+    let kind = code_classes.then(|| quote! { let kind = code.clone(); });
+    let (subclass_of, subclass) = match code_classes {
+        true => (
+            " The exception of a client error: the subclass of its error code.",
+            quote! {
+                let exception = match kind.as_deref() {
+                    #(#code_arms)*
+                    _ => Bound::new(py, base)?.into_any(),
+                };
+            },
+        ),
+        false => (
+            " The exception of a client error: the subclass of its HTTP status.",
+            quote! {
+                let exception = match status {
+                    #(#status_arms)*
+                    _ => Bound::new(py, base)?.into_any(),
+                };
+            },
+        ),
+    };
     let connect_impl = (generated_client_errors && connect).then(|| {
         quote! {
             impl ApiErrorAnswer for ClientError {
@@ -332,7 +444,7 @@ pub(crate) fn generate(
 
         #(#subclasses)*
 
-        /// The exception of a client error: the subclass of its HTTP status.
+        #[doc = #subclass_of]
         fn client_exception(py: Python<'_>, e: ClientError) -> PyResult<PyErr> {
             let (message, code, status, details) = match e.into_api_error() {
                 Ok(api) => (api.message, api.code, Some(api.status), api.details),
@@ -353,16 +465,14 @@ pub(crate) fn generate(
                 .map(|d| json_value(py, d))
                 .collect::<PyResult<::std::vec::Vec<_>>>()?;
             let args = (message.clone(),);
+            #kind
             let base = PyClassInitializer::from(#base {
                 message,
                 code,
                 status,
                 details: PyList::new(py, details)?.unbind(),
             });
-            let exception = match status {
-                #(#status_arms)*
-                _ => Bound::new(py, base)?.into_any(),
-            };
+            #subclass
             // As `__init__` does for an exception made in Python.
             exception.setattr("args", args)?;
             Ok(PyErr::from_value(exception))

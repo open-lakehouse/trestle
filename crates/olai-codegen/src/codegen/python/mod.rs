@@ -52,6 +52,7 @@ pub(crate) fn helper_files(config: &crate::codegen::CodeGenConfig) -> Vec<(Strin
                 python,
                 config.rest_client.error_module.is_some(),
                 config.connect_error_module(),
+                config.aggregate_protocol() == crate::codegen::ClientProtocol::Connect,
             ),
         ),
         (

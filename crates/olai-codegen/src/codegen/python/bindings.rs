@@ -116,7 +116,10 @@ impl<'a> PyBackend<'a> {
         };
         let module_option = parent.map(|parent| quote! { , module = #parent });
         let module_doc = format!(" The extension module `{full_name}`.");
-        let exceptions = super::errors::class_idents(self.python);
+        let connect = (services.first()).is_some_and(|service| {
+            service.config.aggregate_protocol() == crate::codegen::ClientProtocol::Connect
+        });
+        let exceptions = super::errors::class_idents(self.python, connect);
         // The `TokenProvider` class of `token_provider=`, with `CloudClient`.
         let stream_export = (services.iter())
             .any(|s| s.methods().any(|m| super::streams_messages(&m)))
