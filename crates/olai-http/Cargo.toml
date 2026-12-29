@@ -20,8 +20,9 @@ thiserror = { workspace = true }
 async-trait = "0.1.53"
 base64 = { version = "0.22", default-features = false, features = ["std"] }
 bytes = "1.0"
-# Optional: the ConnectRPC transport bridge (enabled by the `connectrpc` feature).
-connectrpc = { version = "0.7", optional = true, default-features = false, features = [
+# Optional: the ConnectRPC transport bridge (enabled by the `connectrpc` feature). Any release
+# from 0.7 to 0.10: the bridge only uses `ClientTransport`, which they share.
+connectrpc = { version = ">=0.7, <0.11", optional = true, default-features = false, features = [
   "client",
 ] }
 chrono = { version = "0.4.34", default-features = false, features = [
