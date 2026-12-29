@@ -58,6 +58,36 @@ pub(crate) fn metadata_key(name: &str) -> String {
 pub mod strings {
     use super::*;
 
+    /// A proto field name in snake case: `errorIfMissing` → `error_if_missing`, `volumeID` →
+    /// `volume_id`, `podIPs` → `pod_ips`. A name without capitals is returned as it is.
+    pub fn snake_field(name: &str) -> String {
+        let chars: Vec<char> = name.chars().collect();
+        let mut out = String::with_capacity(name.len() + 4);
+        for (i, &ch) in chars.iter().enumerate() {
+            if !ch.is_ascii_uppercase() {
+                out.push(ch);
+                continue;
+            }
+            let prev = i.checked_sub(1).map(|p| chars[p]);
+            let next = chars.get(i + 1).copied();
+            let after_word = prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit());
+            // The last capital of an acronym starts the next word (`HTTPServer`), unless only a
+            // plural `s` follows (`podIPs`).
+            let plural = next == Some('s')
+                && chars
+                    .get(i + 2)
+                    .is_none_or(|c| !c.is_ascii_lowercase() && !c.is_ascii_digit());
+            let ends_acronym = prev.is_some_and(|p| p.is_ascii_uppercase())
+                && next.is_some_and(|n| n.is_ascii_lowercase())
+                && !plural;
+            if (after_word || ends_acronym) && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        }
+        out
+    }
+
     /// The proto3 JSON name of a proto field name: `storage_root` → `storageRoot`.
     pub fn lower_camel(name: &str) -> String {
         let mut out = String::with_capacity(name.len());
@@ -114,6 +144,17 @@ pub mod strings {
     }
 }
 
+/// The argument of a generated function that takes the value of a proto field: the field name in
+/// snake case (`errorIfMissing` → `error_if_missing`).
+pub(crate) fn arg_ident(name: &str) -> proc_macro2::Ident {
+    field_ident(&strings::snake_field(name))
+}
+
+/// The builder setter of a proto field: `with_<field in snake case>`.
+pub(crate) fn setter_ident(name: &str) -> proc_macro2::Ident {
+    quote::format_ident!("with_{}", strings::snake_field(name))
+}
+
 /// The Rust identifier of a proto field, as buffa and prost name it: raw (`r#type`) for a keyword,
 /// and suffixed with `_` (`self_`) for the path keywords that can't be raw identifiers.
 pub(crate) fn field_ident(name: &str) -> proc_macro2::Ident {
@@ -140,6 +181,21 @@ mod tests {
 
     mod string_tests {
         use super::*;
+
+        #[test]
+        fn snake_field_splits_words_and_keeps_acronyms_whole() {
+            for (name, snake) in [
+                ("errorIfMissing", "error_if_missing"),
+                ("volumeID", "volume_id"),
+                ("podIPs", "pod_ips"),
+                ("HTTPServer", "http_server"),
+                ("setHostnameAsFQDN", "set_hostname_as_fqdn"),
+                ("from_message_id", "from_message_id"),
+                ("v1beta1", "v1beta1"),
+            ] {
+                assert_eq!(strings::snake_field(name), snake, "{name}");
+            }
+        }
 
         #[test]
         fn test_service_to_handler_name() {

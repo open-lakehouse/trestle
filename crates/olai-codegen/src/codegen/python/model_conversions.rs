@@ -987,8 +987,10 @@ fn reaches(metadata: &CodeGenMetadata, from: &str, target: &str) -> bool {
 /// A single message field, resolved into the Rust expressions needed to expose it
 /// across the PyO3 boundary as a native, typed Python attribute.
 struct FieldAccessor {
-    /// The Python/Rust-visible field identifier (snake_case, keyword-sanitized).
+    /// The Python name of the field (snake_case, keyword-sanitized).
     ident: proc_macro2::Ident,
+    /// The field of the Rust model.
+    field: proc_macro2::Ident,
     /// The original field, for cardinality flags and base type.
     ty: UnifiedType,
     runtime: Runtime,
@@ -1046,6 +1048,7 @@ impl FieldAccessor {
         };
         Self {
             ident,
+            field: crate::utils::field_ident(&field.name),
             ty: field.unified_type.clone(),
             runtime,
             in_project,
@@ -1066,6 +1069,7 @@ impl FieldAccessor {
     /// in a `list` or `dict` for a repeated or map field.
     fn json_getter(&self, json: JsonType) -> TokenStream {
         let ident = &self.ident;
+        let field = &self.field;
         let doc = doc_tokens(self.documentation.as_deref());
         let to_py = format_ident!("json_{}_to_py", json.fn_suffix());
         let item = match json {
@@ -1077,7 +1081,7 @@ impl FieldAccessor {
             (
                 quote! { PyJson<JsonList<#item>> },
                 quote! {
-                    let items = self.0.#ident
+                    let items = self.0.#field
                         .iter()
                         .map(|value| #to_py(py, value))
                         .collect::<::pyo3::PyResult<::std::vec::Vec<_>>>()?;
@@ -1091,7 +1095,7 @@ impl FieldAccessor {
                 quote! { PyJson<JsonDict<#item>> },
                 quote! {
                     let dict = ::pyo3::types::PyDict::new(py);
-                    for (key, value) in &self.0.#ident {
+                    for (key, value) in &self.0.#field {
                         ::pyo3::types::PyDictMethods::set_item(&dict, key, #to_py(py, value)?)?;
                     }
                     ::core::result::Result::Ok(PyJson::new(dict.into_any().unbind()))
@@ -1102,7 +1106,7 @@ impl FieldAccessor {
             (
                 quote! { PyJson<#item> },
                 quote! {
-                    let value = self.0.#ident.as_option().map(|value| #to_py(py, value)).transpose()?;
+                    let value = self.0.#field.as_option().map(|value| #to_py(py, value)).transpose()?;
                     ::core::result::Result::Ok(PyJson::new(value.unwrap_or_else(|| py.None())))
                 },
             )
@@ -1110,7 +1114,7 @@ impl FieldAccessor {
             (
                 quote! { ::core::option::Option<PyJson<#item>> },
                 quote! {
-                    self.0.#ident
+                    self.0.#field
                         .as_option()
                         .map(|value| #to_py(py, value).map(PyJson::new))
                         .transpose()
@@ -1228,15 +1232,15 @@ impl FieldAccessor {
     /// The return type and body of a singular `bytes` getter: a borrowed `Cow`, which PyO3 copies
     /// into `bytes` once.
     fn bytes_getter(&self) -> (TokenStream, TokenStream) {
-        let ident = &self.ident;
+        let field = &self.field;
         match self.is_optional_scalar() {
             true => (
                 quote! { ::core::option::Option<::std::borrow::Cow<'_, [u8]>> },
-                quote! { self.0.#ident.as_deref().map(::std::borrow::Cow::Borrowed) },
+                quote! { self.0.#field.as_deref().map(::std::borrow::Cow::Borrowed) },
             ),
             false => (
                 quote! { ::std::borrow::Cow<'_, [u8]> },
-                quote! { ::std::borrow::Cow::Borrowed(&self.0.#ident) },
+                quote! { ::std::borrow::Cow::Borrowed(&self.0.#field) },
             ),
         }
     }
@@ -1259,8 +1263,8 @@ impl FieldAccessor {
 
     /// Expression that reads `self.0.<field>` and converts it to the Python type.
     fn read_expr(&self) -> TokenStream {
-        let ident = &self.ident;
-        let access = quote! { self.0.#ident };
+        let field = &self.field;
+        let access = quote! { self.0.#field };
 
         if self.ty.is_repeated {
             return self.read_repeated(&access);
@@ -1532,6 +1536,7 @@ impl FieldAccessor {
     /// The constructor statement storing a required argument.
     fn required_ctor_assign(&self) -> TokenStream {
         let ident = &self.ident;
+        let field = &self.field;
         let store = match self.json {
             Some(json) => self.json_store(json),
             None => self.write_expr(),
@@ -1541,7 +1546,7 @@ impl FieldAccessor {
             quote! {
                 {
                     let value = ::core::option::Option::Some(#ident);
-                    inner.#ident = #store;
+                    inner.#field = #store;
                 }
             }
         } else {
@@ -1549,7 +1554,7 @@ impl FieldAccessor {
             quote! {
                 {
                     #bind
-                    inner.#ident = #store;
+                    inner.#field = #store;
                 }
             }
         }
@@ -1558,11 +1563,12 @@ impl FieldAccessor {
     /// The constructor statement storing an optional argument.
     fn optional_ctor_assign(&self) -> TokenStream {
         let ident = &self.ident;
+        let field = &self.field;
         if let Some(json) = self.json {
             let store = self.json_store(json);
             return quote! {
                 if let ::core::option::Option::Some(value) = #ident {
-                    inner.#ident = #store;
+                    inner.#field = #store;
                 }
             };
         }
@@ -1574,13 +1580,13 @@ impl FieldAccessor {
             quote! {
                 {
                     #bind
-                    inner.#ident = #store;
+                    inner.#field = #store;
                 }
             }
         } else {
             quote! {
                 if let ::core::option::Option::Some(value) = #ident {
-                    inner.#ident = #store;
+                    inner.#field = #store;
                 }
             }
         }
@@ -1658,7 +1664,7 @@ impl OneofAccessor {
         runtime: Runtime,
         packages: &BTreeSet<String>,
     ) -> Self {
-        let field_ident = super::py_ident(&field.name);
+        let field_ident = crate::utils::field_ident(&field.name);
 
         // The oneof enum's name in the IR is already `<msg_snake>::<OneofPascal>`
         // (built in `parsing/message.rs`); it lives in the message's parent module.

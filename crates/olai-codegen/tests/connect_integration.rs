@@ -560,3 +560,61 @@ fn python_reads_a_server_streaming_rpc_as_it_arrives() {
     // The unary method still returns its one message.
     assert!(module.contains("PyExampleResult<PyThing>"), "{module}");
 }
+
+fn python_options(tmp: &Path) -> olai_codegen::PythonOptions {
+    olai_codegen::PythonOptions {
+        package: olai_codegen::PyPackageConfig {
+            dir: tmp.join("package"),
+            name: "example".into(),
+        },
+        error_base_class: "ExampleError".into(),
+        module: "example._core".into(),
+        async_methods: true,
+        keyword_only: true,
+        public_modules: false,
+        user_agent: None,
+        exports: vec![],
+        default_signer: None,
+        submodules: vec![],
+    }
+}
+
+/// [`connect_metadata`] with a plain `bool errorIfMissing` in the request.
+fn camel_case_metadata() -> CodeGenMetadata {
+    let mut metadata = connect_metadata();
+    let mut field = string_field("errorIfMissing", false);
+    field.unified_type = UnifiedType {
+        base_type: BaseType::Bool,
+        is_optional: false,
+        is_repeated: false,
+    };
+    let request = metadata.messages.get_mut("GetThingRequest").unwrap();
+    request.fields.push(field);
+    metadata
+}
+
+#[test]
+fn arguments_and_setters_are_snake_case() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let python = tmp.path().join("python");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+    let mut config = aggregate_config(&client);
+    config.output.python = Some(python.clone());
+    config.bindings.as_mut().unwrap().python = Some(python_options(tmp.path()));
+    generate_code(&camel_case_metadata(), &config).expect("generation succeeds");
+
+    // The arguments are in snake case; the model keeps the proto name.
+    let builders = read(&client.join("read/builders.rs"));
+    syn::parse_file(&builders).unwrap_or_else(|e| panic!("builders.rs: {e}\n{builders}"));
+    assert!(builders.contains("error_if_missing: bool"), "{builders}");
+    assert!(
+        builders.contains("errorIfMissing: error_if_missing"),
+        "{builders}"
+    );
+    let module = read(&python.join("mod.rs"));
+    assert!(
+        module.contains("signature = (name, error_if_missing, *, filter = None)"),
+        "{module}"
+    );
+}

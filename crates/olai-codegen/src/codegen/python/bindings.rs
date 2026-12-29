@@ -1092,7 +1092,7 @@ fn oneof_variant_setters(
             }
         });
         for (variant, ident) in variants.iter().zip(&idents) {
-            let with_method = format_ident!("with_{}", variant.field_name);
+            let with_method = crate::utils::setter_ident(&variant.field_name);
             let value = convert_param_value(&variant.field_type, quote! { value });
             setters.push(quote! {
                 let request = match #ident {
