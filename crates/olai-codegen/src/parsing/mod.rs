@@ -163,6 +163,8 @@ pub fn process_file_descriptor(
             &type_prefix,
             source_code_info,
             &[4, message_index as i32], // message_type is field 4 in FileDescriptorProto
+            // No `syntax` is proto2.
+            matches!(file_desc.syntax(), "" | "proto2"),
         )?;
     }
 
