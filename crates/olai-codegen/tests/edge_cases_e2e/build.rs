@@ -57,6 +57,7 @@ fn main() {
         client_protocols: olai_codegen::ClientProtocols::default(),
         connect_client_path: None,
         connect_client: Default::default(),
+        models_layout: Default::default(),
         authz: None,
         rest_client: RestClientOptions {
             error_module: Some(Default::default()),

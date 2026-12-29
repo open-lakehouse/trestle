@@ -81,6 +81,7 @@ mod tests {
                     crate_name: None,
                     path_template: None,
                     path_crate_template: None,
+                    layout: Default::default(),
                 },
                 server: Server::default(),
             },

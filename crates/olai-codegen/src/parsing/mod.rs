@@ -116,6 +116,7 @@ pub fn parse_file_descriptor_set(
         messages: HashMap::new(),
         enums: HashMap::new(),
         services: HashMap::new(),
+        packages: Default::default(),
     };
 
     // Process each file descriptor
@@ -138,6 +139,9 @@ pub fn process_file_descriptor(
     let source_code_info = file_desc.source_code_info.as_ref();
 
     let package_name = file_desc.package();
+    if !package_name.is_empty() {
+        codegen_metadata.packages.insert(package_name.to_string());
+    }
     let type_prefix = if package_name.is_empty() {
         String::new()
     } else {

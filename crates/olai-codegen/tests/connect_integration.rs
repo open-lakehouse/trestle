@@ -90,6 +90,7 @@ fn connect_metadata() -> CodeGenMetadata {
         messages,
         services,
         enums: HashMap::new(),
+        packages: ["example.read.v1".to_string()].into(),
     }
 }
 
@@ -109,6 +110,7 @@ fn connect_config(client_dir: &Path) -> CodeGenConfig {
         },
         connect_client_path: Some("myproto::connect_gen::example::read::v1".into()),
         connect_client: Default::default(),
+        models_layout: Default::default(),
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {

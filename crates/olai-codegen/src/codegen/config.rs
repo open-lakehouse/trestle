@@ -426,6 +426,9 @@ pub struct CodeGenConfig {
     /// Options of the ConnectRPC client. See [`ConnectClientOptions`].
     pub connect_client: ConnectClientOptions,
 
+    /// The module tree of the models `mod.rs`. See [`ModelsLayout`].
+    pub models_layout: ModelsLayout,
+
     /// Wire-format and error options of the REST client. See [`RestClientOptions`].
     pub rest_client: RestClientOptions,
 
@@ -489,6 +492,20 @@ impl Default for AuthzConfig {
 
 /// The default [`AuthzConfig::module_path`].
 pub const DEFAULT_AUTHZ_MODULE_PATH: &str = "crate::codegen::authz";
+
+/// The module tree that the models `mod.rs` mounts the model files in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ModelsLayout {
+    /// A module per package with a service, named by the last two package segments
+    /// (`my.catalogs.v1` → `catalogs::v1`). For packages of one depth under one root.
+    #[default]
+    Service,
+    /// A module per package segment (`k8s.io.api.core.v1` → `k8s::io::api::core::v1`), which is
+    /// where the model plugins look for the types of another package. Mounts the packages with
+    /// a service and every package their messages refer to, `google.protobuf` aside; the
+    /// Python bindings get the classes of all of them.
+    Package,
+}
 
 /// Wire-format and error options of the generated REST client. Every option is off by default.
 #[derive(Debug, Clone, Default)]

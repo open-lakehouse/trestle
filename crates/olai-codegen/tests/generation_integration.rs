@@ -68,6 +68,7 @@ fn rust_config(tmp: &Path) -> CodeGenConfig {
         client_protocols: olai_codegen::ClientProtocols::default(),
         connect_client_path: None,
         connect_client: Default::default(),
+        models_layout: Default::default(),
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -189,6 +190,7 @@ fn wasm_bindings_and_dts_are_emitted() {
         client_protocols: olai_codegen::ClientProtocols::default(),
         connect_client_path: None,
         connect_client: Default::default(),
+        models_layout: Default::default(),
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -755,6 +757,7 @@ fn node_ts_bindings_generated() {
         client_protocols: olai_codegen::ClientProtocols::default(),
         connect_client_path: None,
         connect_client: Default::default(),
+        models_layout: Default::default(),
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {

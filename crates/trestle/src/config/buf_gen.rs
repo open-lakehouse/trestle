@@ -221,6 +221,7 @@ mod tests {
                 crate_name: Some("golden_path_app_common".into()),
                 path_template: None,
                 path_crate_template: None,
+                layout: Default::default(),
             },
             server: Server::default(),
         }
