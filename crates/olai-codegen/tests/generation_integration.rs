@@ -849,6 +849,7 @@ fn rest_client_and_python_options_generate_valid_code() {
             ],
             default_signer: None,
             submodules: vec!["crate::extra".into()],
+            module_names: Default::default(),
         }),
     });
     generate_code(&metadata(), &config).expect("generation succeeds");
@@ -967,6 +968,7 @@ fn cloud_python_config(tmp: &Path) -> CodeGenConfig {
         exports: vec![],
         default_signer: Some("example_client::default_signer".into()),
         submodules: vec![],
+        module_names: Default::default(),
     });
     config
 }
@@ -1150,6 +1152,7 @@ fn python_bindings_without_error_module_leave_api_error_answer_to_the_crate() {
         exports: vec![],
         default_signer: None,
         submodules: vec![],
+        module_names: Default::default(),
     });
     generate_code(&metadata(), &config).expect("generation succeeds");
 
@@ -1292,6 +1295,7 @@ fn keyword_named_params_generate_raw_identifiers() {
             exports: vec![],
             default_signer: None,
             submodules: vec![],
+            module_names: Default::default(),
         });
         generate_code(&edge_case_metadata(), &config)
             .unwrap_or_else(|e| panic!("{runtime:?}: generation failed: {e:?}"));

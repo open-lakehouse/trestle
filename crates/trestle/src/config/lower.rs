@@ -371,6 +371,7 @@ fn lower_python(
         exports: options.exports.clone(),
         default_signer: options.default_signer.clone(),
         submodules: options.submodules.clone(),
+        module_names: options.module_names.clone(),
     })
 }
 

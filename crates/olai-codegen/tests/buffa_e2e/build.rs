@@ -117,6 +117,7 @@ fn main() {
                 exports: vec![],
                 default_signer: None,
                 submodules: vec![],
+                module_names: Default::default(),
             }),
         }),
     };

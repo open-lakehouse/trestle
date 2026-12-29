@@ -78,6 +78,7 @@ fn make_test_config(
                 exports: vec![],
                 default_signer: None,
                 submodules: vec![],
+                module_names: Default::default(),
             }),
         }),
     }
