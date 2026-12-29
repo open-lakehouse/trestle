@@ -858,9 +858,12 @@ impl SetterRender for PyBackend<'_> {
     fn render_setter(
         &self,
         setter: &OptionalSetter<'_>,
-        param_ident: &Ident,
+        _param_ident: &Ident,
         with_method: &Ident,
     ) -> TokenStream {
+        // The parameter is declared under the proto field name as it is (`python_params`), which
+        // need not be snake case.
+        let param_ident = &super::py_ident(setter.name);
         let ty = setter.field_type;
         let collection = driver::is_collection(ty);
         if let Some(json) = json_param(ty) {
