@@ -397,6 +397,55 @@ fn test_aggregate_client_emits_flat_builders_for_resource_less_service() {
     );
 }
 
+/// A type declared in a message is also an attribute of the message's Python class.
+#[test]
+fn nested_type_is_an_attribute_of_its_python_class() {
+    let descriptor = load_descriptor();
+    let mut metadata = parse_file_descriptor_set(&descriptor).expect("parse succeeded");
+    let catalog = (metadata.messages.keys())
+        .find(|name| name.ends_with(".Catalog"))
+        .expect("the fixture has a Catalog message")
+        .clone();
+    metadata.enums.insert(
+        format!("{catalog}.Phase"),
+        olai_codegen::parsing::EnumInfo {
+            name: "Phase".to_string(),
+            values: vec![olai_codegen::parsing::EnumValue {
+                name: "READY".to_string(),
+                number: 1,
+                documentation: None,
+            }],
+            documentation: None,
+        },
+    );
+
+    let tmp = TempDir::new().expect("tempdir");
+    let models_dir = tmp.path().join("models");
+    let common_dir = models_dir.join("_gen");
+    let dirs = ["python", "node_ts", "node"].map(|dir| tmp.path().join(dir));
+    for dir in dirs.iter().chain([&common_dir]) {
+        std::fs::create_dir_all(dir).expect("create dir");
+    }
+    let [python_dir, node_ts_dir, node_dir] = dirs;
+    let mut config = make_test_config(common_dir.clone(), node_ts_dir, python_dir, node_dir);
+    config.runtime = olai_codegen::Runtime::Buffa;
+    config.output.models = Some(models_dir);
+    generate_code(&metadata, &config).expect("generate_code succeeded");
+
+    let wrappers = std::fs::read_to_string(common_dir.join("pyo3_impls.rs")).expect("wrappers");
+    syn::parse_file(&wrappers).unwrap_or_else(|e| panic!("pyo3_impls.rs: {e}"));
+    let catalog_class = &wrappers[wrappers.find("impl PyCatalog {").expect("PyCatalog")..];
+    assert!(
+        catalog_class.contains("#[pyo3(name = \"Phase\")]"),
+        "{catalog_class}"
+    );
+    assert!(
+        catalog_class.contains("PyNestedClass<PyCatalogPhase>"),
+        "{catalog_class}"
+    );
+    assert!(wrappers.contains("pub struct PyNestedClass<T>"));
+}
+
 /// The generated Python output — the PyO3 client bindings (`python/*.rs`) and the
 /// model wrapper `#[pyclass]` types (`models/_gen/pyo3_impls.rs`) — must be valid
 /// Rust. `syn::parse_file` is a syntax-only gate (it does not resolve `pyo3` or the
