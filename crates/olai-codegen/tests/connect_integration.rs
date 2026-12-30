@@ -167,6 +167,13 @@ fn connect_client_is_generated_without_http_annotations() {
         client_rs.contains("CloudTransport"),
         "adapter should default to the cloud transport:\n{client_rs}"
     );
+    // The transport's body error is what the generated clients of connectrpc 0.7 ask for
+    // (`Display`) and what those of 0.10 do (the boxed error).
+    let bounds = client_rs.replace(char::is_whitespace, "");
+    assert!(
+        bounds.contains("::Error: ::std::fmt::Display+::std::convert::Into<::std::boxed::Box<dyn::std::error::Error+".replace(' ', "").as_str()),
+        "{client_rs}"
+    );
     // The adapter delegates to the connect-rust method and maps errors / unwraps the view.
     assert!(client_rs.contains("from_connect_error"), "{client_rs}");
     assert!(client_rs.contains("into_owned"), "{client_rs}");
