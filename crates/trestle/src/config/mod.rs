@@ -591,6 +591,12 @@ pub struct Models {
     /// for every package the services' messages refer to).
     #[serde(default, skip_serializing_if = "is_default")]
     pub layout: ModelsLayout,
+    /// The buffa models are generated with `idiomatic_field_names=true` (buffa 0.9 or later),
+    /// which names a field `errorIfMissing` of a proto `error_if_missing`. It says how the
+    /// models were made: the `buf.gen.yaml` that trestle writes pins plugins without the option,
+    /// so it goes with a template of your own.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub idiomatic_field_names: bool,
 }
 
 /// Which request fields are required arguments of a client method.

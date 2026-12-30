@@ -95,6 +95,7 @@ impl Fixture {
             connect_client: Default::default(),
             models_layout: Default::default(),
             required_fields: Default::default(),
+            idiomatic_field_names: false,
             authz: None,
             rest_client: RestClientOptions {
                 error_module: Some(Default::default()),

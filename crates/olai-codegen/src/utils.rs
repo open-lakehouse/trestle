@@ -58,6 +58,40 @@ pub(crate) fn metadata_key(name: &str) -> String {
 pub mod strings {
     use super::*;
 
+    /// A field name as buffa's `idiomatic_field_names` writes it: the boundaries of
+    /// [`snake_field`], but an acronym before a lowercase letter loses its last capital to the
+    /// next word (`podIPs` → `pod_i_ps`), as heck and prost have it.
+    pub fn idiomatic_field(name: &str) -> String {
+        let chars: Vec<char> = name.chars().collect();
+        let mut out = String::with_capacity(name.len() + 4);
+        // The last letter of the current word; digits are transparent, `_` starts a new word.
+        let mut last_cased: Option<char> = None;
+        for (i, &c) in chars.iter().enumerate() {
+            if c == '_' {
+                last_cased = None;
+                out.push('_');
+                continue;
+            }
+            if c.is_uppercase() && i > 0 {
+                let boundary = match last_cased {
+                    Some(p) if p.is_lowercase() => true,
+                    Some(p) if p.is_uppercase() => {
+                        chars.get(i + 1).is_some_and(|next| next.is_lowercase())
+                    }
+                    _ => false,
+                };
+                if boundary {
+                    out.push('_');
+                }
+            }
+            out.extend(c.to_lowercase());
+            if c.is_lowercase() || c.is_uppercase() {
+                last_cased = Some(c);
+            }
+        }
+        out
+    }
+
     /// A proto field name in snake case: `errorIfMissing` → `error_if_missing`, `volumeID` →
     /// `volume_id`, `podIPs` → `pod_ips`. A name without capitals is returned as it is.
     pub fn snake_field(name: &str) -> String {
@@ -155,9 +189,34 @@ pub(crate) fn setter_ident(name: &str) -> proc_macro2::Ident {
     quote::format_ident!("with_{}", strings::snake_field(name))
 }
 
+thread_local! {
+    /// Whether the models name their fields in snake case; see [`IdiomaticFieldNames`].
+    static IDIOMATIC_FIELD_NAMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// For as long as it lives, [`field_ident`] names a model field as buffa's
+/// `idiomatic_field_names` does (`errorIfMissing` → `error_if_missing`): the setting of one
+/// generation run, on the thread that runs it.
+pub(crate) struct IdiomaticFieldNames(bool);
+
+impl IdiomaticFieldNames {
+    pub(crate) fn scope(enabled: bool) -> Self {
+        Self(IDIOMATIC_FIELD_NAMES.replace(enabled))
+    }
+}
+
+impl Drop for IdiomaticFieldNames {
+    fn drop(&mut self) {
+        IDIOMATIC_FIELD_NAMES.set(self.0);
+    }
+}
+
 /// The Rust identifier of a proto field, as buffa and prost name it: raw (`r#type`) for a keyword,
-/// and suffixed with `_` (`self_`) for the path keywords that can't be raw identifiers.
+/// and suffixed with `_` (`self_`) for the path keywords that can't be raw identifiers. In snake
+/// case inside an [`IdiomaticFieldNames`] scope.
 pub(crate) fn field_ident(name: &str) -> proc_macro2::Ident {
+    let idiomatic = (IDIOMATIC_FIELD_NAMES.get()).then(|| strings::idiomatic_field(name));
+    let name = idiomatic.as_deref().unwrap_or(name);
     if matches!(name, "self" | "Self" | "super" | "crate") {
         return proc_macro2::Ident::new(&format!("{name}_"), proc_macro2::Span::call_site());
     }
@@ -195,6 +254,22 @@ mod tests {
             ] {
                 assert_eq!(strings::snake_field(name), snake, "{name}");
             }
+        }
+
+        #[test]
+        fn field_ident_is_snake_case_in_an_idiomatic_scope() {
+            for (name, idiomatic) in [
+                ("errorIfMissing", "error_if_missing"),
+                ("volumeID", "volume_id"),
+                ("podIPs", "pod_i_ps"),
+                ("from_message_id", "from_message_id"),
+                ("type", "r#type"),
+            ] {
+                let scope = IdiomaticFieldNames::scope(true);
+                assert_eq!(field_ident(name).to_string(), idiomatic, "{name}");
+                drop(scope);
+            }
+            assert_eq!(field_ident("errorIfMissing").to_string(), "errorIfMissing");
         }
 
         #[test]

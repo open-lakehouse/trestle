@@ -137,6 +137,7 @@ impl GenerateConfig {
                 Some(super::RequiredFields::Annotated) => olai_codegen::RequiredFields::Annotated,
                 _ => olai_codegen::RequiredFields::Implicit,
             },
+            idiomatic_field_names: self.models.idiomatic_field_names,
             rest_client: self.rest_client_options(),
             authz: self
                 .server

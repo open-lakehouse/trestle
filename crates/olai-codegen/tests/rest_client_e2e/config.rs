@@ -77,6 +77,7 @@ fn demo_config(out: &Path) -> CodeGenConfig {
         connect_client: Default::default(),
         models_layout: Default::default(),
         required_fields: Default::default(),
+        idiomatic_field_names: false,
         authz: None,
         rest_client: RestClientOptions {
             json_int64_as_number: true,

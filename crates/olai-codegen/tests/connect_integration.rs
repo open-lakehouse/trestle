@@ -112,6 +112,7 @@ fn connect_config(client_dir: &Path) -> CodeGenConfig {
         connect_client: Default::default(),
         models_layout: Default::default(),
         required_fields: Default::default(),
+        idiomatic_field_names: false,
         authz: None,
         rest_client: Default::default(),
         output: CodeGenOutput {
@@ -649,6 +650,28 @@ fn arguments_and_setters_are_snake_case() {
         module.contains(".with_error_if_missing(error_if_missing)"),
         "{module}"
     );
+}
+
+#[test]
+fn idiomatic_field_names_address_the_snake_case_field_of_the_model() {
+    let tmp = TempDir::new().unwrap();
+    let client = tmp.path().join("client");
+    let python = tmp.path().join("python");
+    std::fs::create_dir_all(client.join("common")).unwrap();
+    let mut config = aggregate_config(&client);
+    config.output.python = Some(python.clone());
+    config.bindings.as_mut().unwrap().python = Some(python_options(tmp.path()));
+    config.required_fields = olai_codegen::RequiredFields::Annotated;
+    config.idiomatic_field_names = true;
+    generate_code(&camel_case_metadata(), &config).expect("generation succeeds");
+
+    let builders = read(&client.join("read/builders.rs"));
+    syn::parse_file(&builders).unwrap_or_else(|e| panic!("builders.rs: {e}\n{builders}"));
+    assert!(
+        builders.contains("self.request.error_if_missing = error_if_missing"),
+        "{builders}"
+    );
+    assert!(!builders.contains("request.errorIfMissing"), "{builders}");
 }
 
 #[test]
