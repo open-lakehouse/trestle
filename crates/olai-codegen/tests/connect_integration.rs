@@ -699,7 +699,23 @@ fn error_module_of_a_connect_only_client_holds_the_connect_error() {
         adapter.contains("crate::error::from_connect_error"),
         "{adapter}"
     );
-    assert!(!read(&python.join("error.rs")).contains("impl ApiErrorAnswer for"));
+    let py_errors = read(&python.join("error.rs"));
+    assert!(
+        !py_errors.contains("impl ApiErrorAnswer for"),
+        "{py_errors}"
+    );
+    // A client on the Connect clients raises the exception of the error code.
+    assert!(
+        py_errors.contains("Some(\"already_exists\") =>"),
+        "{py_errors}"
+    );
+    assert!(
+        py_errors.contains("add_subclass(AlreadyExistsError)"),
+        "{py_errors}"
+    );
+    assert!(!py_errors.contains("ConflictError"), "{py_errors}");
+    let module = read(&python.join("mod.rs"));
+    assert!(module.contains("AlreadyExistsError"), "{module}");
 
     config.rest_client.error_module = Some(Default::default());
     generate_code(&connect_metadata(), &config).expect("generation succeeds");
