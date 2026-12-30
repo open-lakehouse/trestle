@@ -108,6 +108,13 @@ pub(crate) fn generate_pyo3_impls(
     if uses_timestamp(&services, &classes, metadata) {
         items.push(timestamp_wrapper(runtime));
     }
+    if classes
+        .messages
+        .iter()
+        .any(|name| classes.nested_in(name).next().is_some())
+    {
+        items.push(nested_class());
+    }
     items.push(python_repr_fn());
     if runtime == Runtime::Buffa && crate::codegen::metadata_has_json_fields(metadata) {
         items.push(json_conversions());
@@ -221,6 +228,35 @@ fn timestamp_wrapper(runtime: Runtime) -> TokenStream {
                 .and_then(|time| time.checked_add(nanos))
                 .ok_or_else(|| ::pyo3::exceptions::PyOverflowError::new_err("timestamp out of range"))?;
                 ::core::result::Result::Ok(::pyo3::IntoPyObject::into_pyobject(time, py)?.into_any())
+            }
+        }
+    }
+}
+
+/// `PyNestedClass<T>`: the Python class of the wrapper `T`, as an attribute of the class of the
+/// message that declares it (`Job.Status` next to `JobStatus`). The stubs read `type[T]`.
+fn nested_class() -> TokenStream {
+    quote! {
+        /// The Python class of `T`, as an attribute of the class that it is declared in.
+        pub struct PyNestedClass<T>(
+            ::pyo3::Py<::pyo3::types::PyType>,
+            ::core::marker::PhantomData<T>,
+        );
+
+        impl<'py, T: ::pyo3::IntoPyObject<'py>> ::pyo3::IntoPyObject<'py> for PyNestedClass<T> {
+            type Target = ::pyo3::types::PyType;
+            type Output = ::pyo3::Bound<'py, ::pyo3::types::PyType>;
+            type Error = ::core::convert::Infallible;
+            const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr = ::pyo3::inspect::PyStaticExpr::Subscript {
+                value: &::pyo3::type_hint_identifier!("builtins", "type"),
+                slice: &T::OUTPUT_TYPE,
+            };
+
+            fn into_pyobject(
+                self,
+                py: ::pyo3::Python<'py>,
+            ) -> ::core::result::Result<Self::Output, Self::Error> {
+                ::core::result::Result::Ok(self.0.into_bound(py))
             }
         }
     }
@@ -745,6 +781,19 @@ impl<'a> ModelClasses<'a> {
         })
     }
 
+    /// The classes and enums declared in the message `fq_name`, by their own name (`Status` of
+    /// `Job.Status`) with whether they are enums: Python also reaches them as attributes of
+    /// its class.
+    fn nested_in(&self, fq_name: &str) -> impl Iterator<Item = (&'a str, &'a String, bool)> {
+        let prefix = format!("{}.", metadata_key(fq_name));
+        let enums = self.enums.iter().map(|name| (*name, true));
+        let messages = self.messages.iter().map(|name| (*name, false));
+        enums.chain(messages).filter_map(move |(name, is_enum)| {
+            let own = name.strip_prefix(prefix.as_str())?;
+            (!own.contains('.')).then_some((own, name, is_enum))
+        })
+    }
+
     /// The Python class names with their package segment and whether they are enums.
     pub(crate) fn public_names(&self) -> impl Iterator<Item = (&'a str, String, bool)> {
         let enums = self.enums.iter().map(|name| (*name, true));
@@ -1100,6 +1149,36 @@ fn message_wrapper(
             quote! { (#name, #redact) }
         });
 
+    // The types declared in the message, as attributes of its class; not one that a field
+    // of the same name hides.
+    let enums_module = ctx.enums_module.as_str();
+    let nested = (ctx.classes.nested_in(fq_name))
+        .filter(|(own, ..)| accessors.iter().all(|a| a.ident != own))
+        .map(|(own, name, is_enum)| {
+            let nested = wrapper_ident(name);
+            let function = format_ident!("__nested_{}", own.to_case(Case::Snake));
+            let doc = format!(" The class `{}`.", python_class_name(name));
+            let class = match is_enum {
+                true => {
+                    let class_name = python_class_name(name);
+                    quote! {{
+                        static CLASS: ::pyo3::sync::PyOnceLock<::pyo3::Py<::pyo3::types::PyType>> =
+                            ::pyo3::sync::PyOnceLock::new();
+                        CLASS.import(py, #enums_module, #class_name)?.clone().unbind()
+                    }}
+                }
+                false => quote! { py.get_type::<#nested>().unbind() },
+            };
+            quote! {
+                #[doc = #doc]
+                #[classattr]
+                #[pyo3(name = #own)]
+                fn #function(py: ::pyo3::Python<'_>) -> ::pyo3::PyResult<PyNestedClass<#nested>> {
+                    ::core::result::Result::Ok(PyNestedClass(#class, ::core::marker::PhantomData))
+                }
+            }
+        });
+
     let module_arg = ctx.module_arg(fq_name);
     let doc = doc_tokens(info.documentation.as_deref());
 
@@ -1117,6 +1196,8 @@ fn message_wrapper(
         #[::pyo3::pymethods]
         impl #wrapper {
             #ctor
+
+            #(#nested)*
 
             #(#getters)*
             #(#oneof_getters)*
