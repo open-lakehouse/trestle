@@ -51,9 +51,10 @@ categories:
     options: [on, none]
     help: >-
       Also serve a buf ConnectRPC API alongside REST on the same port. Forces
-      the buffa runtime. The Connect facade comes from the remote
-      `buf.build/anthropics/connect-rust` plugin; only the local
-      `protoc-gen-buffa-packaging` plugin needs a cargo install. Off by default.
+      the buffa runtime. The Connect facade comes from the local plugins
+      `protoc-gen-connect-rust` and `protoc-gen-buffa-packaging`
+      (`cargo install connectrpc-codegen@0.10.0 protoc-gen-buffa-packaging`).
+      Off by default.
 
 # The app's components (under `components/<name>`). `trestle new` maps the
 # `frontend` / `ci` / `connect` picks onto the `with_*` flags their `when:` reads.

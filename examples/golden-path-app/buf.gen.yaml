@@ -2,12 +2,12 @@ version: v2
 inputs:
   - directory: proto
 plugins:
-  - remote: buf.build/anthropics/buffa:v0.7.0
+  - remote: buf.build/anthropics/buffa:v0.9.2
     out: crates/common/src/models/_gen
     opt:
       - json=true
       - file_per_package=true
-  - remote: buf.build/anthropics/connect-rust:v0.7.0
+  - local: protoc-gen-connect-rust
     out: crates/server/src/connect
     opt:
       - buffa_module=::golden_path_app_common::models

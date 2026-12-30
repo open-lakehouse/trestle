@@ -268,9 +268,9 @@ fn databricks_app_rust_connect() {
         "connect must force buffa"
     );
 
-    // buf.gen.yaml drives the connect plugins (now the remote connect-rust plugin).
+    // buf.gen.yaml drives the connect plugins (the local connect-rust plugin).
     let buf_gen = std::fs::read_to_string(root.join("buf.gen.yaml")).unwrap();
-    assert!(buf_gen.contains("buf.build/anthropics/connect-rust"));
+    assert!(buf_gen.contains("local: protoc-gen-connect-rust"));
     assert!(buf_gen.contains("buffa_module=::test_app_common::models"));
 
     // Server crate gets the connect deps + same-port serve wiring.

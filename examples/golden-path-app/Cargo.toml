@@ -35,11 +35,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-buffa = "0.7"
-buffa-types = "0.7"
+buffa = "0.9"
+buffa-types = "0.9"
 async-trait = "0.1"
 # ConnectRPC server runtime + the http-body trait its generated client refers to.
-connectrpc = { version = "0.7", features = ["server", "axum"] }
+connectrpc = { version = "0.10", features = ["server", "axum"] }
 http-body = "1"
 # Browser client: the generated client compiles to wasm32 against this fetch-based
 # transport, with wasm-bindgen glue (built by `just build-wasm`). Path dependency:
