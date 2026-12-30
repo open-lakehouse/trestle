@@ -592,9 +592,8 @@ pub struct Models {
     #[serde(default, skip_serializing_if = "is_default")]
     pub layout: ModelsLayout,
     /// The buffa models are generated with `idiomatic_field_names=true` (buffa 0.9 or later),
-    /// which names a field `errorIfMissing` of a proto `error_if_missing`. It says how the
-    /// models were made: the `buf.gen.yaml` that trestle writes pins plugins without the option,
-    /// so it goes with a template of your own.
+    /// which names a field `errorIfMissing` of a proto `error_if_missing`. The `buf.gen.yaml` that
+    /// trestle writes asks the buffa plugin for it; a template of your own has to as well.
     #[serde(default, skip_serializing_if = "is_default")]
     pub idiomatic_field_names: bool,
 }

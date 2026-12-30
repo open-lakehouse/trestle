@@ -18,19 +18,13 @@ pub type OwnedGetGreetingRequestView = ::buffa::view::OwnedView<
 >;
 /// Full service name for this service.
 pub const GREETING_SERVICE_SERVICE_NAME: &str = "golden_path_app.v1.GreetingService";
-/// Static [`Spec`](::connectrpc::Spec) for the server-side `CreateGreeting` RPC.
-///
-/// The dispatcher surfaces this on
-/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+/// Static [`Spec`](::connectrpc::Spec) for the `CreateGreeting` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const GREETING_SERVICE_CREATE_GREETING_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/golden_path_app.v1.GreetingService/CreateGreeting",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
-/// Static [`Spec`](::connectrpc::Spec) for the server-side `GetGreeting` RPC.
-///
-/// The dispatcher surfaces this on
-/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+/// Static [`Spec`](::connectrpc::Spec) for the `GetGreeting` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const GREETING_SERVICE_GET_GREETING_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/golden_path_app.v1.GreetingService/GetGreeting",
         ::connectrpc::StreamType::Unary,
@@ -54,7 +48,8 @@ pub const GREETING_SERVICE_GET_GREETING_SPEC: ::connectrpc::Spec = ::connectrpc:
 /// first.
 ///
 /// **Client-streaming and bidi requests** arrive as
-/// `ServiceStream<`[`StreamMessage<Req>`](::connectrpc::StreamMessage)`>`.
+/// [`InboundStream<Req>`](::connectrpc::InboundStream) — a
+/// `ServiceStream` of [`StreamMessage`](::connectrpc::StreamMessage)s.
 /// Each item owns its decoded buffer and is `Send + 'static`, so items
 /// can be buffered or moved into spawned tasks; read fields zero-copy
 /// through the generated accessor methods (`item.name()`) or `.view()`,
@@ -63,7 +58,7 @@ pub const GREETING_SERVICE_GET_GREETING_SPEC: ::connectrpc::Spec = ::connectrpc:
 ///
 /// Request types resolved through `extern_path` (e.g. well-known types
 /// from another crate) use the same wrappers; the crate that owns the
-/// type must be generated with buffa ≥ 0.7.0 and views enabled so the
+/// type must be generated with buffa ≥ 0.9.0 and views enabled so the
 /// backing `HasMessageView` impl exists.
 ///
 /// The `impl Encodable<Out>` return bound accepts the owned `Out`, the
@@ -85,7 +80,7 @@ pub const GREETING_SERVICE_GET_GREETING_SPEC: ::connectrpc::Spec = ::connectrpc:
 /// [`PreEncoded`](::connectrpc::PreEncoded) — see its `# Streaming
 /// example` doc.
 #[allow(clippy::type_complexity)]
-pub trait GreetingService: Send + Sync + 'static {
+pub trait GreetingService: ::std::marker::Send + ::std::marker::Sync + 'static {
     /// Create a new greeting.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -106,9 +101,9 @@ pub trait GreetingService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 ::golden_path_app_common::models::golden_path_app::v1::Greeting,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
     /// Fetch a greeting by name.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -129,13 +124,16 @@ pub trait GreetingService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 ::golden_path_app_common::models::golden_path_app::v1::Greeting,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
 }
 /// Extension trait for registering a service implementation with a Router.
 ///
 /// This trait is automatically implemented for all types that implement the service trait.
+/// Prefer [`Router::add_service`](::connectrpc::Router::add_service) for
+/// top-down registration; `register` remains available for compatibility
+/// and cases where the service-first call shape is more convenient.
 ///
 /// # Example
 ///
@@ -221,6 +219,15 @@ impl<S: GreetingService> GreetingServiceExt for S {
             .with_spec(GREETING_SERVICE_GET_GREETING_SPEC)
     }
 }
+/// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
+#[doc(hidden)]
+pub struct GreetingServiceRegisterMarker;
+impl<S: GreetingService> ::connectrpc::ServiceRegister<GreetingServiceRegisterMarker>
+for ::std::sync::Arc<S> {
+    fn register_service(self, router: ::connectrpc::Router) -> ::connectrpc::Router {
+        <S as GreetingServiceExt>::register(self, router)
+    }
+}
 /// Monomorphic dispatcher for `GreetingService`.
 ///
 /// Unlike `.register(Router)` which type-erases each method into an `Arc<dyn ErasedHandler>` stored in a `HashMap`, this struct dispatches via a compile-time `match` on method name: no vtable, no hash lookup.
@@ -249,7 +256,7 @@ impl<T: GreetingService> GreetingServiceServer<T> {
         Self { inner }
     }
 }
-impl<T> Clone for GreetingServiceServer<T> {
+impl<T> ::std::clone::Clone for GreetingServiceServer<T> {
     fn clone(&self) -> Self {
         Self {
             inner: ::std::sync::Arc::clone(&self.inner),
@@ -261,22 +268,22 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
     fn lookup(
         &self,
         path: &str,
-    ) -> Option<::connectrpc::dispatcher::codegen::MethodDescriptor> {
+    ) -> ::std::option::Option<::connectrpc::dispatcher::codegen::MethodDescriptor> {
         let method = path.strip_prefix("golden_path_app.v1.GreetingService/")?;
         match method {
             "CreateGreeting" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(GREETING_SERVICE_CREATE_GREETING_SPEC),
                 )
             }
             "GetGreeting" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(GREETING_SERVICE_GET_GREETING_SPEC),
                 )
             }
-            _ => None,
+            _ => ::std::option::Option::None,
         }
     }
     fn call_unary(
@@ -286,14 +293,15 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
         request: ::connectrpc::Payload,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::UnaryResult {
-        let Some(method) = path.strip_prefix("golden_path_app.v1.GreetingService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("golden_path_app.v1.GreetingService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_unary(path);
         };
         let _ = (&ctx, &request, &format);
         match method {
             "CreateGreeting" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         ::golden_path_app_common::models::golden_path_app::v1::CreateGreetingRequest,
                     >(request.encoded()?, format)?;
@@ -301,6 +309,7 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
+                        ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
                         ::golden_path_app_common::models::golden_path_app::v1::CreateGreetingRequest,
@@ -314,7 +323,7 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
             }
             "GetGreeting" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         ::golden_path_app_common::models::golden_path_app::v1::GetGreetingRequest,
                     >(request.encoded()?, format)?;
@@ -322,6 +331,7 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
+                        ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
                         ::golden_path_app_common::models::golden_path_app::v1::GetGreetingRequest,
@@ -343,7 +353,8 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
         request: ::buffa::bytes::Bytes,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::StreamingResult {
-        let Some(method) = path.strip_prefix("golden_path_app.v1.GreetingService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("golden_path_app.v1.GreetingService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_streaming(path);
         };
         let _ = (&ctx, &request, &format);
@@ -358,7 +369,8 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
         requests: ::connectrpc::dispatcher::codegen::RequestStream,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::UnaryResult {
-        let Some(method) = path.strip_prefix("golden_path_app.v1.GreetingService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("golden_path_app.v1.GreetingService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_unary(path);
         };
         let _ = (&ctx, &requests, &format);
@@ -373,7 +385,8 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
         requests: ::connectrpc::dispatcher::codegen::RequestStream,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::StreamingResult {
-        let Some(method) = path.strip_prefix("golden_path_app.v1.GreetingService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("golden_path_app.v1.GreetingService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_streaming(path);
         };
         let _ = (&ctx, &requests, &format);
@@ -384,10 +397,14 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
 }
 /// Client for this service.
 ///
-/// Generic over `T: ClientTransport`. For **gRPC** (HTTP/2), use
-/// `Http2Connection` — it has honest `poll_ready` and composes with
-/// `tower::balance` for multi-connection load balancing. For **Connect
-/// over HTTP/1.1** (or unknown protocol), use `HttpClient`.
+/// Generic over `T: ClientTransport` whose response body error type
+/// converts into `Box<dyn std::error::Error + Send + Sync>` (both built-in
+/// transports qualify; a function generic over this client must repeat that
+/// bound as `<T::ResponseBody as connectrpc::http_body::Body>::Error:
+/// Into<Box<dyn std::error::Error + Send + Sync>>`). For
+/// **gRPC** (HTTP/2), use `Http2Connection` — it has honest `poll_ready`
+/// and composes with `tower::balance` for multi-connection load balancing.
+/// For **Connect over HTTP/1.1** (or unknown protocol), use `HttpClient`.
 ///
 /// # Example (gRPC / HTTP/2)
 ///
@@ -435,9 +452,10 @@ impl<T: GreetingService> ::connectrpc::Dispatcher for GreetingServiceServer<T> {
 ///
 /// [`into_view()`](::connectrpc::client::UnaryResponse::into_view) keeps the
 /// zero-copy decoded body (an `OwnedView`) without copying; field access on it
-/// goes through `.reborrow()`. Streaming responses yield one `OwnedView` per
-/// received message from `.message().await` — bind `msg.reborrow()` for field
-/// access, or convert with `.to_owned_message()`.
+/// goes through `.reborrow()`. Streaming responses yield one
+/// [`StreamMessage`](::connectrpc::StreamMessage) per received message from
+/// `.message().await` — read fields zero-copy through the generated accessor
+/// methods (`msg.name()`) or `.view()`, or convert with `.to_owned_message()`.
 #[derive(Clone)]
 pub struct GreetingServiceClient<T> {
     transport: T,
@@ -446,7 +464,11 @@ pub struct GreetingServiceClient<T> {
 impl<T> GreetingServiceClient<T>
 where
     T: ::connectrpc::client::ClientTransport,
-    <T::ResponseBody as ::http_body::Body>::Error: ::std::fmt::Display,
+    <T::ResponseBody as ::connectrpc::http_body::Body>::Error: ::std::convert::Into<
+        ::std::boxed::Box<
+            dyn ::std::error::Error + ::std::marker::Send + ::std::marker::Sync,
+        >,
+    >,
 {
     /// Create a new client with the given transport and configuration.
     pub fn new(transport: T, config: ::connectrpc::client::ClientConfig) -> Self {
@@ -464,7 +486,7 @@ where
     pub async fn create_greeting(
         &self,
         request: ::golden_path_app_common::models::golden_path_app::v1::CreateGreetingRequest,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 ::golden_path_app_common::models::golden_path_app::v1::__buffa::view::GreetingView<
@@ -485,7 +507,7 @@ where
         &self,
         request: ::golden_path_app_common::models::golden_path_app::v1::CreateGreetingRequest,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 ::golden_path_app_common::models::golden_path_app::v1::__buffa::view::GreetingView<
@@ -498,8 +520,8 @@ where
         ::connectrpc::client::call_unary(
                 &self.transport,
                 &self.config,
-                GREETING_SERVICE_SERVICE_NAME,
-                "CreateGreeting",
+                GREETING_SERVICE_CREATE_GREETING_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,
             )
@@ -509,7 +531,7 @@ where
     pub async fn get_greeting(
         &self,
         request: ::golden_path_app_common::models::golden_path_app::v1::GetGreetingRequest,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 ::golden_path_app_common::models::golden_path_app::v1::__buffa::view::GreetingView<
@@ -530,7 +552,7 @@ where
         &self,
         request: ::golden_path_app_common::models::golden_path_app::v1::GetGreetingRequest,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 ::golden_path_app_common::models::golden_path_app::v1::__buffa::view::GreetingView<
@@ -543,8 +565,8 @@ where
         ::connectrpc::client::call_unary(
                 &self.transport,
                 &self.config,
-                GREETING_SERVICE_SERVICE_NAME,
-                "GetGreeting",
+                GREETING_SERVICE_GET_GREETING_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,
             )

@@ -2,9 +2,9 @@
 //!
 //! `buf.gen.yaml` is a *derived output* of the structured config — the single
 //! source of truth is `trestle.yaml`. The model plugin depends on the proto
-//! library (prost vs buffa); the Connect RPC facade adds the remote
-//! `connect-rust` plugin (plus the packaging plugin that stitches the per-service
-//! `mod.rs` tree).
+//! library (prost vs buffa); the Connect RPC facade adds the local
+//! `protoc-gen-connect-rust` plugin (plus the packaging plugin that stitches the
+//! per-service `mod.rs` tree).
 //!
 //! Two write modes exist. [`emit_buf_gen`] renders the **whole** file from
 //! scratch — used by `trestle new` (fresh project) and `trestle config` (explicit
@@ -16,9 +16,13 @@
 use super::{GenerateConfig, MODELS_GEN_SUBDIR, ProtoLib};
 use crate::error::{Error, Result};
 
-/// Version pin shared by the buffa model plugin and the connect-rust plugin so
-/// they bump in lockstep.
-const BUFFA_PLUGIN_VERSION: &str = "v0.7.0";
+/// Version pin of the buffa model plugin: the buffa that connectrpc 0.10 is built on.
+const BUFFA_PLUGIN_VERSION: &str = "v0.9.2";
+
+/// The connect-rust plugin, run from `PATH`: the registry has no release of it for buffa 0.9.
+/// It ships in the `connectrpc-codegen` crate, and its version is the `connectrpc` that the
+/// generated code is for (0.10 with [`BUFFA_PLUGIN_VERSION`]).
+const CONNECT_PLUGIN: &str = "protoc-gen-connect-rust";
 
 /// Render a `buf.gen.yaml` for the given config.
 pub fn emit_buf_gen(cfg: &GenerateConfig) -> String {
@@ -43,6 +47,9 @@ pub fn emit_buf_gen(cfg: &GenerateConfig) -> String {
             lines.push("    opt:".into());
             lines.push("      - json=true".into());
             lines.push("      - file_per_package=true".into());
+            if cfg.models.idiomatic_field_names {
+                lines.push("      - idiomatic_field_names=true".into());
+            }
         }
         ProtoLib::Prost => {
             lines.push("  - remote: buf.build/community/neoeinstein-prost:v0.4.0".into());
@@ -80,16 +87,11 @@ pub fn emit_buf_gen(cfg: &GenerateConfig) -> String {
         connect_outs.push(out);
     }
     for connect_out in connect_outs {
-        // The remote plugin needs no local toolchain install.
-        lines.push(format!(
-            "  - remote: buf.build/anthropics/connect-rust:{BUFFA_PLUGIN_VERSION}"
-        ));
+        lines.push(format!("  - local: {CONNECT_PLUGIN}"));
         lines.push(format!("    out: {connect_out}"));
         lines.push("    opt:".into());
         lines.push(format!("      - buffa_module=::{crate_name}::models"));
-        // TODO: confirm whether connect-rust:v0.7.0 subsumes the packaging plugin
-        // (the per-service mod.rs stitcher). Until verified, keep it as a separate
-        // local entry, matching prior generation.
+        // The per-service `mod.rs` stitcher.
         lines.push("  - local: protoc-gen-buffa-packaging".into());
         lines.push(format!("    out: {connect_out}"));
         lines.push("    strategy: all".into());
@@ -130,7 +132,9 @@ const MANAGED_PLUGIN_REFS: &[&str] = &[
     "buf.build/anthropics/buffa",
     "buf.build/community/neoeinstein-prost",
     "buf.build/community/neoeinstein-prost-serde",
+    // What trestle wrote before the local plugin: replaced by it on the next run.
     "buf.build/anthropics/connect-rust",
+    CONNECT_PLUGIN,
     "protoc-gen-buffa-packaging",
 ];
 
@@ -267,17 +271,34 @@ mod tests {
     #[test]
     fn buffa_emits_buffa_plugin() {
         let s = emit_buf_gen(&mk(ProtoLib::Buffa, false));
-        assert!(s.contains("buf.build/anthropics/buffa:v0.7.0"));
+        assert!(s.contains("buf.build/anthropics/buffa:v0.9.2"));
         assert!(!s.contains("connect-rust"));
+        assert!(!s.contains("idiomatic_field_names"));
     }
 
     #[test]
-    fn connect_emits_remote_plugin() {
+    fn connect_emits_local_plugin() {
         let s = emit_buf_gen(&mk(ProtoLib::Buffa, true));
-        assert!(s.contains("remote: buf.build/anthropics/connect-rust:v0.7.0"));
+        assert!(s.contains("local: protoc-gen-connect-rust"));
         assert!(s.contains("buffa_module=::golden_path_app_common::models"));
         assert!(s.contains("protoc-gen-buffa-packaging"));
-        assert!(!s.contains("local: protoc-gen-connect-rust"));
+        assert!(!s.contains("buf.build/anthropics/connect-rust"));
+    }
+
+    #[test]
+    fn idiomatic_field_names_are_asked_of_the_buffa_plugin() {
+        let mut cfg = mk(ProtoLib::Buffa, false);
+        cfg.models.idiomatic_field_names = true;
+        assert!(emit_buf_gen(&cfg).contains("      - idiomatic_field_names=true"));
+    }
+
+    #[test]
+    fn merge_replaces_the_remote_connect_plugin_of_an_older_trestle() {
+        let existing = "version: v2\nplugins:\n  - remote: buf.build/anthropics/connect-rust:v0.7.0\n    out: crates/server/src/connect\n  - local: protoc-gen-custom\n    out: gen\n";
+        let merged = merge_buf_gen(&mk(ProtoLib::Buffa, true), existing).unwrap();
+        assert!(!merged.contains("buf.build/anthropics/connect-rust"));
+        assert_eq!(merged.matches("protoc-gen-connect-rust").count(), 1);
+        assert!(merged.contains("protoc-gen-custom"));
     }
 
     #[test]
@@ -290,7 +311,7 @@ mod tests {
             .unwrap(),
         );
         let s = emit_buf_gen(&cfg);
-        assert!(s.contains("remote: buf.build/anthropics/connect-rust:v0.7.0"));
+        assert!(s.contains("local: protoc-gen-connect-rust"));
         assert!(s.contains("out: crates/client/src/connect"));
         assert!(!s.contains("out: crates/server/src/connect"));
 

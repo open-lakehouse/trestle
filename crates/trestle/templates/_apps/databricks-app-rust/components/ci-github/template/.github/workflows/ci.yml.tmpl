@@ -59,11 +59,12 @@ jobs:
       - name: install trestle
         run: cargo install --git https://github.com/open-lakehouse/trestle --bin trestle
 {%- if with_connect %}
-      - name: install connect packaging plugin
-        # The Connect facade + buffa models come from remote BSR plugins
-        # (`buf.build/anthropics/connect-rust` + `…/buffa`); only the local
-        # packaging plugin (the per-service mod.rs stitcher) needs installing.
-        run: cargo install --locked protoc-gen-buffa-packaging
+      - name: install connect plugins
+        # The buffa models come from a remote BSR plugin. The Connect facade
+        # comes from local ones: `protoc-gen-connect-rust` (in the
+        # `connectrpc-codegen` crate, at the version of the `connectrpc`
+        # dependency) and the packaging plugin (the per-service mod.rs stitcher).
+        run: cargo install --locked connectrpc-codegen@0.10.0 protoc-gen-buffa-packaging
 {%- endif %}
       - name: regenerate code
         # `trestle generate` drives buf generate + buf build + codegen.

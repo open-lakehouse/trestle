@@ -525,8 +525,9 @@ jobs:
         run: |
           cargo install --path crates/trestle --bin trestle --locked
           # The `protoc-gen-connect-rust` binary ships in the `connectrpc-codegen`
-          # crate (the crate literally named `protoc-gen-connect-rust` is empty).
-          cargo install --locked connectrpc-codegen protoc-gen-buffa protoc-gen-buffa-packaging
+          # crate (the crate literally named `protoc-gen-connect-rust` is empty). Its
+          # version is the `connectrpc` that the example depends on.
+          cargo install --locked connectrpc-codegen@0.10.0 protoc-gen-buffa protoc-gen-buffa-packaging
       # Regenerate everything the committed example ships, then prove it neither
       # diverges nor breaks. The committed deps are the published versions (the
       # registry has them; a developer's proxy may lag, hence local path-dep +
