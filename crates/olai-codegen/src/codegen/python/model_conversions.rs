@@ -1672,7 +1672,8 @@ impl FieldAccessor {
             } else if self.in_project && matches!(value.base_type, BaseType::Message(_)) {
                 quote! { value.into_iter().map(|(k, v)| (k, ::core::convert::Into::into(v))).collect() }
             } else {
-                quote! { value }
+                // Into the map of the model, whatever its hasher.
+                quote! { value.into_iter().collect() }
             };
         }
         if self.is_optional_scalar() {
@@ -2132,7 +2133,14 @@ fn read_map(access: &TokenStream, value: &UnifiedType, in_project: bool) -> Toke
                 #access.iter().map(|(k, v)| (k.clone(), #w::from(v.clone()))).collect()
             }
         }
-        _ => quote! { #access.clone() },
+        // Not a clone of the map: buffa 0.9 gives it another hasher than the `HashMap` of
+        // Python's `dict`.
+        _ => quote! {
+            #access
+                .iter()
+                .map(|(k, v)| (::core::clone::Clone::clone(k), ::core::clone::Clone::clone(v)))
+                .collect()
+        },
     }
 }
 
